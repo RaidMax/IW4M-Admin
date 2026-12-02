@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -38,6 +39,11 @@ public class VpnDetectionPlugin : IPluginV2
 
     private const string VpnWhitelistKey = "Webfront::Profile::VPNWhitelist";
     private const string VpnAllowListKey = "Webfront::Nav::Admin::VPNAllowList";
+    private const string VpnDetectionProvider = "vpndetection";
+
+    // Every flag in a VPNDetection answer that gets a client kicked. is_relay is left out on purpose.
+    private static readonly string[] VpnDetectionFlags =
+        ["is_vpn", "is_tor", "is_resproxy", "is_dcproxy", "is_pubproxy"];
 
     private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
 
@@ -201,9 +207,19 @@ public class VpnDetectionPlugin : IPluginV2
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get,
-                $"https://api.xdefcon.com/proxy/check/?ip={origin.IPAddressString}");
+            var useVpnDetection = string.Equals(_config.Provider, VpnDetectionProvider,
+                StringComparison.OrdinalIgnoreCase);
+            var url = useVpnDetection
+                ? $"https://api.vpndetection.io/{origin.IPAddressString}"
+                : $"https://api.xdefcon.com/proxy/check/?ip={origin.IPAddressString}";
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.UserAgent.ParseAdd($"IW4MAdmin-{_appConfig.Id}");
+
+            if (useVpnDetection && !string.IsNullOrWhiteSpace(_config.ApiKey))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.ApiKey);
+            }
 
             using var response = await HttpClient.SendAsync(request, token);
             var body = await response.Content.ReadAsStringAsync(token);
@@ -211,10 +227,16 @@ public class VpnDetectionPlugin : IPluginV2
             bool usingVpn;
             try
             {
+                if (useVpnDetection)
+                {
+                    response.EnsureSuccessStatusCode();
+                }
+
                 using var json = JsonDocument.Parse(body);
                 var root = json.RootElement;
-                usingVpn = root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.True
-                           && root.TryGetProperty("proxy", out var proxy) && proxy.ValueKind == JsonValueKind.True;
+                usingVpn = useVpnDetection
+                    ? VpnDetectionFlags.Any(flag => IsTrue(root, flag))
+                    : IsTrue(root, "success") && IsTrue(root, "proxy");
             }
             catch
             {
@@ -244,6 +266,9 @@ public class VpnDetectionPlugin : IPluginV2
             _logger.LogWarning(ex, "There was a problem checking client IP ({IP}) for VPN", origin.IPAddressString);
         }
     }
+
+    private static bool IsTrue(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
     private async Task<List<ClientWhitelistEntry>> GetClientsDataAsync(IReadOnlyCollection<int> clientIds,
         CancellationToken token)
@@ -363,4 +388,15 @@ public class VpnDetectionConfiguration
     /// Client ids that are exempt from VPN detection.
     /// </summary>
     public List<int> VpnExceptionIds { get; set; } = new();
+
+    /// <summary>
+    /// Lookup service used to check client IPs: "xdefcon" (default) or "vpndetection".
+    /// </summary>
+    public string Provider { get; set; } = "xdefcon";
+
+    /// <summary>
+    /// Optional API key, only used by the "vpndetection" provider, which also answers without one.
+    /// Terms: https://vpndetection.io/terms - Privacy: https://vpndetection.io/privacy
+    /// </summary>
+    public string ApiKey { get; set; } = string.Empty;
 }

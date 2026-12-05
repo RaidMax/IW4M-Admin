@@ -1,9 +1,9 @@
 #:package RaidMax.IW4MAdmin.SharedLibraryCore@2026.1.6.1
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,9 +21,13 @@ using SharedLibraryCore.Interfaces;
 using SharedLibraryCore.Interfaces.Events;
 
 /// <summary>
-/// VPN Detection Plugin - checks connecting clients against a proxy/VPN lookup service and kicks
-/// anyone using a VPN unless they have been whitelisted. Ported from the legacy VPNDetection.js
-/// Jint script with a C#-first design (typed config, HttpClient, command classes, inlined EF query).
+/// VPN Detection Plugin - checks connecting clients against one or more VPN/proxy lookup providers and
+/// kicks anyone using a VPN unless they have been whitelisted.
+/// <para>
+/// Lookups are delegated to <see cref="IVpnLookupProvider" /> components, which are discovered from their
+/// own plugin files (e.g. VpnProviderXdefcon.cs) and can be hot reloaded independently of this plugin.
+/// The configuration selects which providers are used, in what order, and how their verdicts combine.
+/// </para>
 /// </summary>
 public class VpnDetectionPlugin : IPluginV2
 {
@@ -34,38 +38,43 @@ public class VpnDetectionPlugin : IPluginV2
 
     public string Name => "VPN Detection Plugin";
     public string Author => "RaidMax";
-    public string Version => "2.1";
+    public string Version => "3.0";
 
     private const string VpnWhitelistKey = "Webfront::Profile::VPNWhitelist";
     private const string VpnAllowListKey = "Webfront::Nav::Admin::VPNAllowList";
-
-    private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     private readonly ILogger<VpnDetectionPlugin> _logger;
     private readonly VpnDetectionConfiguration _config;
     private readonly IInteractionRegistration _interactionRegistration;
     private readonly IDatabaseContextFactory _contextFactory;
     private readonly ApplicationConfiguration _appConfig;
+    private readonly INamedComponentRegistry<IVpnLookupProvider> _providers;
+    private readonly ConcurrentDictionary<string, byte> _missingProviderWarnings = new(StringComparer.OrdinalIgnoreCase);
 
     public VpnDetectionPlugin(
         ILogger<VpnDetectionPlugin> logger,
         VpnDetectionConfiguration config,
         IInteractionRegistration interactionRegistration,
         IDatabaseContextFactory contextFactory,
-        IManager manager)
+        IManager manager,
+        INamedComponentRegistry<IVpnLookupProvider> providers)
     {
         _logger = logger;
         _config = config;
         _interactionRegistration = interactionRegistration;
         _contextFactory = contextFactory;
         _appConfig = manager.GetApplicationSettings().Configuration();
+        _providers = providers;
 
         IManagementEventSubscriptions.ClientStateAuthorized += OnClientAuthorized;
 
         RegisterInteractions();
 
-        _logger.LogInformation("{Name} {Version} by {Author} loaded. Enabled={Enabled}, Whitelisted={Count}",
-            Name, Version, Author, _config.Enabled, _config.VpnExceptionIds.Count);
+        _logger.LogInformation(
+            "{Name} {Version} by {Author} loaded. Enabled={Enabled}, Mode={Mode}, Providers=[{Providers}], Whitelisted={Count}",
+            Name, Version, Author, _config.Enabled, _config.Mode,
+            string.Join(", ", _config.Providers.Where(provider => provider.Enabled).Select(provider => provider.Name)),
+            _config.VpnExceptionIds.Count);
     }
 
     private void RegisterInteractions()
@@ -201,31 +210,11 @@ public class VpnDetectionPlugin : IPluginV2
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get,
-                $"https://api.xdefcon.com/proxy/check/?ip={origin.IPAddressString}");
-            request.Headers.UserAgent.ParseAdd($"IW4MAdmin-{_appConfig.Id}");
+            var verdict = await EvaluateAsync(origin.IPAddressString, token);
 
-            using var response = await HttpClient.SendAsync(request, token);
-            var body = await response.Content.ReadAsStringAsync(token);
-
-            bool usingVpn;
-            try
+            if (verdict != VpnVerdict.Vpn)
             {
-                using var json = JsonDocument.Parse(body);
-                var root = json.RootElement;
-                usingVpn = root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.True
-                           && root.TryGetProperty("proxy", out var proxy) && proxy.ValueKind == JsonValueKind.True;
-            }
-            catch
-            {
-                _logger.LogWarning("There was a problem checking client IP ({IP}) for VPN - {Message}",
-                    origin.IPAddressString, body);
-                return;
-            }
-
-            if (!usingVpn)
-            {
-                _logger.LogDebug("{Client} is not using a VPN", origin.ToString());
+                _logger.LogDebug("{Client} is not using a VPN (verdict {Verdict})", origin.ToString(), verdict);
                 return;
             }
 
@@ -239,9 +228,106 @@ public class VpnDetectionPlugin : IPluginV2
 
             origin.Kick(message, origin.CurrentServer.AsConsoleClient());
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // shutting down or the client event was cancelled
+        }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "There was a problem checking client IP ({IP}) for VPN", origin.IPAddressString);
+        }
+    }
+
+    /// <summary>
+    /// Consults the enabled providers in configured order and combines their verdicts according to
+    /// <see cref="VpnDetectionConfiguration.Mode" />. Only <see cref="VpnVerdict.Vpn" /> results in a kick.
+    /// </summary>
+    private async Task<VpnVerdict> EvaluateAsync(string ipAddress, CancellationToken token)
+    {
+        var vpnVotes = 0;
+        var cleanVotes = 0;
+
+        foreach (var providerSettings in _config.Providers.Where(provider => provider.Enabled))
+        {
+            var verdict = await LookupAsync(providerSettings, ipAddress, token);
+
+            switch (verdict)
+            {
+                case VpnVerdict.Vpn:
+                    vpnVotes++;
+                    break;
+                case VpnVerdict.Clean:
+                    cleanVotes++;
+                    break;
+                default:
+                    continue;
+            }
+
+            if (_config.Mode == VpnEvaluationMode.FirstConclusive ||
+                (_config.Mode == VpnEvaluationMode.AnyPositive && verdict == VpnVerdict.Vpn))
+            {
+                return verdict;
+            }
+        }
+
+        if (vpnVotes > 0 && (_config.Mode != VpnEvaluationMode.Majority || vpnVotes > cleanVotes))
+        {
+            return VpnVerdict.Vpn;
+        }
+
+        return cleanVotes > 0 || vpnVotes > 0 ? VpnVerdict.Clean : VpnVerdict.Unknown;
+    }
+
+    /// <summary>
+    /// Runs a single provider lookup, isolating the caller from its failures and timeouts. The provider is
+    /// looked up on every call and never stored, so a reloaded provider file can unload cleanly.
+    /// </summary>
+    private async Task<VpnVerdict> LookupAsync(VpnProviderSettings providerSettings, string ipAddress,
+        CancellationToken token)
+    {
+        if (!_providers.TryGet(providerSettings.Name, out var provider))
+        {
+            if (_missingProviderWarnings.TryAdd(providerSettings.Name, 0))
+            {
+                _logger.LogWarning("VPN lookup provider {Provider} is configured but not loaded; skipping it",
+                    providerSettings.Name);
+            }
+
+            return VpnVerdict.Unknown;
+        }
+
+        _missingProviderWarnings.TryRemove(providerSettings.Name, out _);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _config.ProviderTimeoutSeconds)));
+
+        try
+        {
+            var request = new VpnLookupRequest(ipAddress, providerSettings.Settings);
+            var result = await provider.LookupAsync(request, timeout.Token);
+
+            _logger.LogDebug("VPN lookup provider {Provider} returned {Verdict} for {IP} {Detail}",
+                providerSettings.Name, result.Verdict, ipAddress, result.Detail);
+
+            if (result.Verdict == VpnVerdict.Unknown)
+            {
+                _logger.LogWarning("VPN lookup provider {Provider} could not check {IP} - {Detail}",
+                    providerSettings.Name, ipAddress, result.Detail);
+            }
+
+            return result.Verdict;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            _logger.LogWarning("VPN lookup provider {Provider} timed out checking {IP}", providerSettings.Name,
+                ipAddress);
+            return VpnVerdict.Unknown;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "VPN lookup provider {Provider} failed checking {IP}", providerSettings.Name,
+                ipAddress);
+            return VpnVerdict.Unknown;
         }
     }
 
@@ -363,4 +449,60 @@ public class VpnDetectionConfiguration
     /// Client ids that are exempt from VPN detection.
     /// </summary>
     public List<int> VpnExceptionIds { get; set; } = new();
+
+    /// <summary>
+    /// How the verdicts of multiple providers are combined.
+    /// </summary>
+    public VpnEvaluationMode Mode { get; set; } = VpnEvaluationMode.FirstConclusive;
+
+    /// <summary>
+    /// Maximum time a single provider lookup may take before it is treated as inconclusive.
+    /// </summary>
+    public int ProviderTimeoutSeconds { get; set; } = 10;
+
+    /// <summary>
+    /// Providers to consult, in priority order. Names match each provider's <see cref="INamedComponent.Name" />.
+    /// </summary>
+    public List<VpnProviderSettings> Providers { get; set; } = [new() { Name = "xdefcon" }];
+}
+
+/// <summary>
+/// Configuration for one VPN lookup provider.
+/// </summary>
+public class VpnProviderSettings
+{
+    public string Name { get; set; } = string.Empty;
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// Provider-specific settings, such as an API key, passed through to the provider on every lookup. Any JSON
+    /// object; each provider binds it to its own settings type.
+    /// </summary>
+    public JsonElement Settings { get; set; } = EmptyObject();
+
+    // an unset JsonElement cannot be serialized, so default to {} rather than leaving it undefined
+    private static JsonElement EmptyObject()
+    {
+        using var document = JsonDocument.Parse("{}");
+        return document.RootElement.Clone();
+    }
+}
+
+public enum VpnEvaluationMode
+{
+    /// <summary>
+    /// Use the first provider that gives a definite answer; inconclusive providers fall through to the
+    /// next one. Cheapest, and gives failover when a provider is down or out of quota.
+    /// </summary>
+    FirstConclusive,
+
+    /// <summary>
+    /// Kick if any provider reports a VPN. Consults providers until one does.
+    /// </summary>
+    AnyPositive,
+
+    /// <summary>
+    /// Consult every provider and kick only if more report a VPN than report clean (a tie is not a kick).
+    /// </summary>
+    Majority
 }

@@ -10,20 +10,38 @@ namespace IW4MAdmin.Application.Plugin.CSharpScript;
 
 /// <summary>
 /// Tracks the state of a single loaded .cs plugin.
+/// <para>
+/// Every strong reference this instance holds into the plugin's load context (the context itself, the
+/// plugin, its service provider and its commands) is released on <see cref="Dispose" />, so that
+/// <see cref="WaitForUnloadAsync" /> observes only references held elsewhere, i.e. genuine leaks.
+/// </para>
 /// </summary>
-public class CsPluginInstance : IDisposable
+public class CsPluginInstance(string filePath) : IDisposable
 {
-    private string FilePath { get; }
-    public string FileName => Path.GetFileName(FilePath);
-    public required CsPluginLoadContext LoadContext { get; init; }
-    public required IServiceProvider PluginServiceProvider { get; init; }
-    public required IPluginV2 Plugin { get; init; }
+    private CsPluginLoadContext? _loadContext;
+    private IServiceProvider? _pluginServiceProvider;
+    private IPluginV2? _plugin;
     private WeakReference? _contextWeakRef;
 
-    public CsPluginInstance(string filePath)
+    private string FilePath { get; } = filePath;
+    public string FileName => Path.GetFileName(FilePath);
+
+    public required CsPluginLoadContext LoadContext
     {
-        FilePath = filePath;
-        _contextWeakRef = new WeakReference(LoadContext);
+        get => _loadContext ?? throw new ObjectDisposedException(FileName);
+        init => _loadContext = value;
+    }
+
+    public required IServiceProvider PluginServiceProvider
+    {
+        get => _pluginServiceProvider ?? throw new ObjectDisposedException(FileName);
+        init => _pluginServiceProvider = value;
+    }
+
+    public required IPluginV2 Plugin
+    {
+        get => _plugin ?? throw new ObjectDisposedException(FileName);
+        init => _plugin = value;
     }
 
     /// <summary>
@@ -32,14 +50,15 @@ public class CsPluginInstance : IDisposable
     public List<IManagerCommand> RegisteredCommands { get; } = [];
 
     /// <summary>
-    /// Waits for the AssemblyLoadContext to be garbage collected.
+    /// Waits for the AssemblyLoadContext to be garbage collected after <see cref="Dispose" />.
     /// </summary>
     /// <returns>True if the context was unloaded, false if references still exist</returns>
     public async Task<bool> WaitForUnloadAsync()
     {
         if (_contextWeakRef is null)
         {
-            return true;
+            // never loaded, or not disposed yet: nothing has been unloaded to wait for
+            return _loadContext is null;
         }
 
         // Try multiple GC cycles to allow finalization
@@ -51,7 +70,6 @@ public class CsPluginInstance : IDisposable
 
             if (!_contextWeakRef.IsAlive)
             {
-                _contextWeakRef = null;
                 return true;
             }
 
@@ -64,16 +82,30 @@ public class CsPluginInstance : IDisposable
 
     public void Dispose()
     {
-        // Dispose the plugin if it implements IDisposable
-        Plugin.Dispose();
-
-        // Dispose the plugin service provider if it implements IDisposable
-        if (PluginServiceProvider is IDisposable disposableProvider)
+        if (_loadContext is null)
         {
-            disposableProvider.Dispose();
+            return;
         }
 
-        // Initiate unload of the context
-        LoadContext.Unload();
+        try
+        {
+            // Dispose the plugin if it implements IDisposable
+            _plugin?.Dispose();
+        }
+        finally
+        {
+            // Dispose the plugin service provider if it implements IDisposable
+            (_pluginServiceProvider as IDisposable)?.Dispose();
+
+            // Release this instance's own references into the context before unloading it, so the
+            // unload check is not defeated by the instance the host is still holding while it waits.
+            _plugin = null;
+            _pluginServiceProvider = null;
+            RegisteredCommands.Clear();
+
+            _contextWeakRef = new WeakReference(_loadContext);
+            _loadContext.Unload();
+            _loadContext = null;
+        }
     }
 }

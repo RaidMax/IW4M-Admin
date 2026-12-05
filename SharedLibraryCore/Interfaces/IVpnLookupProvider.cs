@@ -25,7 +25,8 @@ public interface IVpnLookupProvider : INamedComponent
 ///     provider-specific settings from configuration (e.g. an API key), as written in the provider's
 ///     <c>Settings</c> object; read them with <see cref="GetSettings{TSettings}" />
 /// </param>
-public abstract record VpnLookupRequest(string IpAddress, JsonElement Settings)
+// ReSharper disable once ClassNeverInstantiated.Global
+public record VpnLookupRequest(string IpAddress, JsonElement Settings)
 {
     private static readonly JsonSerializerOptions SettingsOptions = new()
     {

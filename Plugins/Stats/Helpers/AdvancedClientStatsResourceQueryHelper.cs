@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
@@ -8,6 +8,7 @@ using Data.Models;
 using Data.Models.Client;
 using Data.Models.Client.Stats;
 using IW4MAdmin.Plugins.Stats;
+using IW4MAdmin.Plugins.Stats.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
@@ -15,8 +16,8 @@ using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Dtos;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
+using Stats.Config;
 using Stats.Dtos;
-using ILogger = Microsoft.Extensions.Logging.ILogger;
 
 namespace Stats.Helpers
 {
@@ -24,10 +25,14 @@ namespace Stats.Helpers
         ILogger<AdvancedClientStatsResourceQueryHelper> logger,
         IDatabaseContextFactory contextFactory,
         IManager manager,
-        DefaultSettings defaultSettings)
-        : IResourceQueryHelper<StatsInfoRequest, AdvancedStatsInfo>
+        DefaultSettings defaultSettings,
+        IServerDataViewer serverDataViewer,
+        StatManager statManager
+    )
+        : IResourceQueryHelper<StatsInfoRequest, AdvancedStatsInfo>,
+            IResourceQueryHelper<ClientRankingInfoRequest, ClientRankingInfo>
     {
-        private readonly ILogger _logger = logger;
+        private readonly Microsoft.Extensions.Logging.ILogger _logger = logger;
 
         public async Task<ResourceQueryHelperResult<AdvancedStatsInfo>> QueryResource(StatsInfoRequest query)
         {
@@ -43,6 +48,9 @@ namespace Stats.Helpers
                     ?.Id;
             }
 
+            var bucketConfig = await statManager.GetBucketConfig(serverId, query.PerformanceBucketCode);
+            var categoryScope = serverId == null && !string.IsNullOrEmpty(query.PerformanceBucketCode);
+
             var clientInfo = await context.Clients.Select(client => new
             {
                 client.ClientId,
@@ -56,9 +64,28 @@ namespace Stats.Helpers
                 return new ResourceQueryHelperResult<AdvancedStatsInfo>();
             }
 
-            var hitStats = await context.Set<EFClientHitStatistic>()
-                .Where(stat => stat.ClientId == query.ClientId)
-                .Where(stat => stat.ServerId == serverId)
+            var iqHitStats = context.Set<EFClientHitStatistic>()
+                .Where(stat => stat.ClientId == query.ClientId);
+
+            // Default-bucket queries must include rows whose server FK is still
+            // NULL — communities upgrading to the bucket-aware build start with
+            // every server unbacked-filled (PerformanceBucketCode null in
+            // IW4MAdminSettings means the implicit default pool), and we cannot
+            // require an O(N rows) backfill of EFClientHitStatistics on first
+            // start. Without the OR-NULL clause the per-client hit-stats page
+            // would return zero rows for the default bucket on a fresh upgrade.
+            var hitStatsBucketIsDefault = PerformanceBucketCodes.IsDefault(bucketConfig.Code);
+            // DB stores Code lower-cased (the writer in IW4MServer normalises on insert)
+            // — defence-in-depth normalise here so a capitalised bucket code from the
+            // request can't silently filter to zero rows.
+            var normalizedHitStatsBucket = bucketConfig.Code;
+            iqHitStats = categoryScope
+                ? iqHitStats.Where(stat => stat.ServerId != null &&
+                                          (stat.Server.PerformanceBucket.Code == normalizedHitStatsBucket
+                                           || (hitStatsBucketIsDefault && stat.Server.PerformanceBucketId == null)))
+                : iqHitStats.Where(stat => stat.ServerId == serverId);
+
+            var hitStats = await iqHitStats
                 .Select(stat => new HitStatProjection
                 {
                     HitLocationId = stat.HitLocationId,
@@ -90,10 +117,19 @@ namespace Stats.Helpers
                 })
                 .ToListAsync();
 
+            // Same NULL-FK tolerance as the hit-stats query above: the per-client
+            // ranking-history graph for the default bucket must surface legacy
+            // rows whose PerformanceBucketId was never written (which is every
+            // ranking-history row for any server the operator hasn't manually
+            // tagged with a PerformanceBucketCode).
+            var ratingsBucketIsDefault = PerformanceBucketCodes.IsDefault(bucketConfig.Code);
+            var normalizedRatingsBucket = bucketConfig.Code;
             var ratings = await context.Set<EFClientRankingHistory>()
                 .Where(r => r.ClientId == clientInfo.ClientId)
                 .Where(r => r.ServerId == serverId)
                 .Where(r => r.Ranking != null)
+                .Where(r => r.PerformanceBucket.Code == normalizedRatingsBucket
+                            || (ratingsBucketIsDefault && r.PerformanceBucketId == null))
                 .OrderByDescending(r => r.CreatedDateTime)
                 .Take(100)
                 .Select(r => new { r.Newest, r.PerformanceMetric, r.ZScore, r.CreatedDateTime, r.Ranking })
@@ -102,13 +138,22 @@ namespace Stats.Helpers
             var legacyStats = await context.Set<EFClientStatistics>()
                 .Where(stat => stat.ClientId == query.ClientId)
                 .Where(stat => serverId == null || stat.ServerId == serverId)
+                .Where(stat => !categoryScope || stat.Server.PerformanceBucket.Code == bucketConfig.Code
+                               || (hitStatsBucketIsDefault && stat.Server.PerformanceBucketId == null))
                 .Select(stat => new { stat.ServerId, stat.Skill, stat.EloRating, stat.SPM, stat.TimePlayed })
                 .ToListAsync();
+
+            var rankingInfo = (await QueryResource(new ClientRankingInfoRequest
+            {
+                ClientId = query.ClientId,
+                ServerEndpoint = query.ServerEndpoint,
+                PerformanceBucketCode = query.PerformanceBucketCode
+            })).Results.First();
 
             var mostRecentRanking = ratings.FirstOrDefault(ranking => ranking.Newest);
             var ranking = mostRecentRanking?.Ranking + 1;
 
-            if (mostRecentRanking != null && mostRecentRanking.CreatedDateTime < Extensions.FifteenDaysAgo())
+            if (mostRecentRanking != null && mostRecentRanking.CreatedDateTime < DateTime.UtcNow - bucketConfig.RankingExpiration)
             {
                 ranking = 0;
             }
@@ -119,7 +164,7 @@ namespace Stats.Helpers
             }
 
             // Single-pass categorization using projection results
-            HitStatProjection? aggregate = null;
+            var aggregates = new List<HitStatProjection>();
             var byHitLocation = new List<HitStatProjection>();
             var byWeapon = new List<HitStatProjection>();
 
@@ -155,13 +200,12 @@ namespace Stats.Helpers
                     suicides = (suicides ?? 0) + hit.KillCount;
                 }
 
-                score = (score ?? 0) + (hit.Score ?? 0);
-
                 // Check for aggregate record
-                if (hit.HitLocationId == null && hit.ServerId == serverId &&
+                if (hit.HitLocationId == null && (categoryScope || hit.ServerId == serverId) &&
                     hit.WeaponId == null && hit.MeansOfDeathId == null)
                 {
-                    aggregate = hit;
+                    aggregates.Add(hit);
+                    score = (score ?? 0) + (hit.Score ?? 0);
                 }
 
                 // Categorize by hit location (no weapon, no attachment combo)
@@ -176,6 +220,11 @@ namespace Stats.Helpers
                     byWeapon.Add(hit);
                 }
             }
+
+            byWeapon = byWeapon.GroupBy(hit => new { hit.WeaponId, hit.WeaponAttachmentComboId })
+                .Select(group => SumHits(group)).ToList();
+            byHitLocation = byHitLocation.GroupBy(hit => hit.HitLocationId)
+                .Select(group => SumHits(group)).ToList();
 
             // Process weapons: group by weapon, find most used attachment
             var topWeapons = byWeapon
@@ -276,8 +325,8 @@ namespace Stats.Helpers
             }
 
             // Compute KDR
-            var kills = aggregate?.KillCount ?? 0;
-            var deaths = aggregate?.DeathCount ?? 0;
+            var kills = aggregates.Sum(hit => hit.KillCount);
+            var deaths = aggregates.Sum(hit => hit.DeathCount);
             var kdr = deaths > 0
                 ? Math.Round(kills / (float)deaths, 2).ToString(Utilities.CurrentLocalization.Culture)
                 : null;
@@ -306,12 +355,14 @@ namespace Stats.Helpers
                 ZScore = mostRecentRanking?.ZScore,
                 Rating = mostRecentRanking?.PerformanceMetric,
                 Ranking = ranking,
+                TotalRankedClients = rankingInfo.TotalRankedClients,
+                PerformanceBucket = rankingInfo.PerformanceBucket,
 
                 // Aggregate stats
                 Kills = kills,
                 Deaths = deaths,
                 Kdr = kdr,
-                TotalDamage = aggregate?.DamageInflicted ?? 0,
+                TotalDamage = aggregates.Sum(hit => hit.DamageInflicted),
                 Score = hasPerServerData ? score : null,
                 Headshots = headshots,
                 MeleeKills = meleeKills,
@@ -331,7 +382,8 @@ namespace Stats.Helpers
                         Name = server.Hostname,
                         IPAddress = server.ListenAddress,
                         Port = server.ListenPort,
-                        Game = (Reference.Game)server.GameName
+                        Game = (Reference.Game)server.GameName,
+                        PerformanceBucket = PerformanceBucketCodes.Normalize(server.PerformanceCode)
                     })
                     .Where(server => server.Game == clientInfo.GameName)
                     .ToList(),
@@ -344,6 +396,20 @@ namespace Stats.Helpers
             {
                 Results = [hitInfo]
             };
+        }
+
+        private static HitStatProjection SumHits(IEnumerable<HitStatProjection> values)
+        {
+            var rows = values.ToList();
+            var result = rows[0];
+            // Projection instances are detached and private to this query.
+            result.KillCount = rows.Sum(hit => hit.KillCount);
+            result.DeathCount = rows.Sum(hit => hit.DeathCount);
+            result.HitCount = rows.Sum(hit => hit.HitCount);
+            result.DamageInflicted = rows.Sum(hit => hit.DamageInflicted);
+            result.Score = rows.Sum(hit => hit.Score);
+            result.UsageSeconds = rows.Sum(hit => hit.UsageSeconds);
+            return result;
         }
 
         private string? BuildAttachmentNameFromProjection(HitStatProjection? proj)
@@ -381,14 +447,38 @@ namespace Stats.Helpers
                 : $"{proj.WeaponName}{string.Join("_", proj.Attachment1Name, proj.Attachment2Name, proj.Attachment3Name)}";
         }
 
-        public static Expression<Func<EFClientStatistics, bool>> GetRankingFunc(int minPlayTime, double? zScore = null,
+        public static Expression<Func<EFClientStatistics, bool>> GetRankingFunc(int minPlayTime, TimeSpan expiration, double? zScore = null,
             long? serverId = null)
         {
+            var oldestStat = DateTime.UtcNow.Subtract(expiration);
             return stats => (serverId == null || stats.ServerId == serverId) &&
-                            stats.UpdatedAt >= Extensions.FifteenDaysAgo() &&
+                            stats.UpdatedAt >= oldestStat &&
                             stats.Client.Level != EFClient.Permission.Banned &&
                             stats.TimePlayed >= minPlayTime
                             && (zScore == null || stats.ZScore > zScore);
+        }
+
+        public async Task<ResourceQueryHelperResult<ClientRankingInfo>> QueryResource(ClientRankingInfoRequest query)
+        {
+            await using var context = contextFactory.CreateContext(enableTracking: false);
+
+            long? serverId = null;
+
+            if (!string.IsNullOrEmpty(query.ServerEndpoint))
+            {
+                serverId = await context.Servers.Where(server => server.EndPoint == query.ServerEndpoint)
+                    .Select(server => (long?)server.ServerId).FirstOrDefaultAsync();
+            }
+
+            var bucketConfig = await statManager.GetBucketConfig(serverId, query.PerformanceBucketCode);
+            var performanceBucketCode = bucketConfig.Code;
+            var currentRanking = await statManager.GetClientOverallRanking(query.ClientId!.Value, serverId, performanceBucketCode);
+            var totalRankedClients = await serverDataViewer.RankedClientsCountAsync(serverId, performanceBucketCode);
+
+            return new ResourceQueryHelperResult<ClientRankingInfo>
+            {
+                Results = [new ClientRankingInfo(currentRanking, totalRankedClients, performanceBucketCode)]
+            };
         }
     }
 }

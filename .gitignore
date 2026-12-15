@@ -1,3 +1,5 @@
+_AUDITING/
+
 _build/
 _site/
 Properties/
@@ -257,4 +259,4 @@ WebfrontCore/Tools/*
 # Amos
 _AUDITING/
 _PRIVATE/
-translation_temp.csv
+*.csv

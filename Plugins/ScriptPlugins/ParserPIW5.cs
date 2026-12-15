@@ -33,6 +33,7 @@ public class ParserPIW5 : IParserDefinition
         // not ported - the parser keeps its default CanGenerateLogPath.
         rcon.NoticeLineSeparator = ". ";
         rcon.DefaultRConPort = 27016;
+        rcon.DumpuserCommandFormat = "dumpuser {1}"; // per-client userinfo query — name-based like the verified Plutonium T4
         rcon.DefaultInstallationDirectoryHint = "{LocalAppData}/Plutonium/storage/iw5";
 
         rcon.StatusHeader.Pattern = "num +score +bot +ping +guid +name +address +qport *";
@@ -41,6 +42,10 @@ public class ParserPIW5 : IParserDefinition
         rcon.Status.AddMapping(ParserRegex.GroupType.RConPing, 4);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConNetworkId, 5);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConName, 6);
+        // No last-msg or rate column in this status layout (num score bot ping guid name
+        // address qport): the base indexes would read the name and a missing group.
+        rcon.Status.AddMapping(ParserRegex.GroupType.RConLastMsg, -1);
+        rcon.Status.AddMapping(ParserRegex.GroupType.RConRate, -1);
         // basegame should not contain an absolute directory, but alas...
         rcon.OverrideDvarNameMapping.Add("fs_homepath", "fs_basegame");
 

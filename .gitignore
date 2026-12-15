@@ -252,8 +252,6 @@ Application/WebfrontCore/*
 /Data/IW4MAdmin_Migration.db-wal
 bundle/
 WebfrontCore/Tools/*
-_PRIVATE/
-translation_temp.csv
 
 # LLM folders
 .claude/
@@ -261,4 +259,4 @@ translation_temp.csv
 # Amos
 _AUDITING/
 _PRIVATE/
-translation_temp.csv
+*.csv

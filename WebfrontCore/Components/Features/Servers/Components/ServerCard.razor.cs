@@ -30,6 +30,10 @@ public partial class ServerCard : IAsyncDisposable
     // refresh timer" log lines on page teardown (every visible card races
     // simultaneously).
     private Task? _runnerTask;
+    // Set first thing in DisposeAsync. The first render awaits JS before starting the loop;
+    // a circuit torn down during that await used to start the loop against a disposed _cts
+    // (unobserved ObjectDisposedException, ~440/day on a busy instance).
+    private volatile bool _disposed;
     private bool _isVisible = true; // Default to visible for initial render
     private bool _showMobileDetails;
 
@@ -52,6 +56,7 @@ public partial class ServerCard : IAsyncDisposable
             // Set up visibility observer
             _dotNetRef = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("visibilityObserver.observe", _cardElement, _dotNetRef);
+            if (_disposed) return;
 
             // Start the refresh timer. Capture the task so DisposeAsync can
             // await it before tearing down _cts/_timer (see _runnerTask doc).
@@ -72,9 +77,9 @@ public partial class ServerCard : IAsyncDisposable
         // would throw ObjectDisposedException if Dispose ran between ticks.
         // The token still observes cancellation because the source signals
         // it before being disposed.
-        var token = _cts.Token;
         try
         {
+            var token = _cts.Token;
             while (await _timer!.WaitForNextTickAsync(token))
             {
                 // Only refresh when visible
@@ -157,6 +162,7 @@ public partial class ServerCard : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         // Order matters: cancel → await the loop to fully exit → dispose
         // the source. Disposing _cts while the loop is mid-iteration races
         // its next _cts.Token read and throws ObjectDisposedException.

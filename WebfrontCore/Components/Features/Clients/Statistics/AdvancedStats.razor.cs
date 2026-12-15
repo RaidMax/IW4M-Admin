@@ -69,7 +69,13 @@ public partial class AdvancedStats
         catch (Exception ex)
         {
             Logger.LogError(ex, "Failed to load advanced stats for client {ClientId}", ClientId);
-            NavManager.NavigateTo("/client/" + ClientId);
+            // NavigateTo while prerendering throws a NavigationException that surfaced as an
+            // unobserved task exception (278 in one DB outage). The interactive pass runs this
+            // again and redirects then if the load still fails.
+            if (RendererInfo.IsInteractive)
+            {
+                NavManager.NavigateTo("/client/" + ClientId);
+            }
         }
     }
 

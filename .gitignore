@@ -257,4 +257,8 @@ translation_temp.csv
 
 # LLM folders
 .claude/
-.sisyphus/
+
+# Amos
+_AUDITING/
+_PRIVATE/
+translation_temp.csv

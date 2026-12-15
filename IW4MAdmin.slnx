@@ -65,6 +65,7 @@
     <File Path="Plugins/ScriptPlugins/ParserPlutoniumT6.cs" />
     <File Path="Plugins/ScriptPlugins/ParserRektT5M.cs" />
     <File Path="Plugins/ScriptPlugins/ParserS1x.cs" />
+    <File Path="Plugins/ScriptPlugins/ParserS2x.cs" />
     <File Path="Plugins/ScriptPlugins/ParserT4.cs" />
     <File Path="Plugins/ScriptPlugins/ParserT7.cs" />
     <File Path="Plugins/ScriptPlugins/ParserTeknoMW3.cs" />

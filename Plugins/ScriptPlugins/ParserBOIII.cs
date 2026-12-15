@@ -24,6 +24,14 @@ public class ParserBOIII : IParserDefinition
         rcon.CommandPrefixes.TempBan = "clientkick_for_reason {0} \"{1}\"";
         rcon.CommandPrefixes.RConResponse = "ÿÿÿÿ(" + (char)0x01 + "|print) ?";
         rcon.GametypeStatus.Pattern = "Gametype: (.+)";
+
+        // BOIII-specific color mappings
+        rcon.ColorCodeMapping["Orange"] = "^9";
+
+        // BOIII does not have a dedicated grey color.
+        // Fall back to white instead.
+        rcon.ColorCodeMapping["Grey"] = rcon.ColorCodeMapping["White"];
+
         // T7x fills the "Map:" line in status; Ezz BOIII leaves it blank and only its lowercase
         // "map: <name>" line carries the map, so match either case or rotations go unnoticed.
         // \S+ rather than .+: status lines aren't trimmed, so a blank "Map: " line must not match.

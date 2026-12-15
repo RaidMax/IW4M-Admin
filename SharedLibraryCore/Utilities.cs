@@ -174,8 +174,24 @@ namespace SharedLibraryCore
             return str.Replace("//", "/ /");
         }
 
+        /// <summary>
+        ///     Letters that carry meaning a bare accent strip would lose. Mapped to their standard ASCII
+        ///     transliteration first (German: ü → ue, not u; ß has no decomposition and would survive the strip).
+        /// </summary>
+        private static readonly (string Letter, string Ascii)[] DiacriticTransliterations =
+        [
+            ("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("Ä", "Ae"), ("Ö", "Oe"), ("Ü", "Ue"), ("ß", "ss"), ("ẞ", "SS")
+        ];
+
         public static string RemoveDiacritics(this string text)
         {
+            // compose first so a decomposed "u + combining diaeresis" is caught by the transliteration too
+            text = text.Normalize(NormalizationForm.FormC);
+            foreach (var (letter, ascii) in DiacriticTransliterations)
+            {
+                text = text.Replace(letter, ascii, StringComparison.Ordinal);
+            }
+
             var normalizedString = text.Normalize(NormalizationForm.FormD);
             var stringBuilder = new StringBuilder();
 

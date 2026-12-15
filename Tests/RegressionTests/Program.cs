@@ -27,6 +27,16 @@ SharedLibraryCore.Utilities.CurrentLocalization = new SharedLibraryCore.Localiza
     ["GLOBAL_TIME_MINUTES"] = "minutes", ["GLOBAL_TIME_HOURS"] = "hours", ["GLOBAL_TIME_DAYS"] = "days",
     ["GLOBAL_TIME_WEEKS"] = "weeks", ["GLOBAL_TIME_YEARS"] = "years"
 });
+Check.Equal("Uebermaessiger Gebrauch von Schimpfwoertern",
+    SharedLibraryCore.Utilities.RemoveDiacritics("Übermäßiger Gebrauch von Schimpfwörtern"),
+    "Diacritic removal transliterates German umlauts and eszett instead of dropping the dots");
+Check.Equal("Aerger Oel Ueber STRASSE", SharedLibraryCore.Utilities.RemoveDiacritics("Ärger Öl Über STRAẞE"),
+    "Diacritic removal keeps the case of transliterated capitals");
+Check.Equal("ue", SharedLibraryCore.Utilities.RemoveDiacritics("ü"),
+    "Diacritic removal transliterates a decomposed umlaut too");
+Check.Equal("Cafe nino Sao Paulo", SharedLibraryCore.Utilities.RemoveDiacritics("Café niño São Paulo"),
+    "Diacritic removal still strips other accents");
+
 try
 {
     Check.Equal(TimeSpan.FromMinutes(30), SharedLibraryCore.Utilities.ParseTimespan("30m"), "Temp-ban length parses minutes");

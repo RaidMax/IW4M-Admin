@@ -38,7 +38,21 @@ namespace IW4MAdmin.Application.Plugin
         // different threads, so the fetch is guarded. PublicationOnly is deliberate: it does not cache a
         // failed fetch, so a transient master outage during one pass can still be retried by the next.
         private readonly Lazy<IEnumerable<PluginSubscriptionContent>> _pluginSubscription = new(
-            () => masterApi.GetPluginSubscription(appConfig.Id, appConfig.SubscriptionId).Result,
+            () =>
+            {
+                var content = masterApi.GetPluginSubscription(appConfig.Id, appConfig.SubscriptionId).Result?.ToList()
+                              ?? [];
+
+                // The store answers an unknown subscription, or its own billing-provider failure, with an empty
+                // list rather than an error, so without this an outage looks like "no store plugins" and nothing else.
+                if (content.Count == 0 && !string.IsNullOrWhiteSpace(appConfig.SubscriptionId))
+                {
+                    logger.LogWarning(
+                        "Plugin subscription is configured but the store returned no content. Store plugins will not load this run. Check the subscription is active, or the store may be having issues");
+                }
+
+                return (IEnumerable<PluginSubscriptionContent>)content;
+            },
             LazyThreadSafetyMode.PublicationOnly);
 
         private const string PluginDir = "Plugins";

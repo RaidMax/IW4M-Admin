@@ -31,6 +31,9 @@ namespace SharedLibraryCore.Configuration
         [ConfigurationOptional]
         public string ManualLogPath { get; set; }
 
+        /// <summary>Monitor BOIII Arena while the dedicated server is waiting for a match.</summary>
+        public bool AllowArenaLobby { get; set; }
+
         [LocalizedDisplayName("WEBFRONT_CONFIGURATION_SERVER_RCON_PARSER")]
         public string RConParserVersion { get; set; }
 

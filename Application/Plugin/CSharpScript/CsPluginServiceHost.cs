@@ -21,6 +21,7 @@ namespace IW4MAdmin.Application.Plugin.CSharpScript;
 /// <summary>
 /// Manages the lifecycle of dynamically loaded .cs plugins with hot reload support.
 /// Watches the Plugins directory for .cs file changes and automatically reloads.
+/// Also loads the .cs plugins the instance is subscribed to in the plugin store, which are compiled in memory.
 /// </summary>
 public class CsPluginServiceHost : ICsPluginServiceHost
 {
@@ -35,9 +36,13 @@ public class CsPluginServiceHost : ICsPluginServiceHost
     private readonly ConcurrentDictionary<string, ComponentFile> _componentFilesByPath =
         new(StringComparer.OrdinalIgnoreCase);
 
+    // plugins from the store aren't files, so they're tracked under a made up path
+    private readonly ConcurrentDictionary<string, string> _storePathsByFileName = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly CsPluginCompiler _compiler;
     private readonly CsPluginFileWatcher _fileWatcher;
     private readonly CsPluginCommandRegistrar _commandRegistrar;
+    private readonly IPluginImporter _pluginImporter;
     private readonly IServiceProvider _rootServiceProvider;
     private readonly ILogger<CsPluginServiceHost> _logger;
 
@@ -55,12 +60,14 @@ public class CsPluginServiceHost : ICsPluginServiceHost
         CsPluginCompiler compiler,
         CsPluginFileWatcher fileWatcher,
         CsPluginCommandRegistrar commandRegistrar,
+        IPluginImporter pluginImporter,
         ILogger<CsPluginServiceHost> logger)
     {
         _rootServiceProvider = serviceProvider;
         _compiler = compiler;
         _fileWatcher = fileWatcher;
         _commandRegistrar = commandRegistrar;
+        _pluginImporter = pluginImporter;
         _logger = logger;
 
         _fileWatcher.FileChanged += OnFileChanged;
@@ -115,12 +122,56 @@ public class CsPluginServiceHost : ICsPluginServiceHost
             }
         }
 
+        await LoadStorePluginsAsync(pluginFiles);
+
         // Enable file watching for hot reload
         _fileWatcher.Start();
     }
 
+    /// <summary>
+    /// Loads the subscribed .cs plugins. A file in the Plugins directory wins over a store plugin with the same
+    /// name, as running both would handle every event twice.
+    /// </summary>
+    private async Task LoadStorePluginsAsync(IEnumerable<string> pluginFiles)
+    {
+        var localNames = pluginFiles.Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (fileName, sourceCode) in _pluginImporter.DiscoverRemoteCsPlugins())
+        {
+            if (localNames.Contains(fileName))
+            {
+                _logger.LogWarning(
+                    "[{FileName}] Using the copy in the Plugins directory instead of the plugin store's. Delete the file to get the store's version, which stays up to date",
+                    fileName);
+                continue;
+            }
+
+            var storePath = $"store/{fileName}";
+            if (!_storePathsByFileName.TryAdd(fileName, storePath))
+            {
+                _logger.LogWarning("[{FileName}] Another subscribed plugin has the same file name; skipping", fileName);
+                continue;
+            }
+
+            try
+            {
+                await LoadPluginAsync(storePath, sourceCode);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to load .cs plugin {FileName} from the plugin store", fileName);
+            }
+        }
+    }
+
     private async Task OnFileChanged(string filePath)
     {
+        // A file added while running replaces the store plugin of the same name
+        if (_storePathsByFileName.TryRemove(Path.GetFileName(filePath), out var storePath))
+        {
+            await UnloadPluginAsync(storePath);
+        }
+
         // Check if plugin is already loaded
         var isAlreadyLoaded = _plugins.ContainsKey(filePath) || _parserFilesByPath.ContainsKey(filePath) ||
                               _componentFilesByPath.ContainsKey(filePath);
@@ -150,7 +201,9 @@ public class CsPluginServiceHost : ICsPluginServiceHost
         }
     }
 
-    private async Task LoadPluginAsync(string pluginPath)
+    /// <param name="pluginPath">Path of the .cs file</param>
+    /// <param name="sourceCode">Source code to use instead of reading the file</param>
+    private async Task LoadPluginAsync(string pluginPath, string? sourceCode = null)
     {
         var fileName = Path.GetFileName(pluginPath);
         CsPluginInstance? instance = null;
@@ -158,7 +211,9 @@ public class CsPluginServiceHost : ICsPluginServiceHost
         try
         {
             var loadContext = new CsPluginLoadContext();
-            var assembly = await _compiler.CompileFromFile(pluginPath, loadContext);
+            var assembly = sourceCode is null
+                ? await _compiler.CompileFromFile(pluginPath, loadContext)
+                : _compiler.CompileFromSource(sourceCode, fileName, loadContext);
 
             var loadableTypes = assembly.GetTypes()
                 .Where(t => t is { IsInterface: false, IsAbstract: false })

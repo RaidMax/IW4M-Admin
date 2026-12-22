@@ -27,5 +27,11 @@ namespace SharedLibraryCore.Interfaces
         /// </summary>
         /// <returns>initialized script plugin collection</returns>
         IEnumerable<(Type, string)> DiscoverScriptPlugins();
+
+        /// <summary>
+        ///     retrieves the .cs plugins provided by the plugin store subscription
+        /// </summary>
+        /// <returns>file name and source code of each plugin</returns>
+        IReadOnlyList<(string FileName, string SourceCode)> DiscoverRemoteCsPlugins();
     }
 }

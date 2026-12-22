@@ -446,6 +446,10 @@ namespace IW4MAdmin.Application
 
             var pluginImporter = pluginServiceProvider.GetRequiredService<IPluginImporter>();
 
+            // register the same importer instance the discovery pass runs on, so the .cs plugin host reuses the
+            // store subscription it already downloaded
+            serviceCollection.AddSingleton<IPluginImporter>(pluginImporter);
+
             // we need to register the rest client with regular collection
             serviceCollection.AddSingleton(masterApi);
 
@@ -604,7 +608,6 @@ namespace IW4MAdmin.Application
                 .AddSingleton(serviceProvider =>
                     serviceProvider.GetRequiredService<IConfigurationHandler<CommandConfiguration>>()
                         .Configuration() ?? new CommandConfiguration())
-                .AddSingleton<IPluginImporter, PluginImporter>()
                 .AddSingleton<IMiddlewareActionHandler, MiddlewareActionHandler>()
                 .AddSingleton<IRConConnectionFactory, RConConnectionFactory>()
                 .AddSingleton<IGameServerInstanceFactory, GameServerInstanceFactory>()

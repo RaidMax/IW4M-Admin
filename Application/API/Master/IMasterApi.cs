@@ -39,6 +39,9 @@ public class PluginSubscriptionContent
 {
     public string Content { get; set; }
     public PluginType Type { get; set; }
+
+    /// <summary>File name the plugin was published with. Only sent by newer stores.</summary>
+    public string Name { get; set; }
 }
 
 /// <summary>
@@ -69,7 +72,11 @@ public interface IMasterApi
     Task<SharedLibraryCore.Dtos.GeoLocationDetails> GetGeoLocation(string ip, [Query] string lang,
         [Header("X-Instance-Id")] string instanceId, CancellationToken token = default);
 
+    // the store only sends .cs plugins to instances that say they can load them, so that subscribers on older
+    // versions can be told to update instead of silently getting nothing. This is a header because the
+    // master's redirect to the store drops query parameters it doesn't know about
     [Get("/plugin_subscriptions")]
+    [Headers("X-Plugin-Capabilities: CSharpScript")]
     Task<IEnumerable<PluginSubscriptionContent>> GetPluginSubscription([Query] string instance_id,
         [Query] string subscription_id);
 }

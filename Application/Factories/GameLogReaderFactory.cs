@@ -17,6 +17,16 @@ namespace IW4MAdmin.Application.Factories
 
         public IGameLogReader CreateGameLogReader(Uri[] logUris, IEventParser eventParser)
         {
+            var reader = CreateReader(logUris, eventParser);
+            var mappings = eventParser.Configuration.MapChange.GroupMapping;
+            return mappings.ContainsKey(ParserRegex.GroupType.RConStatusMap) &&
+                   mappings.ContainsKey(ParserRegex.GroupType.RConStatusGametype)
+                ? new MatchHeaderReader(reader)
+                : reader;
+        }
+
+        private IGameLogReader CreateReader(Uri[] logUris, IEventParser eventParser)
+        {
             var baseUri = logUris[0];
             if (baseUri.Scheme == Uri.UriSchemeHttp || baseUri.Scheme == Uri.UriSchemeHttps)
             {

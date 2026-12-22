@@ -185,6 +185,24 @@ namespace IW4MAdmin.Application.EventParsers
                     return ParseMatchStartEvent(logLine, gameTime);
             }
             
+            // Semicolon-delimited match headers bypass the regex table.
+            var mapChange = Configuration.MapChange;
+            if (eventKey != null &&
+                mapChange.GroupMapping.TryGetValue(ParserRegex.GroupType.RConStatusMap, out var map) &&
+                mapChange.GroupMapping.TryGetValue(ParserRegex.GroupType.RConStatusGametype, out var mode))
+            {
+                var match = mapChange.PatternMatcher.Match(logLine);
+                if (match.Success && match.Values.ElementAtOrDefault(map) is { Length: > 0 } mapName &&
+                    match.Values.ElementAtOrDefault(mode) is { Length: > 0 } gameType)
+                {
+                    return ParseMatchStartEvent(logLine, gameTime, new Dictionary<string, string>
+                    {
+                        ["mapname"] = mapName,
+                        ["g_gametype"] = gameType
+                    });
+                }
+            }
+
             if (logLine.StartsWith("GSE;"))
             {
                 var gscEvent = new GameScriptEvent
@@ -261,9 +279,10 @@ namespace IW4MAdmin.Application.EventParsers
             };
         }
 
-        private static GameEvent ParseMatchStartEvent(string logLine, long gameTime)
+        private static GameEvent ParseMatchStartEvent(string logLine, long gameTime,
+            Dictionary<string, string> dump = null)
         {
-            var dump = logLine.Replace("InitGame: ", "").DictionaryFromKeyValue();
+            dump ??= logLine.Replace("InitGame: ", "").DictionaryFromKeyValue();
 
             return new MatchStartEvent
             {

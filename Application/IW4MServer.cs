@@ -30,6 +30,7 @@ using Humanizer;
 using IW4MAdmin.Application.Alerts;
 using IW4MAdmin.Application.Commands;
 using IW4MAdmin.Application.Plugin.Script;
+using IW4MAdmin.Application.RConParsers;
 using IW4MAdmin.Application.Services;
 using IW4MAdmin.Plugins.Stats.Helpers;
 using Microsoft.EntityFrameworkCore;
@@ -999,7 +1000,10 @@ namespace IW4MAdmin
             }
  
             var currentClients = GetClientsAsList();
-            var statusResponse = await this.GetStatusAsync(token);
+            // BOIII omits the player table in the lobby and may report the previous map.
+            var statusResponse = await IsArenaLobbyAsync(token)
+                ? new StatusResponse { Map = ArenaLobbyMap, Clients = [] }
+                : await this.GetStatusAsync(token);
 
             if (statusResponse is null)
             {
@@ -1039,6 +1043,27 @@ namespace IW4MAdmin
 
             return (await _serverCache.FirstAsync(cachedServer =>
                 cachedServer.EndPoint == server.Id || cachedServer.ServerId == server.EndPoint)).ServerId;
+        }
+
+        private const string ArenaLobbyMap = "Arena Lobby";
+
+        private async Task<bool> IsArenaLobbyAsync(CancellationToken token, Dvar<string> svRunning = null)
+        {
+            if (!ServerConfig.AllowArenaLobby || GameName != Game.T7 ||
+                RconParser is not DynamicRConParser { SupportsArenaLobby: true })
+            {
+                return false;
+            }
+
+            svRunning ??= await this.GetDvarAsync<string>("sv_running", token: token);
+            if (svRunning.Value != "0")
+            {
+                return false;
+            }
+
+            var mode = await this.GetDvarAsync("sv_lobby_mode", string.Empty, token);
+            token.ThrowIfCancellationRequested();
+            return string.Equals(mode.Value, "arena", StringComparison.OrdinalIgnoreCase);
         }
 
         private long BuildLegacyDatabaseId()
@@ -1432,7 +1457,8 @@ namespace IW4MAdmin
 
             var svRunning = await this.GetMappedDvarValueOrDefaultAsync<string>("sv_running", token: Manager.CancellationToken);
 
-            if (!string.IsNullOrEmpty(svRunning.Value) && svRunning.Value != "1")
+            var arenaLobby = await IsArenaLobbyAsync(Manager.CancellationToken, svRunning);
+            if (!arenaLobby && !string.IsNullOrEmpty(svRunning.Value) && svRunning.Value != "1")
             {
                 throw new ServerException(loc["SERVER_ERROR_NOT_RUNNING"].FormatExt(this.ToString()));
             }
@@ -1440,8 +1466,11 @@ namespace IW4MAdmin
             var infoResponse = RconParser.Configuration.CommandPrefixes.RConGetInfo != null ? await this.GetInfoAsync() : null;
 
             var hostname = (await this.GetMappedDvarValueOrDefaultAsync<string>("sv_hostname", "hostname", infoResponse, token: Manager.CancellationToken)).Value;
-            var mapname = (await this.GetMappedDvarValueOrDefaultAsync<string>("mapname", infoResponse: infoResponse, token: Manager.CancellationToken)).Value;
-            var maxplayers = (await this.GetMappedDvarValueOrDefaultAsync<int>("sv_maxclients", infoResponse: infoResponse, token: Manager.CancellationToken)).Value;
+            var mapname = arenaLobby
+                ? ArenaLobbyMap
+                : (await this.GetMappedDvarValueOrDefaultAsync<string>("mapname", infoResponse: infoResponse, token: Manager.CancellationToken)).Value;
+            var maxplayers = (await this.GetMappedDvarValueOrDefaultAsync<int>(arenaLobby ? "com_maxclients" : "sv_maxclients",
+                infoResponse: infoResponse, token: Manager.CancellationToken)).Value;
             var gametype = (await this.GetMappedDvarValueOrDefaultAsync<string>("g_gametype", "gametype", infoResponse, token: Manager.CancellationToken)).Value;
             var basepath = await this.GetMappedDvarValueOrDefaultAsync<string>("fs_basepath", token: Manager.CancellationToken);
             var basegame = await this.GetMappedDvarValueOrDefaultAsync<string>("fs_basegame", token: Manager.CancellationToken);

@@ -9,6 +9,7 @@ using SharedLibraryCore.Interfaces;
 public class ParserBOIII : IParserDefinition
 {
     public string Name => "BOIII Parser";
+    public bool SupportsArenaLobby => true;
 
     public void Configure(IRConParser rconParser, IEventParser eventParser)
     {

@@ -19,6 +19,9 @@ namespace SharedLibraryCore.Interfaces
         /// </summary>
         string Name { get; }
 
+        /// <summary>Whether this parser supports monitoring an idle Arena lobby.</summary>
+        bool SupportsArenaLobby => false;
+
         /// <summary>
         ///     applies game-specific configuration to the host-supplied parser instances.
         /// </summary>

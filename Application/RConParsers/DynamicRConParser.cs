@@ -4,9 +4,11 @@ using SharedLibraryCore.Interfaces;
 namespace IW4MAdmin.Application.RConParsers
 {
     /// <summary>
-    /// empty implementation of the IW4RConParser
-    /// allows script plugins to generate dynamic RCon parsers
+    /// RCon parser configured by a script plugin.
     /// </summary>
     internal sealed class DynamicRConParser(ILogger<DynamicRConParser> logger, IParserRegexFactory parserRegexFactory)
-        : BaseRConParser(logger, parserRegexFactory);
+        : BaseRConParser(logger, parserRegexFactory)
+    {
+        public bool SupportsArenaLobby { get; set; }
+    }
 }

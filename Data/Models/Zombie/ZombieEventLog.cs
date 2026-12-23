@@ -9,6 +9,7 @@ public enum EventLogType
 {
     Default = 0,
     PerformanceCluster = 1,
+    /// <summary>No longer stored: a row for every hit was most of the table, and nothing read them.</summary>
     DamageTaken = 2,
     Downed = 3,
     Died = 4,

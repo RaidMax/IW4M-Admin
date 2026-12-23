@@ -4,7 +4,7 @@ namespace SharedLibraryCore.Events.Game.GameScript.Zombie;
 /// Periodic engine snapshot of the current round's zombie state — emitted from
 /// the GSC <c>WatchZombiesRemaining</c> watcher every ~2s during an active round.
 ///
-/// Lets IW4MAdmin compute true "zombies cleared" = budget − remaining − alive,
+/// Lets IW4MAdmin compute true "zombies cleared" = round size − remaining − alive,
 /// which captures trap kills / environmental kills / friendly-grenade splash —
 /// all things that don't credit to a player's kill count but still reduce the
 /// round's spawn pool. Without this signal, the live-modal SPH calculation

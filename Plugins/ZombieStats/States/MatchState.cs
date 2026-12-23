@@ -153,7 +153,7 @@ public record MatchState(IGameServer Server, ZombieMatch PersistentMatch)
     /// Special-round type per round number — populated from GSC
     /// <c>GSE;ZW;round_special;&lt;round&gt;;&lt;type&gt;</c> emissions. Absence = normal round. Drives the
     /// Round Breakdown UI badge and the !ztimings SPH gate (special rounds replace
-    /// the regular spawn budget so the static SPH formula doesn't apply). Mid-round
+    /// the regular zombies, so SPH says nothing about them). Mid-round
     /// mini-bosses (panzer/brutus/mechz/ghost/sloth) are deliberately NOT recorded
     /// here — those add a small fixed enemy count alongside regular zombies; SPH
     /// stays approximately correct.
@@ -165,7 +165,7 @@ public record MatchState(IGameServer Server, ZombieMatch PersistentMatch)
     /// (level.zombie_total). Updated by the GSC <c>WatchZombiesRemaining</c> watcher
     /// every ~2s. Null between match start and the first ZR emission, or when the
     /// emitted RoundNumber doesn't match the live round (stale arrival ignored).
-    /// Drives the live-modal SPH calculation: cleared = budget − remaining − alive.
+    /// Drives the live-modal pace: cleared = <see cref="RoundZombieTotals"/> − remaining − alive.
     /// </summary>
     public int? CurrentRoundZombiesRemaining { get; set; }
 
@@ -175,4 +175,11 @@ public record MatchState(IGameServer Server, ZombieMatch PersistentMatch)
     /// <see cref="CurrentRoundZombiesRemaining"/>. Null until the first ZR emission.
     /// </summary>
     public int? CurrentRoundZombiesAlive { get; set; }
+
+    /// <summary>
+    /// How many zombies each round had: the most the game has reported as still to spawn plus alive.
+    /// Taken from the game, not worked out, because the size depends on the map as well as the round
+    /// and team size (solo on Nacht, Verruckt and Shi No Numa never grows past 24).
+    /// </summary>
+    public Dictionary<int, int> RoundZombieTotals { get; } = new();
 }

@@ -49,7 +49,6 @@ public class Plugin : IPluginV2
     private readonly IServerDataViewer _serverDataViewer;
     private readonly StatsConfiguration _statsConfig;
     private readonly StatManager _statManager;
-    private IStatusResponse lastResponse;
 
     public static void RegisterDependencies(IServiceCollection serviceCollection)
     {
@@ -119,10 +118,6 @@ public class Plugin : IPluginV2
                 await _statManager.AddMessageAsync(messageEvent.Client.ClientId,
                     messageEvent.Server.LegacyDatabaseId, true, messageEvent.Message, token);
             }
-
-           // var response = await responsePoc.GetResponse("mistralai/mixtral-8x7b-instruct", messageEvent.Message, messageEvent.Owner, lastResponse);
-           // Console.WriteLine(response);
-            //messageEvent.Owner.Broadcast("^2" + response);
         };
         IGameEventSubscriptions.MatchEnded += OnMatchEvent;
         IGameEventSubscriptions.RoundEnded += OnRoundEnded;
@@ -130,11 +125,6 @@ public class Plugin : IPluginV2
         IGameEventSubscriptions.ScriptEventTriggered += OnScriptEvent;
         IGameEventSubscriptions.ClientKilled += OnClientKilled;
         IGameEventSubscriptions.ClientDamaged += OnClientDamaged;
-        IGameServerEventSubscriptions.ServerStatusReceived += (@event, @_) =>
-        {
-            lastResponse = @event.Response;
-            return Task.CompletedTask;
-        };
         IManagementEventSubscriptions.ClientCommandExecuted += OnClientCommandExecute;
         IManagementEventSubscriptions.Load += OnLoad;
     }

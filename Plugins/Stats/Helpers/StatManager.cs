@@ -146,8 +146,6 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
         public class RankingSnapshot
         {
             public int ClientId { get; set; }
-            public string Name { get; set; }
-            public DateTime LastConnection { get; set; }
             public double? PerformanceMetric { get; set; }
             public double? ZScore { get; set; }
             public int? Ranking { get; set; }
@@ -275,14 +273,18 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                 .Select(ranking => new RankingSnapshot
                 {
                     ClientId = ranking.ClientId,
-                    Name = ranking.Client.CurrentAlias.Name,
-                    LastConnection = ranking.Client.LastConnection,
                     PerformanceMetric = ranking.PerformanceMetric,
                     ZScore = ranking.ZScore,
                     Ranking = ranking.Ranking,
                     CreatedDateTime = ranking.CreatedDateTime
                 })
                 .ToListAsync();
+
+            // Fetched once per player; joining them above repeated both on every history row.
+            var clientInfo = await context.Clients
+                .Where(client => clientIdsList.Contains(client.ClientId))
+                .Select(client => new { client.ClientId, client.CurrentAlias.Name, client.LastConnection })
+                .ToDictionaryAsync(client => client.ClientId);
 
             var rankingsDict = pageRankings
                 .GroupBy(ranking => ranking.ClientId)
@@ -337,10 +339,10 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                     Deaths = s.Deaths,
                     Kills = s.Kills,
                     KDR = Math.Round(s.KDR, 2),
-                    LastSeen = (DateTime.UtcNow - (s.UpdatedAt ?? rankingsDict[s.ClientId].First().LastConnection))
+                    LastSeen = (DateTime.UtcNow - (s.UpdatedAt ?? clientInfo[s.ClientId].LastConnection))
                         .HumanizeForCurrentCulture(1, TimeUnit.Week, TimeUnit.Second, ","),
-                    LastSeenValue = DateTime.UtcNow - (s.UpdatedAt ?? rankingsDict[s.ClientId].First().LastConnection),
-                    Name = rankingsDict[s.ClientId].First().Name,
+                    LastSeenValue = DateTime.UtcNow - (s.UpdatedAt ?? clientInfo[s.ClientId].LastConnection),
+                    Name = clientInfo[s.ClientId].Name,
                     Performance = Math.Round(rankingsDict[s.ClientId].First().PerformanceMetric ?? 0, 2),
                     RatingChange = (rankingsDict[s.ClientId].Last().Ranking -
                                     rankingsDict[s.ClientId].First().Ranking) ?? 0,
@@ -1185,69 +1187,9 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                 return;
             }
 
-            // Victim may be a non-player entity (e.g. zombie) with no stats initialized
             if (victimStats == null)
             {
-                if (attackerStats.ClientId == victim.ClientId)
-                {
-                    return;
-                }
-
-                // Credit the attacker for the kill (PvE scenario like zombies)
-                attackerStats.Kills += 1;
-                attackerStats.MatchData.Kills += 1;
-                attackerStats.SessionKills += 1;
-                attackerStats.KillStreak += 1;
-                attackerStats.DeathStreak = 0;
-
-                // Update score tracking so SPM/Skill calculations work
-                var estimatedScore = attacker.Score;
-                attackerStats.SessionScore = estimatedScore;
-                attacker.SetAdditionalProperty(ESTIMATED_SCORE, estimatedScore);
-
-                attackerStats = UpdateStats(attackerStats, attacker);
-                attackerStats.LastScore = estimatedScore;
-                attackerStats.TimePlayed += (int)(DateTime.UtcNow - attackerStats.LastActive).TotalSeconds;
-                attackerStats.LastActive = DateTime.UtcNow;
-
-                if (double.IsNaN(attackerStats.SPM) || double.IsNaN(attackerStats.Skill) || double.IsInfinity(attackerStats.Skill))
-                {
-                    attackerStats.SPM = 0.0;
-                    attackerStats.Skill = 0.0;
-                }
-
-                // update ranking on the same interval as PvP
-                if ((DateTime.UtcNow - attackerStats.LastStatHistoryUpdate).TotalMinutes >=
-                    (Utilities.IsDevelopment ? 0.5 : statsConfig.EnableAdvancedMetrics ? 5.0 : 2.5))
-                {
-                    try
-                    {
-                        await attackerStats.ProcessingHit.WaitAsync(Utilities.DefaultCommandTimeout,
-                            Plugin.ServerManager.CancellationToken);
-                        if (statsConfig.EnableAdvancedMetrics)
-                        {
-                            await UpdateHistoricalRanking(attacker.ClientId, attackerStats, serverId);
-                        }
-                        else
-                        {
-                            await UpdateStatHistory(attacker, attackerStats);
-                        }
-
-                        attackerStats.LastStatHistoryUpdate = DateTime.UtcNow;
-                    }
-                    catch (Exception e)
-                    {
-                        _log.LogWarning(e, "Could not update stat history for {attacker}", attacker.ToString());
-                    }
-                    finally
-                    {
-                        if (attackerStats.ProcessingHit.CurrentCount == 0)
-                        {
-                            attackerStats.ProcessingHit.Release(1);
-                        }
-                    }
-                }
-
+                _log.LogWarning("Stats for {Client} are not yet initialized", victim.ToString());
                 return;
             }
 
@@ -1889,7 +1831,7 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                 ? (int)(DateTime.UtcNow - clientStats.LastActive).TotalSeconds
                 : clientStats.TimePlayed + (int)(DateTime.UtcNow - clientStats.LastActive).TotalSeconds;
 
-            double SPMAgainstPlayWeight = totalPlayTime == 0 ? killSpm : timeSinceLastCalc / Math.Min(600, (totalPlayTime / 60.0));
+            double SPMAgainstPlayWeight = totalPlayTime == 0 ? 1 : timeSinceLastCalc / Math.Min(600, (totalPlayTime / 60.0));
 
             // calculate the new weight against average times the weight against play time
             clientStats.SPM = (killSpm * SPMAgainstPlayWeight) + (clientStats.SPM * (1 - SPMAgainstPlayWeight));

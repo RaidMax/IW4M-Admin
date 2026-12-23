@@ -26,8 +26,6 @@ public partial class StatsOverview : IAsyncDisposable
     private bool _hasLoaded;
     private string? _previousServerId;
     private string? _previousBucket;
-    private List<BucketInfo>? _availableBuckets;
-    private bool _showBucketSelector;
     private bool _firstLoad = true;
     private bool _isLoadingMore;
 
@@ -42,7 +40,7 @@ public partial class StatsOverview : IAsyncDisposable
             State = new StatsOverviewState();
         }
         // Check if we have restored state that matches the current request
-        else if (_firstLoad && State.ServerId == ServerId && State.PerformanceBucket == PerformanceBucket && State.TopPlayers.Count > 0)
+        else if (_firstLoad && State.ServerId == ServerId && State.RequestedBucket == PerformanceBucket && State.TopPlayers.Count > 0)
         {
             _firstLoad = false;
             _previousServerId = ServerId;
@@ -64,13 +62,13 @@ public partial class StatsOverview : IAsyncDisposable
             _previousServerId = ServerId;
             _previousBucket = PerformanceBucket;
             _hasLoaded = false;
-            _showBucketSelector = false;
 
             // Clear loaded items on filter change.
             State.TopPlayers.Clear();
             State.HasMore = true;
             State.NextOffset = 0;
             State.ServerId = ServerId;
+            State.RequestedBucket = PerformanceBucket;
             State.PerformanceBucket = PerformanceBucket;
 
             var allServers = await DataService.GetServersAsync();
@@ -103,7 +101,7 @@ public partial class StatsOverview : IAsyncDisposable
                 }
 
                 // Normalize to the canonical case
-                PerformanceBucket = matchedBucket.Code;
+                State.PerformanceBucket = matchedBucket.Code;
             }
 
             // When no bucket or server is selected, auto-select the first bucket alphabetically
@@ -111,16 +109,15 @@ public partial class StatsOverview : IAsyncDisposable
             {
                 if (buckets.Count > 0)
                 {
-                    PerformanceBucket = buckets[0].Code;
-                    State.PerformanceBucket = PerformanceBucket;
+                    // The parameter keeps the address's value, so later renders don't look like a change.
+                    State.PerformanceBucket = buckets[0].Code;
                 }
 
                 State.SelectedServer = null;
             }
             else if (ServerId != null)
             {
-                var servers = await DataService.GetServersAsync();
-                State.SelectedServer = servers.FirstOrDefault(s => s.Endpoint == ServerId);
+                State.SelectedServer = allServers.FirstOrDefault(s => s.Endpoint == ServerId);
             }
             else
             {
@@ -149,7 +146,7 @@ public partial class StatsOverview : IAsyncDisposable
                 // re-walked on every page and pagination livelocks.
                 Offset = State.NextOffset,
                 ServerId = ServerId,
-                PerformanceBucketCode = PerformanceBucket
+                PerformanceBucketCode = State.PerformanceBucket
             });
 
             State.TotalRankedClients = response.TotalRankedClients;
@@ -207,7 +204,7 @@ public partial class StatsOverview : IAsyncDisposable
                 IsLink = true,
                 Reference = $"/stats/top?category={group.Key}",
                 Title = System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(group.Key.ToLower()),
-                IsActive = string.Equals(PerformanceBucket, group.Key, StringComparison.OrdinalIgnoreCase) && ServerId == null,
+                IsActive = string.Equals(State.PerformanceBucket, group.Key, StringComparison.OrdinalIgnoreCase) && ServerId == null,
                 Meta = group.First().Game.ToString(),
                 IsCollapse = false
             }));
@@ -255,6 +252,8 @@ public partial class StatsOverview : IAsyncDisposable
         public ServerInfo? SelectedServer { get; set; }
         public List<TopStatsInfo> TopPlayers { get; set; } = [];
         public string? ServerId { get; set; }
+        /// <summary>The bucket in the address, before one was picked for a bare visit.</summary>
+        public string? RequestedBucket { get; set; }
         public string? PerformanceBucket { get; set; }
         public SideContextMenuItems? MenuItems { get; set; }
         public bool HasMore { get; set; } = true;

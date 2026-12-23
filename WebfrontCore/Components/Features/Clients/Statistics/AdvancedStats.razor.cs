@@ -16,7 +16,6 @@ public partial class AdvancedStats
     [Inject] public required NavigationManager NavManager { get; set; }
     [Inject] public required IJSRuntime JS { get; set; }
     [Inject] public required ILogger<AdvancedStats> Logger { get; set; }
-    [Inject] public required IServiceProvider ServiceProvider { get; set; }
 
     [Parameter] public int ClientId { get; set; }
     [SupplyParameterFromQuery] public string? serverId { get; set; }

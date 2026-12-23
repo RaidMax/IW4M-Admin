@@ -389,7 +389,8 @@ public class HitCalculator : IClientStatisticCalculator
                 hitState.LastUsage = DateTime.Now;
             }
 
-            clientHit.DamageInflicted += hitInfo.Damage;
+            // Zombie damage counts here too, and years of it can pass what the column holds.
+            clientHit.DamageInflicted = (int)Math.Min(int.MaxValue, (long)clientHit.DamageInflicted + hitInfo.Damage);
             clientHit.HitCount++;
         }
 

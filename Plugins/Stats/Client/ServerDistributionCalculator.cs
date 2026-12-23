@@ -42,6 +42,15 @@ namespace Stats.Client
         private const string DistributionCacheKey = nameof(DistributionCacheKey);
         private const string MaxZScoreCacheKey = nameof(MaxZScoreCacheKey);
 
+        // Without its own settings a bucket follows the global minimum play time, as the ranking writer does.
+        private PerformanceBucketConfiguration ResolveBucket(string code) =>
+            config.PerformanceBuckets.FirstOrDefault(bucket =>
+                string.Equals(bucket.Code, code, StringComparison.OrdinalIgnoreCase))
+            ?? new PerformanceBucketConfiguration
+            {
+                ClientMinPlayTime = TimeSpan.FromSeconds(config.TopPlayersMinPlayTime)
+            };
+
         public async Task Initialize()
         {
             await LoadServers();
@@ -62,10 +71,7 @@ namespace Stats.Client
                     // Same lookup as the bucket-level fit below: the DB code is lower-cased while
                     // the settings may not be, so an ordinal match silently fell back to defaults.
                     var normalizedBucket = PerformanceBucketCodes.Normalize(performanceBucket);
-                    var bucketConfig =
-                        config.PerformanceBuckets.FirstOrDefault(bucket =>
-                            string.Equals(bucket.Code, normalizedBucket, StringComparison.OrdinalIgnoreCase))
-                        ?? new PerformanceBucketConfiguration();
+                    var bucketConfig = ResolveBucket(normalizedBucket);
 
                     var oldestPerf = DateTime.UtcNow - bucketConfig.RankingExpiration;
                     var performances = await iqPerformances.Where(s => s.ServerId == serverId)
@@ -98,10 +104,7 @@ namespace Stats.Client
                              .Select(server => PerformanceBucketCodes.Normalize(server.PerformanceBucketCode))
                              .Distinct())
                 {
-                    var bucketConfig =
-                        config.PerformanceBuckets.FirstOrDefault(bucket =>
-                            string.Equals(bucket.Code, performanceBucket, StringComparison.OrdinalIgnoreCase))
-                        ?? new PerformanceBucketConfiguration();
+                    var bucketConfig = ResolveBucket(performanceBucket);
 
                     var isDefaultBucket = PerformanceBucketCodes.IsDefault(performanceBucket);
                     var oldestPerf = DateTime.UtcNow - bucketConfig.RankingExpiration;
@@ -155,15 +158,9 @@ namespace Stats.Client
 
                         // Resolve the same min-playtime / recency window the aggregate
                         // writer uses — keeps the cache and the write path consistent.
-                        var validPlayTime = config.TopPlayersMinPlayTime;
-                        var oldestStatWindow = TimeSpan.FromDays(15);
-                        var bucketConfig = config.PerformanceBuckets.FirstOrDefault(cfg =>
-                            string.Equals(cfg.Code, localPerformanceBucket, StringComparison.OrdinalIgnoreCase));
-                        if (bucketConfig is not null)
-                        {
-                            validPlayTime = (int)bucketConfig.ClientMinPlayTime.TotalSeconds;
-                            oldestStatWindow = bucketConfig.RankingExpiration;
-                        }
+                        var bucketConfig = ResolveBucket(localPerformanceBucket);
+                        var validPlayTime = (int)bucketConfig.ClientMinPlayTime.TotalSeconds;
+                        var oldestStatWindow = bucketConfig.RankingExpiration;
 
                         var distributions = await distributionCache.GetCacheItem(DistributionCacheKey, token);
                         if (!distributions.TryGetValue(localPerformanceBucket, out var bucketDist) || bucketDist.Sigma == 0)

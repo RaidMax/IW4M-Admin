@@ -362,7 +362,7 @@ namespace Stats.Helpers
                 Kills = kills,
                 Deaths = deaths,
                 Kdr = kdr,
-                TotalDamage = aggregates.Sum(hit => hit.DamageInflicted),
+                TotalDamage = SumDamage(aggregates),
                 Score = hasPerServerData ? score : null,
                 Headshots = headshots,
                 MeleeKills = meleeKills,
@@ -398,6 +398,10 @@ namespace Stats.Helpers
             };
         }
 
+        // Sum(int) throws on overflow, and zombie damage across a bucket can get there.
+        private static int SumDamage(IEnumerable<HitStatProjection> hits) =>
+            (int)Math.Min(int.MaxValue, hits.Sum(hit => (long)hit.DamageInflicted));
+
         private static HitStatProjection SumHits(IEnumerable<HitStatProjection> values)
         {
             var rows = values.ToList();
@@ -406,7 +410,7 @@ namespace Stats.Helpers
             result.KillCount = rows.Sum(hit => hit.KillCount);
             result.DeathCount = rows.Sum(hit => hit.DeathCount);
             result.HitCount = rows.Sum(hit => hit.HitCount);
-            result.DamageInflicted = rows.Sum(hit => hit.DamageInflicted);
+            result.DamageInflicted = SumDamage(rows);
             result.Score = rows.Sum(hit => hit.Score);
             result.UsageSeconds = rows.Sum(hit => hit.UsageSeconds);
             return result;

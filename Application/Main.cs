@@ -395,6 +395,21 @@ namespace IW4MAdmin.Application
 
             if (_serverManager.IsRestartRequested)
             {
+                await _serverManager.WaitForRestartAsync();
+
+                lock (Lock)
+                {
+                    _isExiting = true; // already shut down, so leaving the process has nothing left to do
+                }
+
+                logger.LogInformation("Restarting");
+                ProcessRestart.TryRestart(logger);
+
+                lock (Lock)
+                {
+                    _isExiting = false;
+                }
+
                 goto restart;
             }
         }

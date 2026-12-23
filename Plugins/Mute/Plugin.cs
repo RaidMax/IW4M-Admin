@@ -81,7 +81,7 @@ public class Plugin : IPluginV2
             var clientMuteMetaState =
                 (await _muteManager.GetCurrentMuteState(new EFClient { ClientId = targetClientId.Value }))
                 .MuteState;
-            var server = manager.GetServers().First();
+            var server = manager.Servers.First();
 
             return clientMuteMetaState is MuteState.Unmuted or MuteState.Unmuting
                 ? CreateMuteInteraction(targetClientId.Value, server, GetCommandName)

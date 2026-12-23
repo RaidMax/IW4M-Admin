@@ -1445,6 +1445,7 @@ namespace IW4MAdmin
             RconParser ??= Manager.AdditionalRConParsers[0];
             EventParser ??= Manager.AdditionalEventParsers[0];
 
+            RemoteConnection?.Dispose();
             RemoteConnection = RConConnectionFactory.CreateConnection(ResolvedIpEndPoint, Password, RconParser.RConEngine);
             RemoteConnection.SetConfiguration(RconParser);
 
@@ -1525,6 +1526,7 @@ namespace IW4MAdmin
 
             if (gameMaps != null)
             {
+                Maps.Clear(); // this runs again when a server was offline the first time
                 Maps.AddRange(gameMaps.Maps);
             }
 

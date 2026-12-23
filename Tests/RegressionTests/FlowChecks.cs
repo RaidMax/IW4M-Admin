@@ -14,6 +14,23 @@ static class FlowChecks
 {
     static IW4MServer EmptyServer() => (IW4MServer)RuntimeHelpers.GetUninitializedObject(typeof(IW4MServer));
 
+    /// <summary>A restart has to start the same program again, however it was started the first time.</summary>
+    public static void RestartCommandLine()
+    {
+        string Line(string process, params string[] commandLine)
+        {
+            var result = ((string File, List<string> Arguments))typeof(ApplicationManager).Assembly
+                .GetType("IW4MAdmin.Application.ProcessRestart")!
+                .GetMethod("GetCommandLine", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, [process, "/app/Lib/IW4MAdmin.dll", commandLine])!;
+            return string.Join(' ', result.Arguments.Prepend(result.File));
+        }
+
+        Check.Equal("/usr/bin/dotnet /app/Lib/IW4MAdmin.dll --a b", Line("/usr/bin/dotnet", "Lib/IW4MAdmin.dll", "--a", "b"),
+            "Restart names the dll again when dotnet runs it");
+        Check.Equal("/app/IW4MAdmin", Line("/app/IW4MAdmin", "/app/IW4MAdmin.dll"), "Restart runs IW4MAdmin's own executable by itself");
+    }
+
     public static async Task MatchScoreTest()
     {
         var server = EmptyServer();

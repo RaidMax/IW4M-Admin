@@ -897,7 +897,7 @@ public class WebfrontDataService : IWebfrontDataService
         if (targetClient == null)
             return _translationLookup["WEBFRONT_RESPONSE_CLIENT_NOT_FOUND"];
 
-        var server = _manager.GetServers().First();
+        var server = _manager.Servers.First();
         executor.CurrentServer = server;
 
         var unbanEvent = targetClient.Unban(reason, executor);

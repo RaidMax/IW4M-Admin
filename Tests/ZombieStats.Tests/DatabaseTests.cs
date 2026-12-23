@@ -23,8 +23,13 @@ public sealed class DatabaseTests : IAsyncLifetime
         _factory = new Factory(new DbContextOptionsBuilder().UseSqlite(_connection).Options);
         await using var context = _factory.CreateContext();
         await context.Database.MigrateAsync();
-        var client = new EFClient { NetworkId = 998877, GameName = Reference.Game.T5,
-            CurrentAlias = new EFAlias { Name = "Test", Link = new EFAliasLink() }, AliasLink = new EFAliasLink() };
+        var client = new EFClient
+        {
+            NetworkId = 998877,
+            GameName = Reference.Game.T5,
+            CurrentAlias = new EFAlias { Name = "Test", Link = new EFAliasLink() },
+            AliasLink = new EFAliasLink()
+        };
         context.Clients.Add(client);
         context.Servers.AddRange(new EFServer { ServerId = 1, Port = 28960 }, new EFServer { ServerId = 2, Port = 28961 });
         await context.SaveChangesAsync();
@@ -32,7 +37,8 @@ public sealed class DatabaseTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(null)] [InlineData(1L)]
+    [InlineData(null)]
+    [InlineData(1L)]
     public async Task Aggregate_dedupe_rejects_duplicate_lifetime_and_per_server_rows(long? serverId)
     {
         await using var context = _factory.CreateContext();
@@ -104,7 +110,11 @@ public sealed class DatabaseTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(330)] [InlineData(-90)] [InlineData(840)] [InlineData(-840)] [InlineData(0)]
+    [InlineData(330)]
+    [InlineData(-90)]
+    [InlineData(840)]
+    [InlineData(-840)]
+    [InlineData(0)]
     public async Task Utc_migration_preserves_existing_binary_instants_and_nullable_values(int offsetMinutes)
     {
         await using var context = _factory.CreateContext();

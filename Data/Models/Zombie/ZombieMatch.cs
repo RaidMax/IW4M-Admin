@@ -13,15 +13,15 @@ public class ZombieMatch : DatedRecord
     public int ZombieMatchId { get; set; }
 
     [NotMapped] public override long Id => ZombieMatchId;
-    
+
     public int? MapId { get; set; }
     [ForeignKey(nameof(MapId))]
     public virtual EFMap? Map { get; set; }
-    
+
     public long? ServerId { get; set; }
     [ForeignKey(nameof(ServerId))]
     public virtual EFServer? Server { get; set; }
-    
+
     /// <summary>
     /// True when EndMatch was driven by a clean ExitLevel/ShutdownGame signal
     /// from the parser. False for crash-killed matches (orphan-close path) and

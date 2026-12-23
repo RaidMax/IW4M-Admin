@@ -35,11 +35,17 @@ static class StatsChecks
                 .AddRange(
                     new EFClientHitStatistic { ClientId = clientId, ServerId = 100, KillCount = 10, DeathCount = 2, DamageInflicted = 100 },
                     new EFClientHitStatistic
-                        { ClientId = clientId, ServerId = 101, KillCount = 90, DeathCount = 2, DamageInflicted = 900 });
+                    { ClientId = clientId, ServerId = 101, KillCount = 90, DeathCount = 2, DamageInflicted = 900 });
             ctx.Set<EFClientRankingHistory>().Add(new EFClientRankingHistory
             {
-                ClientId = clientId, PerformanceBucketId = a.PerformanceBucketId, ServerId = null, Ranking = 0, Newest = true, ZScore = 1,
-                PerformanceMetric = 10, CreatedDateTime = DateTime.UtcNow
+                ClientId = clientId,
+                PerformanceBucketId = a.PerformanceBucketId,
+                ServerId = null,
+                Ranking = 0,
+                Newest = true,
+                ZScore = 1,
+                PerformanceMetric = 10,
+                CreatedDateTime = DateTime.UtcNow
             });
             await ctx.SaveChangesAsync();
             serverRows = await ctx.Servers.Include(row => row.PerformanceBucket).ToListAsync();
@@ -54,7 +60,7 @@ static class StatsChecks
             new StatsConfiguration { EnableAdvancedMetrics = true, TopPlayersMinPlayTime = 0 }, null!, cache);
         IW4MAdmin.Plugins.Stats.Plugin.ServerManager = manager;
         Utilities.CurrentLocalization = new SharedLibraryCore.Localization.Layout(new Dictionary<string, string>())
-            { LocalizationName = "en-US" };
+        { LocalizationName = "en-US" };
         var result = await statManager.GetNewTopStats(0, 25, performanceBucketCode: "audit-a");
         Check.Equal(10, result.Players.Single().Kills, "Category leaderboard totals");
         var helper = new AdvancedClientStatsResourceQueryHelper(NullLogger<AdvancedClientStatsResourceQueryHelper>.Instance, factory,
@@ -66,30 +72,44 @@ static class StatsChecks
             var a = await context.PerformanceBuckets.SingleAsync(bucket => bucket.Code == "audit-a");
             context.Set<EFClientRankingHistory>().Add(new EFClientRankingHistory
             {
-                ClientId = clientId, ServerId = 100,
-                PerformanceBucketId = a.PerformanceBucketId, Ranking = 2, Newest = true, ZScore = 1, PerformanceMetric = 10,
+                ClientId = clientId,
+                ServerId = 100,
+                PerformanceBucketId = a.PerformanceBucketId,
+                Ranking = 2,
+                Newest = true,
+                ZScore = 1,
+                PerformanceMetric = 10,
                 CreatedDateTime = DateTime.UtcNow
             });
             var otherServer = new EFServer
-                { ServerId = 102, Port = 28962, EndPoint = "audit-a-2", PerformanceBucketId = a.PerformanceBucketId };
+            { ServerId = 102, Port = 28962, EndPoint = "audit-a-2", PerformanceBucketId = a.PerformanceBucketId };
             context.Servers.Add(otherServer);
             context.ClientStatistics.Add(new EFClientStatistics
-                { ClientId = clientId, ServerId = 102, Kills = 5, Deaths = 1, TimePlayed = 3600 });
+            { ClientId = clientId, ServerId = 102, Kills = 5, Deaths = 1, TimePlayed = 3600 });
             var weapon = new Data.Models.Client.Stats.Reference.EFWeapon { Name = "rifle", Game = Data.Models.Reference.Game.T5 };
             var location = new Data.Models.Client.Stats.Reference.EFHitLocation { Name = "torso", Game = Data.Models.Reference.Game.T5 };
             context.AddRange(weapon, location);
             await context.SaveChangesAsync();
             context.Set<EFClientHitStatistic>().Add(new EFClientHitStatistic
-                { ClientId = clientId, ServerId = 102, KillCount = 5, DamageInflicted = 50 });
+            { ClientId = clientId, ServerId = 102, KillCount = 5, DamageInflicted = 50 });
             foreach (var serverId in new long[] { 100, 102 })
             {
                 context.Set<EFClientHitStatistic>().Add(new EFClientHitStatistic
                 {
-                    ClientId = clientId, ServerId = serverId, WeaponId = weapon.WeaponId, KillCount = 3, HitCount = 6, DamageInflicted = 60
+                    ClientId = clientId,
+                    ServerId = serverId,
+                    WeaponId = weapon.WeaponId,
+                    KillCount = 3,
+                    HitCount = 6,
+                    DamageInflicted = 60
                 });
                 context.Set<EFClientHitStatistic>().Add(new EFClientHitStatistic
                 {
-                    ClientId = clientId, ServerId = serverId, HitLocationId = location.HitLocationId, HitCount = 6, DamageInflicted = 60
+                    ClientId = clientId,
+                    ServerId = serverId,
+                    HitLocationId = location.HitLocationId,
+                    HitCount = 6,
+                    DamageInflicted = 60
                 });
             }
 

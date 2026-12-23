@@ -102,7 +102,7 @@ public class ZombieEventLog : DatedRecord
     public long ZombieEventLogId { get; set; }
 
     [NotMapped] public override long Id => ZombieEventLogId;
-    
+
     public EventLogType EventType { get; set; }
 
     // Navs mirror their nullable FKs — match-level events (e.g. EasterEggStep) have

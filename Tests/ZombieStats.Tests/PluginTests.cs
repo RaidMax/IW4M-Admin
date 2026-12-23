@@ -47,7 +47,7 @@ public sealed class PluginTests : IDisposable
         .Invoke(_plugin, [gameEvent, token])!;
     private EFClient Connect(long id) { var client = new EFClient { NetworkId = id, CurrentServer = _server }; _server.Clients.Add(client); return client; }
     private Task Script(string wire) => Handle("OnScriptEvent", new GameScriptEvent
-        { Owner = _server, ScriptData = wire, GameTime = 120, Source = GameEvent.EventSource.Log });
+    { Owner = _server, ScriptData = wire, GameTime = 120, Source = GameEvent.EventSource.Log });
 
     [Theory]
     [InlineData("AK", typeof(ClientKillEvent), false)]
@@ -76,7 +76,7 @@ public sealed class PluginTests : IDisposable
         using var hostTimeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
 
         var handler = Handle("OnScriptEvent", new GameScriptEvent
-            { Owner = _server, ScriptData = "GSE;RC;4", GameTime = 120, Source = GameEvent.EventSource.Log }, hostTimeout.Token);
+        { Owner = _server, ScriptData = "GSE;RC;4", GameTime = 120, Source = GameEvent.EventSource.Log }, hostTimeout.Token);
 
         // Returns once the host gives up, instead of holding the event slot until maintenance ends.
         Assert.Same(handler, await Task.WhenAny(handler, Task.Delay(TimeSpan.FromSeconds(10))));
@@ -248,19 +248,24 @@ public sealed class PluginTests : IDisposable
     {
         // Remove only this fixture's handlers; never clear subscriptions belonging to another fixture.
         foreach (var type in new[] { typeof(IManagementEventSubscriptions), typeof(IGameServerEventSubscriptions), typeof(IGameEventSubscriptions) })
-        foreach (var evt in type.GetEvents(BindingFlags.Public | BindingFlags.Static))
-        {
-            var handlerName = evt.Name switch
+            foreach (var evt in type.GetEvents(BindingFlags.Public | BindingFlags.Static))
             {
-                "Load" => "OnLoad", "Unload" => "OnUnload", "ClientStateAuthorized" => "OnClientAuthorized",
-                "ClientStateDisposed" => "OnClientDisposed", "ClientDataUpdated" => "OnClientDataUpdated",
-                "ScriptEventTriggered" => "OnScriptEvent", "MatchEnded" => "OnMatchEnded", "MatchStarted" => "OnMatchStarted",
-                _ => null
-            };
-            if (handlerName == null) continue;
-            var method = typeof(ZombiePlugin).GetMethod(handlerName, BindingFlags.NonPublic | BindingFlags.Instance)!;
-            evt.RemoveEventHandler(null, method.CreateDelegate(evt.EventHandlerType!, plugin));
-        }
+                var handlerName = evt.Name switch
+                {
+                    "Load" => "OnLoad",
+                    "Unload" => "OnUnload",
+                    "ClientStateAuthorized" => "OnClientAuthorized",
+                    "ClientStateDisposed" => "OnClientDisposed",
+                    "ClientDataUpdated" => "OnClientDataUpdated",
+                    "ScriptEventTriggered" => "OnScriptEvent",
+                    "MatchEnded" => "OnMatchEnded",
+                    "MatchStarted" => "OnMatchStarted",
+                    _ => null
+                };
+                if (handlerName == null) continue;
+                var method = typeof(ZombiePlugin).GetMethod(handlerName, BindingFlags.NonPublic | BindingFlags.Instance)!;
+                evt.RemoveEventHandler(null, method.CreateDelegate(evt.EventHandlerType!, plugin));
+            }
     }
 }
 

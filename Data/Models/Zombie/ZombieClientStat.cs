@@ -13,12 +13,12 @@ public abstract class ZombieClientStat : DatedRecord
     [NotMapped] public override long Id => ZombieClientStatId;
 
     public int? MatchId { get; set; }
-    
+
     [ForeignKey(nameof(MatchId))]
     public virtual ZombieMatch? Match { get; set; }
-    
+
     public int ClientId { get; set; }
-    [ForeignKey(nameof(ClientId))] 
+    [ForeignKey(nameof(ClientId))]
     public virtual EFClient Client { get; set; }
 
     public int Kills { get; set; }

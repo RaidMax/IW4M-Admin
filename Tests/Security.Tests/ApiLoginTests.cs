@@ -41,7 +41,9 @@ public class ApiLoginTests
 
     private static ServiceLoginRequest Request(int clientId, string password) => new()
     {
-        ClientId = clientId, Password = password, IpAddress = "192.0.2.1"
+        ClientId = clientId,
+        Password = password,
+        IpAddress = "192.0.2.1"
     };
 
     [Fact]

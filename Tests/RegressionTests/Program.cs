@@ -24,8 +24,11 @@ if (args is ["--package", var packageDirectory])
 var previousLocalization = SharedLibraryCore.Utilities.CurrentLocalization;
 SharedLibraryCore.Utilities.CurrentLocalization = new SharedLibraryCore.Localization.Layout(new Dictionary<string, string>
 {
-    ["GLOBAL_TIME_MINUTES"] = "minutes", ["GLOBAL_TIME_HOURS"] = "hours", ["GLOBAL_TIME_DAYS"] = "days",
-    ["GLOBAL_TIME_WEEKS"] = "weeks", ["GLOBAL_TIME_YEARS"] = "years"
+    ["GLOBAL_TIME_MINUTES"] = "minutes",
+    ["GLOBAL_TIME_HOURS"] = "hours",
+    ["GLOBAL_TIME_DAYS"] = "days",
+    ["GLOBAL_TIME_WEEKS"] = "weeks",
+    ["GLOBAL_TIME_YEARS"] = "years"
 });
 Check.Equal("Uebermaessiger Gebrauch von Schimpfwoertern",
     SharedLibraryCore.Utilities.RemoveDiacritics("Übermäßiger Gebrauch von Schimpfwörtern"),
@@ -71,8 +74,10 @@ await using (var context = factory.CreateContext())
 
     context.Clients.Add(new EFClient
     {
-        NetworkId = 998877, GameName = Reference.Game.T5,
-        CurrentAlias = new EFAlias { Name = "Regression", Link = new EFAliasLink() }, AliasLink = new EFAliasLink()
+        NetworkId = 998877,
+        GameName = Reference.Game.T5,
+        CurrentAlias = new EFAlias { Name = "Regression", Link = new EFAliasLink() },
+        AliasLink = new EFAliasLink()
     });
     await context.SaveChangesAsync();
 }

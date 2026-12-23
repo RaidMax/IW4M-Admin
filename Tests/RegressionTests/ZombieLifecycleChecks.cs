@@ -21,7 +21,8 @@ internal static class ZombieLifecycleChecks
         var client = new SharedLibraryCore.Database.Models.EFClient
         {
             NetworkId = 1234,
-            GameName = Reference.Game.T5, CurrentServer = destination
+            GameName = Reference.Game.T5,
+            CurrentServer = destination
         };
         var enhancer = DispatchProxy.Create<IZombieStatsEnhancer, CapturingEnhancer>();
         using var services = new ServiceCollection().AddSingleton(enhancer).BuildServiceProvider();

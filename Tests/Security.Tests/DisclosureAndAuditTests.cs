@@ -103,7 +103,9 @@ public class DisclosureAndAuditTests
         var service = NewService(harness, database, AccessorFor(Permission.Administrator, 9), meta: meta);
         var result = (await service.GetClientMetaAsync(new ClientMetaRequest
         {
-            ClientId = 3, Count = 10, MetaType = MetaType.AliasUpdate
+            ClientId = 3,
+            Count = 10,
+            MetaType = MetaType.AliasUpdate
         })).OfType<UpdatedAliasResponse>().ToList();
 
         Assert.NotEmpty(result);

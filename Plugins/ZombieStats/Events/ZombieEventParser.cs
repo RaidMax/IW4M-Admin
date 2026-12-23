@@ -204,10 +204,10 @@ public class ZombieEventParser(ILogger<ZombieEventParser> logger)
         return kind switch
         {
             "round_special" => ParseRoundSpecial(args),
-            "zombies"       => ParseZombiesRemaining(args),
-            "power"         => ParsePowerStateChange(scriptEvent, args),
-            "easter_egg"    => ParseEasterEgg(args),
-            _               => throw new ArgumentException($"Unknown ZW kind: {kind}"),
+            "zombies" => ParseZombiesRemaining(args),
+            "power" => ParsePowerStateChange(scriptEvent, args),
+            "easter_egg" => ParseEasterEgg(args),
+            _ => throw new ArgumentException($"Unknown ZW kind: {kind}"),
         };
     }
 

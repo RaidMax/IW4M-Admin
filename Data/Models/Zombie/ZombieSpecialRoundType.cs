@@ -67,38 +67,38 @@ public static class ZombieSpecialRoundTypeExtensions
     /// </summary>
     public static ZombieSpecialRoundType? FromGsc(string token) => token switch
     {
-        "dog"    => ZombieSpecialRoundType.Dog,
+        "dog" => ZombieSpecialRoundType.Dog,
         "monkey" => ZombieSpecialRoundType.Monkey,
         "leaper" => ZombieSpecialRoundType.Leaper,
-        "thief"  => ZombieSpecialRoundType.Thief,
-        "wasp"   => ZombieSpecialRoundType.Wasp,
+        "thief" => ZombieSpecialRoundType.Thief,
+        "wasp" => ZombieSpecialRoundType.Wasp,
         "spider" => ZombieSpecialRoundType.Spider,
-        "robot"  => ZombieSpecialRoundType.Robot,
-        "quad"   => ZombieSpecialRoundType.Quad,
-        "boss"   => ZombieSpecialRoundType.Boss,
-        "ee"     => ZombieSpecialRoundType.Ee,
-        "raps"   => ZombieSpecialRoundType.Raps,
-        "raz"    => ZombieSpecialRoundType.Raz,
+        "robot" => ZombieSpecialRoundType.Robot,
+        "quad" => ZombieSpecialRoundType.Quad,
+        "boss" => ZombieSpecialRoundType.Boss,
+        "ee" => ZombieSpecialRoundType.Ee,
+        "raps" => ZombieSpecialRoundType.Raps,
+        "raz" => ZombieSpecialRoundType.Raz,
         "sentinel" => ZombieSpecialRoundType.Sentinel,
-        _        => null,
+        _ => null,
     };
 
     /// <summary>Inverse of <see cref="FromGsc"/> — used for UI lookups (translation
     /// keys, badge icons) keyed by the canonical lower-case token.</summary>
     public static string ToToken(this ZombieSpecialRoundType type) => type switch
     {
-        ZombieSpecialRoundType.Dog    => "dog",
+        ZombieSpecialRoundType.Dog => "dog",
         ZombieSpecialRoundType.Monkey => "monkey",
         ZombieSpecialRoundType.Leaper => "leaper",
-        ZombieSpecialRoundType.Thief  => "thief",
-        ZombieSpecialRoundType.Wasp   => "wasp",
+        ZombieSpecialRoundType.Thief => "thief",
+        ZombieSpecialRoundType.Wasp => "wasp",
         ZombieSpecialRoundType.Spider => "spider",
-        ZombieSpecialRoundType.Robot  => "robot",
-        ZombieSpecialRoundType.Quad   => "quad",
-        ZombieSpecialRoundType.Boss   => "boss",
-        ZombieSpecialRoundType.Ee     => "ee",
-        ZombieSpecialRoundType.Raps   => "raps",
-        ZombieSpecialRoundType.Raz    => "raz",
+        ZombieSpecialRoundType.Robot => "robot",
+        ZombieSpecialRoundType.Quad => "quad",
+        ZombieSpecialRoundType.Boss => "boss",
+        ZombieSpecialRoundType.Ee => "ee",
+        ZombieSpecialRoundType.Raps => "raps",
+        ZombieSpecialRoundType.Raz => "raz",
         ZombieSpecialRoundType.Sentinel => "sentinel",
         _ => string.Empty,
     };

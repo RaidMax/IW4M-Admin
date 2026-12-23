@@ -2,5 +2,5 @@
 
 public class PlayerDownedGameEvent : ClientGameEvent
 {
-    
+
 }

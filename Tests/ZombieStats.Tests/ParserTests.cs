@@ -34,8 +34,11 @@ public sealed class ParserTests : IDisposable
 
     private GameScriptEvent Script(string data) => new()
     {
-        ScriptData = data, Owner = _server, GameTime = 120,
-        Time = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc), Source = GameEvent.EventSource.Log
+        ScriptData = data,
+        Owner = _server,
+        GameTime = 120,
+        Time = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc),
+        Source = GameEvent.EventSource.Log
     };
 
     [Theory]
@@ -114,8 +117,11 @@ public sealed class ParserTests : IDisposable
     }
 
     [Theory]
-    [InlineData("1", true)] [InlineData("true", true)] [InlineData("TRUE", true)]
-    [InlineData("0", false)] [InlineData("false", false)]
+    [InlineData("1", true)]
+    [InlineData("true", true)]
+    [InlineData("TRUE", true)]
+    [InlineData("0", false)]
+    [InlineData("false", false)]
     public void Round_data_accepts_game_boolean_renderings(string gameOver, bool expected)
     {
         var parsed = Assert.IsType<PlayerRoundDataGameEvent>(_parser.ParseScriptEvent(Script($"GSE;RD;{Player};2000;500;6;{gameOver}")));
@@ -152,12 +158,18 @@ public sealed class ParserTests : IDisposable
     }
 
     [Theory]
-    [InlineData("dog", ZombieSpecialRoundType.Dog)] [InlineData("monkey", ZombieSpecialRoundType.Monkey)]
-    [InlineData("leaper", ZombieSpecialRoundType.Leaper)] [InlineData("thief", ZombieSpecialRoundType.Thief)]
-    [InlineData("wasp", ZombieSpecialRoundType.Wasp)] [InlineData("spider", ZombieSpecialRoundType.Spider)]
-    [InlineData("robot", ZombieSpecialRoundType.Robot)] [InlineData("quad", ZombieSpecialRoundType.Quad)]
-    [InlineData("boss", ZombieSpecialRoundType.Boss)] [InlineData("ee", ZombieSpecialRoundType.Ee)]
-    [InlineData("raps", ZombieSpecialRoundType.Raps)] [InlineData("raz", ZombieSpecialRoundType.Raz)]
+    [InlineData("dog", ZombieSpecialRoundType.Dog)]
+    [InlineData("monkey", ZombieSpecialRoundType.Monkey)]
+    [InlineData("leaper", ZombieSpecialRoundType.Leaper)]
+    [InlineData("thief", ZombieSpecialRoundType.Thief)]
+    [InlineData("wasp", ZombieSpecialRoundType.Wasp)]
+    [InlineData("spider", ZombieSpecialRoundType.Spider)]
+    [InlineData("robot", ZombieSpecialRoundType.Robot)]
+    [InlineData("quad", ZombieSpecialRoundType.Quad)]
+    [InlineData("boss", ZombieSpecialRoundType.Boss)]
+    [InlineData("ee", ZombieSpecialRoundType.Ee)]
+    [InlineData("raps", ZombieSpecialRoundType.Raps)]
+    [InlineData("raz", ZombieSpecialRoundType.Raz)]
     [InlineData("sentinel", ZombieSpecialRoundType.Sentinel)]
     [InlineData("future_kind", null)]
     public void Special_round_tokens_are_forward_compatible(string token, ZombieSpecialRoundType? expected)
@@ -169,13 +181,21 @@ public sealed class ParserTests : IDisposable
     }
 
     [Theory]
-    [InlineData("")] [InlineData("GSE")] [InlineData("latency;123")] [InlineData("GSE;unknown")]
-    [InlineData("GSE;AK")] [InlineData("GSE;D;12345")]
-    [InlineData("GSE;RC;abc")] [InlineData("GSE;RC;2147483648")]
+    [InlineData("")]
+    [InlineData("GSE")]
+    [InlineData("latency;123")]
+    [InlineData("GSE;unknown")]
+    [InlineData("GSE;AK")]
+    [InlineData("GSE;D;12345")]
+    [InlineData("GSE;RC;abc")]
+    [InlineData("GSE;RC;2147483648")]
     [InlineData("GSE;RD;12345;2;allies;Name;abc;500;6;0")]
-    [InlineData("GSE;ZW;unknown")] [InlineData("GSE;ZW;easter_egg;unknown;zm_moon")]
-    [InlineData("GSE;ZW;easter_egg;step")] [InlineData("GSE;ZW;zombies;6;2")]
-    [InlineData("GSE;ZW;power;bad;world")] [InlineData("GSE;ZW;power;on;bad")]
+    [InlineData("GSE;ZW;unknown")]
+    [InlineData("GSE;ZW;easter_egg;unknown;zm_moon")]
+    [InlineData("GSE;ZW;easter_egg;step")]
+    [InlineData("GSE;ZW;zombies;6;2")]
+    [InlineData("GSE;ZW;power;bad;world")]
+    [InlineData("GSE;ZW;power;on;bad")]
     [InlineData("GSE;ZW;power;on;player")]
     [InlineData("GSE;ZP;12345;bad;allies;Name;down")]
     [InlineData("GSE;ZP;12345;2;allies;Name;unknown")]

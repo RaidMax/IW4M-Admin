@@ -80,8 +80,11 @@ public class GameSideTests
         // what the game writes when this player goes down
         var parsed = parser.ParseScriptEvent(new GameScriptEvent
         {
-            ScriptData = $"GSE;ZP;12345;2;allies;{name};down", Owner = server, GameTime = 120,
-            Time = DateTime.UtcNow, Source = GameEvent.EventSource.Log
+            ScriptData = $"GSE;ZP;12345;2;allies;{name};down",
+            Owner = server,
+            GameTime = 120,
+            Time = DateTime.UtcNow,
+            Source = GameEvent.EventSource.Log
         });
 
         Assert.True(parsed is null or PlayerDownedGameEvent,

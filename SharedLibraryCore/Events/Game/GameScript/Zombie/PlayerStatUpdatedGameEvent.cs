@@ -8,7 +8,7 @@ public class PlayerStatUpdatedGameEvent : ClientGameEvent
         Increment,
         Decrement
     }
-    
+
     public string StatTag { get; set; }
     public int StatValue { get; set; }
     public StatUpdateType UpdateType { get; set; }

@@ -278,6 +278,10 @@ public class Plugin : IPluginV2
         {
             PlayerRoundDataGameEvent roundData => roundData.CurrentRound,
             RoundEndEvent roundEnd => roundEnd.RoundNumber,
+            // Fills the gap until the first round ends, and after IW4MAdmin restarts mid-match.
+            ZombiesRemainingGameEvent { RoundNumber: > 0 } horde when scriptEvent.Owner.ZombieRoundNumber is null
+                                                                     && scriptEvent.Owner.GetClientsAsList().Count > 0
+                => horde.RoundNumber,
             _ => scriptEvent.Owner.ZombieRoundNumber
         };
 

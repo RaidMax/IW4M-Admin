@@ -141,6 +141,19 @@ public sealed class PluginTests : IDisposable
     }
 
     [Fact]
+    public async Task The_round_shows_from_the_first_horde_report_but_only_with_players_on()
+    {
+        await Script("GSE;ZW;zombies;1;6;0");
+        Assert.Null(_server.ZombieRoundNumber);
+        Connect(12345);
+        await Script("GSE;ZW;zombies;1;6;0");
+        Assert.Equal(1, _server.ZombieRoundNumber);
+        await Script("GSE;RC;2");
+        await Script("GSE;ZW;zombies;1;0;1"); // late report from the previous round
+        Assert.Equal(2, _server.ZombieRoundNumber);
+    }
+
+    [Fact]
     public async Task Each_round_is_queued_so_standard_stats_are_saved()
     {
         await Script("GSE;RC;7");

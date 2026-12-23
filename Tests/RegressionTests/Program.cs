@@ -100,8 +100,15 @@ using (var mysql = new Data.MigrationContext.MySqlDatabaseContext(
         Check.Equal(false, provider.Database.HasPendingModelChanges(),
             $"{provider.Database.ProviderName} migration snapshot matches model");
         var migrations = provider.Database.GetMigrations().ToList();
-        var script = provider.GetService<IMigrator>().GenerateScript(migrations[^2], migrations[^1]);
-        Check.Equal(true, script.Contains("JoinedRound") && script.Contains("RelativeSpeed"), "Provider scoring migration generates SQL");
+        string ScriptOf(string name)
+        {
+            var at = migrations.FindIndex(m => m.EndsWith(name));
+            return provider.GetService<IMigrator>().GenerateScript(migrations[at - 1], migrations[at]);
+        }
+
+        var scoring = ScriptOf("PersistZombieRoundScoring");
+        Check.Equal(true, scoring.Contains("JoinedRound") && scoring.Contains("RelativeSpeed"), "Provider scoring migration generates SQL");
+        Check.Equal(true, ScriptOf("AddZombieSkillInputs").Contains("RatedMatches"), "Provider skill migration generates SQL");
     }
 }
 

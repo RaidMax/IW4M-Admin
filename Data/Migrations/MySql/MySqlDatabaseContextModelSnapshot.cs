@@ -17,7 +17,7 @@ namespace Data.Migrations.MySql
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.8")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 64);
 
             MySqlModelBuilderExtensions.AutoIncrementColumns(modelBuilder);
@@ -1676,6 +1676,18 @@ namespace Data.Migrations.MySql
 
                     b.Property<int>("HighestRound")
                         .HasColumnType("int");
+
+                    b.Property<int>("RatedFails")
+                        .HasColumnType("int");
+
+                    b.Property<double>("RatedFailsExpected")
+                        .HasColumnType("double");
+
+                    b.Property<double?>("RatedMatches")
+                        .HasColumnType("double");
+
+                    b.Property<double>("RatedStanding")
+                        .HasColumnType("double");
 
                     b.Property<long?>("ServerId")
                         .HasColumnType("bigint");

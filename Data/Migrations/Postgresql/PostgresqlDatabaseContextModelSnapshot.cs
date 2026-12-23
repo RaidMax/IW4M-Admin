@@ -17,7 +17,7 @@ namespace Data.Migrations.Postgresql
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.8")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -1676,6 +1676,18 @@ namespace Data.Migrations.Postgresql
 
                     b.Property<int>("HighestRound")
                         .HasColumnType("integer");
+
+                    b.Property<int>("RatedFails")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("RatedFailsExpected")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("RatedMatches")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("RatedStanding")
+                        .HasColumnType("double precision");
 
                     b.Property<long?>("ServerId")
                         .HasColumnType("bigint");

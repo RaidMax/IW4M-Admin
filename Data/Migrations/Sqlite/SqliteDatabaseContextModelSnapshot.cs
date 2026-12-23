@@ -15,7 +15,7 @@ namespace Data.Migrations.Sqlite
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.8");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
             modelBuilder.Entity("Data.Models.Client.EFACSnapshotVector3", b =>
                 {
@@ -1601,6 +1601,18 @@ namespace Data.Migrations.Sqlite
 
                     b.Property<int>("HighestRound")
                         .HasColumnType("INTEGER");
+
+                    b.Property<int>("RatedFails")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("RatedFailsExpected")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("RatedMatches")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("RatedStanding")
+                        .HasColumnType("REAL");
 
                     b.Property<long?>("ServerId")
                         .HasColumnType("INTEGER");

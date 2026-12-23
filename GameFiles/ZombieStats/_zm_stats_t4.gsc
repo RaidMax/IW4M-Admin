@@ -33,6 +33,7 @@ Init()
     thread WatchPowerSwitches();
     thread WatchPowerStateChanges();
     thread WatchZombiesRemaining();
+    thread WatchMixedRounds();
 
     // --- Zombie Event Log Format --- //
     // Combat events (legacy format):
@@ -1898,6 +1899,71 @@ WatchPowerStateChanges()
     }
 }
 
+// How many zombies the round still has to spawn. Der Riese may mix dogs into a normal round, and on each
+// try it takes one off level.zombie_total for every neighbouring zone, whether or not a dog spawns.
+ZombiesToSpawn()
+{
+    remaining = level.zombie_total;
+    if ( IsDefined( level.zm_stats_wrongly_taken ) )
+    {
+        remaining += level.zm_stats_wrongly_taken;
+    }
+    if ( remaining < 0 )
+    {
+        return 0;
+    }
+    return remaining;
+}
+
+// Works out how much was wrongly taken off level.zombie_total: whatever it drops by beyond the zombies
+// that spawned. Only runs where dogs can be mixed in; in a dog round the count is right.
+WatchMixedRounds()
+{
+    level endon( "intermission" );
+    level.zm_stats_wrongly_taken = 0;
+    last_round = 0;
+    last_total = 0;
+    while ( true )
+    {
+        wait( 0.25 );
+        if ( !IsDefined( level.mixed_rounds_enabled ) || !level.mixed_rounds_enabled
+            || !IsDefined( level.zombie_total ) || !IsDefined( level.round_number ) )
+        {
+            continue;
+        }
+
+        dogs = GetAISpeciesArray( "all", "dog" );
+        for ( i = 0; i < dogs.size; i++ )
+        {
+            dogs[i].zm_stats_seen = true;
+        }
+
+        spawned = 0;
+        zombies = GetAIArray( "axis" );
+        for ( i = 0; i < zombies.size; i++ )
+        {
+            if ( !IsDefined( zombies[i].zm_stats_seen ) )
+            {
+                zombies[i].zm_stats_seen = true;
+                spawned++;
+            }
+        }
+
+        dog_round = IsDefined( level.flag ) && IsDefined( level.flag[ "dog_round" ] ) && level.flag[ "dog_round" ];
+        dropped = last_total - level.zombie_total;
+        last_total = level.zombie_total;
+        if ( level.round_number != last_round || dog_round )
+        {
+            last_round = level.round_number;
+            level.zm_stats_wrongly_taken = 0;
+        }
+        else if ( dropped > spawned )
+        {
+            level.zm_stats_wrongly_taken += dropped - spawned;
+        }
+    }
+}
+
 // Periodic emission of (round, zombies-remaining-to-spawn, currently-alive). Lets
 // the live modal compute true "zombies cleared" = budget - remaining - alive,
 // which captures trap kills / environmental kills / friendly grenade splash —
@@ -1921,7 +1987,7 @@ WatchZombiesRemaining()
         {
             continue;
         }
-        remaining = level.zombie_total;
+        remaining = ZombiesToSpawn();
         alive = get_enemy_count();
         if ( remaining == last_remaining && alive == last_alive )
         {

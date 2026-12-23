@@ -14,6 +14,36 @@ using Stats.Dtos;
 
 static class StatsChecks
 {
+    // Each saved rating was a share of that day's best player, so a freak score on one day pushed
+    // everyone rated that day below weaker players rated on another.
+    private static async Task CheckRatingScale(IDatabaseContextFactory factory, StatManager statManager)
+    {
+        await using (var ctx = factory.CreateContext())
+        {
+            var bucket = new EFPerformanceBucket { Code = "audit-scale" };
+            var server = new EFServer { ServerId = 110, Port = 28970, EndPoint = "audit-scale", PerformanceBucket = bucket };
+            ctx.AddRange(bucket, server);
+            foreach (var (name, z, saved) in new[] { ("weaker", 1d, 800d), ("stronger", 2.5, 550d), ("best", 3d, 600d) })
+            {
+                var client = new Data.Models.Client.EFClient
+                {
+                    NetworkId = 7000 + (long)saved,
+                    CurrentAlias = new Data.Models.EFAlias { Name = name, Link = new Data.Models.EFAliasLink() },
+                    AliasLink = new Data.Models.EFAliasLink()
+                };
+                ctx.AddRange(client,
+                    new EFClientStatistics { Client = client, Server = server, Kills = 1, TimePlayed = 3600 },
+                    new EFClientRankingHistory { Client = client, PerformanceBucket = bucket, Newest = true, Ranking = 0, ZScore = z, PerformanceMetric = saved, CreatedDateTime = DateTime.UtcNow });
+            }
+
+            await ctx.SaveChangesAsync();
+        }
+
+        var board = (await statManager.GetNewTopStats(0, 25, performanceBucketCode: "audit-scale")).Players;
+        Check.Equal("best,stronger,weaker", string.Join(",", board.Select(p => p.Name)), "Category board order across rating days");
+        Check.Equal("1000,917,667", string.Join(",", board.Select(p => (p.Performance ?? 0).ToString("F0"))), "Category ratings share one scale");
+    }
+
     public static async Task Run(IDatabaseContextFactory factory)
     {
         int clientId;
@@ -63,6 +93,7 @@ static class StatsChecks
         { LocalizationName = "en-US" };
         var result = await statManager.GetNewTopStats(0, 25, performanceBucketCode: "audit-a");
         Check.Equal(10, result.Players.Single().Kills, "Category leaderboard totals");
+        await CheckRatingScale(factory, statManager);
         var helper = new AdvancedClientStatsResourceQueryHelper(NullLogger<AdvancedClientStatsResourceQueryHelper>.Instance, factory,
             manager, new DefaultSettings { GameStrings = new GameStringConfiguration() }, viewer, statManager);
         var advanced = await helper.QueryResource(new StatsInfoRequest { ClientId = clientId, PerformanceBucketCode = "audit-a" });

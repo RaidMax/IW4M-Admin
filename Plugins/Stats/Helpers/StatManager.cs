@@ -131,6 +131,29 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                               && ranking.Client.TotalConnectionTime >= (int)minPlayTime.TotalSeconds;
         }
 
+        /// <summary>
+        /// Puts saved category ratings on one scale, from the z-score each was made from: the best player
+        /// on the board has 1000. Saved ratings used the best player of their own day, so one freak score
+        /// moved everyone rated while it lasted. Server ratings are raw performance and stay as they are.
+        /// </summary>
+        public async Task<Func<double?, double?, double?>> GetRatingScale(DatabaseContext context,
+            PerformanceBucketConfiguration bucketConfig, long? serverId)
+        {
+            if (serverId is not null)
+            {
+                return (_, saved) => saved;
+            }
+
+            var best = await context.Set<EFClientRankingHistory>()
+                .Where(GetNewRankingFunc(bucketConfig.RankingExpiration, bucketConfig.ClientMinPlayTime,
+                    performanceBucketCode: bucketConfig.Code))
+                .MaxAsync(ranking => ranking.ZScore);
+            // Someone no longer on the board can have been better than anyone on it.
+            return (zScore, saved) => best is > 0 && zScore is not null
+                ? Math.Min(1000, zScore.GetRatingForZScore(best.Value) ?? 0)
+                : saved;
+        }
+
         public async Task<int> GetTotalRankedPlayers(long? serverId = null, string performanceBucket = null)
         {
             var bucketConfig = await GetBucketConfig(serverId, performanceBucket);
@@ -150,6 +173,7 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
             public double? ZScore { get; set; }
             public int? Ranking { get; set; }
             public DateTime CreatedDateTime { get; set; }
+            public bool Newest { get; set; }
         }
 
         public async Task<(List<TopStatsInfo> Players, int RankingHistoryRowsConsumed)> GetNewTopStats(
@@ -168,11 +192,16 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
             // filter until we have `count` qualifying clients (or exhaust the source).
             // The caller advances its offset by the *ranking-history rows consumed*
             // returned in the tuple, so successive pages don't re-walk rejected rows.
-            var rankingIdsQuery = context.Set<EFClientRankingHistory>()
+            var rankedClients = context.Set<EFClientRankingHistory>()
                 .Where(GetNewRankingFunc(bucketConfig.RankingExpiration, bucketConfig.ClientMinPlayTime, serverId: serverId,
-                    bucketConfig.Code))
-                .OrderByDescending(ranking => ranking.PerformanceMetric)
+                    bucketConfig.Code));
+            // A category rating is a share of the best player's at the moment it was saved, so ratings
+            // from different days don't compare. The z-score behind them does.
+            var rankingIdsQuery = (serverId is null
+                    ? rankedClients.OrderByDescending(ranking => ranking.ZScore)
+                    : rankedClients.OrderByDescending(ranking => ranking.PerformanceMetric))
                 .Select(ranking => ranking.ClientId);
+            var rate = await GetRatingScale(context, bucketConfig, serverId);
 
             // Bucket classification by live server population — replaces the legacy
             // hardcoded literal "zombies" check so admins can name buckets freely.
@@ -279,6 +308,10 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                     CreatedDateTime = ranking.CreatedDateTime
                 })
                 .ToListAsync();
+            foreach (var ranking in pageRankings)
+            {
+                ranking.PerformanceMetric = rate(ranking.ZScore, ranking.PerformanceMetric);
+            }
 
             // Fetched once per player; joining them above repeated both on every history row.
             var clientInfo = await context.Clients

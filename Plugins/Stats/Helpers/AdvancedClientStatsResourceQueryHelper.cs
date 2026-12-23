@@ -132,8 +132,20 @@ namespace Stats.Helpers
                             || (ratingsBucketIsDefault && r.PerformanceBucketId == null))
                 .OrderByDescending(r => r.CreatedDateTime)
                 .Take(100)
-                .Select(r => new { r.Newest, r.PerformanceMetric, r.ZScore, r.CreatedDateTime, r.Ranking })
+                .Select(r => new StatManager.RankingSnapshot
+                {
+                    Newest = r.Newest,
+                    PerformanceMetric = r.PerformanceMetric,
+                    ZScore = r.ZScore,
+                    CreatedDateTime = r.CreatedDateTime,
+                    Ranking = r.Ranking
+                })
                 .ToListAsync();
+            var rate = await statManager.GetRatingScale(context, bucketConfig, serverId);
+            foreach (var rating in ratings)
+            {
+                rating.PerformanceMetric = rate(rating.ZScore, rating.PerformanceMetric);
+            }
 
             var legacyStats = await context.Set<EFClientStatistics>()
                 .Where(stat => stat.ClientId == query.ClientId)

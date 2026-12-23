@@ -110,6 +110,18 @@ function SetupCallbacks()
     level.callbackPlayerLastStandOriginal = level.callbackplayerlaststand;
     level.callbackplayerlaststand = &OnPlayerDowned;
 
+    // Parasites, Meatballs, spiders and Sentinel Drones are vehicles, not actors. Origins has
+    // none of them and swaps its own vehicle callback in and out during the main quest, so
+    // it is left alone there.
+    level.iw4m_track_vehicles = getdvarstring( "mapname" ) != "zm_tomb";
+    if ( level.iw4m_track_vehicles )
+    {
+        level.callbackVehicleDamageOriginal = level.callbackvehicledamage;
+        level.callbackvehicledamage = &OnVehicleDamage;
+        level.callbackVehicleKilledOriginal = level.callbackvehiclekilled;
+        level.callbackvehiclekilled = &OnVehicleKilled;
+    }
+
     // Maps that overwrite level.callback* post-init (e.g. zm_tomb.gsc:244
     // sets &tomb_actor_damage_override_wrapper). Periodic re-install captures
     // map fn as new Original to chain through.
@@ -147,6 +159,18 @@ function WatchdogCallbacks()
             level.callbackplayerlaststand = &OnPlayerDowned;
         }
 
+        if ( level.iw4m_track_vehicles && level.callbackvehicledamage != &OnVehicleDamage )
+        {
+            level.callbackVehicleDamageOriginal = level.callbackvehicledamage;
+            level.callbackvehicledamage = &OnVehicleDamage;
+        }
+
+        if ( level.iw4m_track_vehicles && level.callbackvehiclekilled != &OnVehicleKilled )
+        {
+            level.callbackVehicleKilledOriginal = level.callbackvehiclekilled;
+            level.callbackvehiclekilled = &OnVehicleKilled;
+        }
+
         wait ( 5 );
     }
 }
@@ -163,6 +187,8 @@ function WaitForPlayerConnect()
 
         player thread WaitForPlayerRevive();
         player thread WaitForPlayerZombified();
+        player thread TrackPlayerDowned();
+        player thread TrackPlayerSpawned();
         player thread WaitForPerkBought();
         player thread WaitForGobbleGumActivate();
     }
@@ -245,12 +271,59 @@ function WaitForPlayerZombified()
 
     for ( ;; )
     {
-        // T7: _zm.gsc fires self notify(#"zombified") when downed player
-        // is moved to spectator after revive timer expires.
+        // Fired when a player is moved to spectator: after a bleed-out, but also for a mid-game
+        // joiner waiting for the next round. Only a player who went down can have died.
         self waittill( "zombified" );
-        playerInfo = BuildPlayerInfoString( self );
-        logprint( "GSE;K;" + playerInfo + ";ffffffff;-1;axis;Zombie;default_weapon;0;MOD_MELEE;none\n" );
+
+        if ( !IsDefined( self.iw4m_downed ) || !self.iw4m_downed )
+        {
+            self.iw4m_in_match = false;
+            continue;
+        }
+
+        self.iw4m_downed = false;
+
+        logprint( "GSE;K;" + BuildPlayerInfoString( self ) + ";ffffffff;-1;axis;Zombie;default_weapon;0;MOD_MELEE;none\n" );
     }
+}
+
+// self.iw4m_downed: the player is in last stand. OnPlayerDowned sets it too, but the engine
+// skips that callback for the down that ends the game.
+function TrackPlayerDowned()
+{
+    self endon( "disconnect" );
+
+    for ( ;; )
+    {
+        self waittill( "player_downed" );
+        self.iw4m_downed = true;
+    }
+}
+
+// self.iw4m_in_match: false while a mid-game joiner waits in spectator, true once spawned.
+function TrackPlayerSpawned()
+{
+    self endon( "disconnect" );
+
+    for ( ;; )
+    {
+        self waittill( "spawned_player" );
+        self.iw4m_in_match = true;
+        self.iw4m_downed = false;
+    }
+}
+
+// Whether the player took part in the game that just ended. sessionstate cannot answer that:
+// the engine rewrites it for every player when the game ends. It is only the fallback for a
+// player no spawn was seen for.
+function IsPlayerInMatch( player )
+{
+    if ( IsDefined( player.iw4m_in_match ) )
+    {
+        return player.iw4m_in_match;
+    }
+
+    return !IsDefined( player.sessionstate ) || player.sessionstate != "spectator";
 }
 
 function WaitForPlayerRevive()
@@ -262,6 +335,15 @@ function WaitForPlayerRevive()
         // Same notify as T6. T7 _zm_laststand fires this on the revivee
         // with the reviver as the second arg.
         self waittill( "player_revived", reviver );
+        wasDowned = IsDefined( self.iw4m_downed ) && self.iw4m_downed;
+        self.iw4m_downed = false;
+
+        // No reviver and no down: not a revive (Mob of the Dead notifies this when a player
+        // leaves afterlife).
+        if ( !wasDowned && ( !IsDefined( reviver ) || !IsPlayer( reviver ) ) )
+        {
+            continue;
+        }
 
         // Self-revive (solo Quick Revive auto / Self Revive gobblegum):
         // reviver==self. Emit distinct subtype so downstream classification
@@ -297,9 +379,11 @@ function WaitForRoundChange()
     {
         result = level util::waittill_any_return( "intermission", "between_round_over" );
 
+        isGameOver = IsDefined( result ) && result == "intermission";
+
         players = getplayers();
 
-        for ( i = 0; i < players.size; i++ )
+        for ( i = 0; isGameOver && i < players.size; i++ )
         {
             // Already-zombified players are emitted by WaitForPlayerZombified.
             if ( IsDefined( players[i].is_zombie ) && players[i].is_zombie )
@@ -307,16 +391,13 @@ function WaitForRoundChange()
                 continue;
             }
 
-            // Mid-game joiners waiting in spectator never played this match; only players
-            // still up or in last stand get the synthetic game-over death.
-            if ( IsDefined( players[i].sessionstate ) && players[i].sessionstate == "spectator" )
+            // Mid-game joiners still waiting in spectator never played this match.
+            if ( !IsPlayerInMatch( players[i] ) )
             {
                 continue;
             }
-            if ( zombie_utility::get_current_zombie_count() == 0 )
-            {
-                continue;
-            }
+
+            // game is over so we print out their death
             playerInfo = BuildPlayerInfoString( players[i] );
             logprint( "GSE;K;" + playerInfo + ";ffffffff;-1;axis;Zombie;default_weapon;0;MOD_MELEE;none\n" );
         }
@@ -325,7 +406,6 @@ function WaitForRoundChange()
         // is concurrent; same-frame K+RD can race and drop Deaths stat.
         wait ( 0.1 );
 
-        isGameOver = IsDefined( result ) && result == "intermission";
         PrintPlayerRoundData( isGameOver );
 
         if ( isGameOver )
@@ -398,29 +478,35 @@ function GetReportedDamageCap()
     return undefined;
 }
 
+// Runs the engine's damage handling first, then logs the health the hit actually removed.
+// iDamage is the raw hit: the engine's override can scale it, zero it or kill with it, and
+// self.health is still the pre-hit value here, so neither can be trusted up front. A lethal
+// hit logs nothing: OnActorKilled reports it, so one hit is never counted twice.
 function OnActorDamage( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, vDamageOrigin, psOffsetTime, boneIndex, modelIndex, surfaceType, vSurfaceNormal )
 {
-    if ( IsPlayer( eInflictor ) || IsPlayer( eAttacker ) || IsPlayer( self ) )
-    {
-        victimInfo = BuildPlayerInfoString( self );
-        attackerInfo = BuildPlayerInfoString( eAttacker );
-        if ( IsPlayer( eInflictor ) ) { attackerInfo = BuildPlayerInfoString( eInflictor ); }
-        weaponName = WeaponName( sWeapon );
-
-        // Skip on lethal hit — kill callback covers it.
-        if ( IsDefined( self.health ) && self.health > 0 )
-        {
-            reportedDamage = iDamage;
-            cap = self GetReportedDamageCap();
-            if ( IsDefined( cap ) && reportedDamage > cap )
-            {
-                reportedDamage = cap;
-            }
-            logprint( "GSE;AD;" + victimInfo + ";" + attackerInfo + ";" + weaponName + ";" + reportedDamage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n" );
-        }
-    }
+    // Read back by OnActorKilled, which runs inside the call below on a lethal hit.
+    self.iw4m_health = self.health;
 
     self [[ level.callbackActorDamageOriginal ]]( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, vDamageOrigin, psOffsetTime, boneIndex, modelIndex, surfaceType, vSurfaceNormal );
+
+    if ( !IsDefined( self ) || !IsDefined( self.health ) || !IsDefined( self.iw4m_health ) || self.health <= 0 )
+    {
+        return;
+    }
+
+    damage = self.iw4m_health - self.health;
+    self.iw4m_health = self.health;
+
+    if ( damage > 0 && ( IsPlayer( eInflictor ) || IsPlayer( eAttacker ) ) )
+    {
+        attackerInfo = BuildPlayerInfoString( eAttacker );
+        if ( IsPlayer( eInflictor ) )
+        {
+            attackerInfo = BuildPlayerInfoString( eInflictor );
+        }
+
+        logprint( "GSE;AD;" + BuildPlayerInfoString( self ) + ";" + attackerInfo + ";" + WeaponName( sWeapon ) + ";" + damage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n" );
+    }
 }
 
 // T7 ZM actor-killed signature (8 args — _zm.gsc:6136 actor_killed_override). Same as T6.
@@ -435,6 +521,11 @@ function OnActorKilled( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, 
 
         damage = iDamage;
         cap = self GetReportedDamageCap();
+        // The final blow only removes the health that was left (see OnActorDamage).
+        if ( IsDefined( self.iw4m_health ) && self.iw4m_health > 0 )
+        {
+            cap = self.iw4m_health;
+        }
         if ( IsDefined( cap ) && damage > cap )
         {
             damage = cap;
@@ -445,28 +536,106 @@ function OnActorKilled( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, 
     self [[ level.callbackActorKilledOriginal ]]( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sHitLoc, psOffsetTime );
 }
 
-// T7 ZM player-damage signature (13 args — _zm.gsc:1599 callback_playerdamage).
-// Adds vDamageOrigin, vSurfaceNormal vs T6's 11.
-function OnPlayerDamaged( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, vDamageOrigin, psOffsetTime, boneIndex, vSurfaceNormal )
+// Vehicle-type enemies share the zombie wire events. Other vehicles (dragons, drones the
+// players control) are not on the zombie team.
+function IsEnemyVehicle( vehicle )
 {
-    if ( IsPlayer( eInflictor ) || IsPlayer( eAttacker ) || IsPlayer( self ) )
-    {
-        victimInfo = BuildPlayerInfoString( self );
-        attackerInfo = BuildPlayerInfoString( eAttacker );
-        if ( IsPlayer( eInflictor ) ) { attackerInfo = BuildPlayerInfoString( eInflictor ); }
-        weaponName = WeaponName( sWeapon );
+    return IsDefined( vehicle ) && IsDefined( vehicle.team ) && IsDefined( level.zombie_team ) && vehicle.team == level.zombie_team;
+}
 
-        // Player victim — bound received damage by the player's max HP. self is the player.
-        reportedDamage = iDamage;
-        cap = self GetReportedDamageCap();
-        if ( IsDefined( cap ) && reportedDamage > cap )
-        {
-            reportedDamage = cap;
-        }
-        logprint( "GSE;D;" + victimInfo + ";" + attackerInfo + ";" + weaponName + ";" + reportedDamage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n" );
+function LogVehicleHit( eventCode, eInflictor, eAttacker, damage, sMeansOfDeath, sWeapon, sHitLoc )
+{
+    attackerInfo = BuildPlayerInfoString( eAttacker );
+    if ( IsPlayer( eInflictor ) )
+    {
+        attackerInfo = BuildPlayerInfoString( eInflictor );
     }
 
-    self [[ level.callbackPlayerDamageOriginal ]]( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, vDamageOrigin, psOffsetTime, boneIndex, vSurfaceNormal );
+    hitLocation = "none";
+    if ( IsDefined( sHitLoc ) && sHitLoc != "" )
+    {
+        hitLocation = sHitLoc;
+    }
+
+    logprint( "GSE;" + eventCode + ";" + BuildPlayerInfoString( self ) + ";" + attackerInfo + ";" + WeaponName( sWeapon ) + ";" + damage + ";" + sMeansOfDeath + ";" + hitLocation + "\n" );
+}
+
+// 15 args (_zm.gsc vehicle_damage_override). Same approach as OnActorDamage.
+function OnVehicleDamage( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, vDamageOrigin, psOffsetTime, damageFromUnderneath, modelIndex, partName, vSurfaceNormal )
+{
+    self.iw4m_health = self.health;
+
+    self [[ level.callbackVehicleDamageOriginal ]]( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, vDamageOrigin, psOffsetTime, damageFromUnderneath, modelIndex, partName, vSurfaceNormal );
+
+    if ( !IsDefined( self ) || !IsDefined( self.health ) || !IsDefined( self.iw4m_health ) || self.health <= 0 )
+    {
+        return;
+    }
+
+    damage = self.iw4m_health - self.health;
+    self.iw4m_health = self.health;
+
+    if ( damage > 0 && ( IsPlayer( eInflictor ) || IsPlayer( eAttacker ) ) && IsEnemyVehicle( self ) )
+    {
+        self LogVehicleHit( "AD", eInflictor, eAttacker, damage, sMeansOfDeath, sWeapon, sHitLoc );
+    }
+}
+
+// 8 args (_globallogic_vehicle.gsc callback_vehiclekilled).
+function OnVehicleKilled( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sHitLoc, psOffsetTime )
+{
+    if ( ( IsPlayer( eInflictor ) || IsPlayer( eAttacker ) ) && IsEnemyVehicle( self ) )
+    {
+        damage = iDamage;
+        if ( IsDefined( self.iw4m_health ) && self.iw4m_health > 0 && damage > self.iw4m_health )
+        {
+            damage = self.iw4m_health;
+        }
+
+        self LogVehicleHit( "AK", eInflictor, eAttacker, damage, sMeansOfDeath, sWeapon, sHitLoc );
+    }
+
+    self [[ level.callbackVehicleKilledOriginal ]]( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sHitLoc, psOffsetTime );
+}
+
+// T7 ZM player-damage signature (13 args — _zm.gsc:1599 callback_playerdamage).
+// Adds vDamageOrigin, vSurfaceNormal vs T6's 11.
+// Logs the health the hit actually removed. The engine drops teammate damage and perk or
+// last-stand immunities, and rewrites most other amounts, after this callback receives iDamage.
+// The original is threaded because it can wait (even forever) on the hit that ends the game.
+function OnPlayerDamaged( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, vDamageOrigin, psOffsetTime, boneIndex, vSurfaceNormal )
+{
+    healthBefore = self.health;
+
+    self thread [[ level.callbackPlayerDamageOriginal ]]( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, vDamageOrigin, psOffsetTime, boneIndex, vSurfaceNormal );
+
+    if ( !IsDefined( self ) || !IsDefined( self.health ) || !IsDefined( healthBefore ) )
+    {
+        return;
+    }
+
+    damage = healthBefore - self.health;
+
+    // Mob of the Dead raises health when a fatal hit sends the player into afterlife.
+    if ( damage < 0 )
+    {
+        damage = iDamage;
+        if ( damage > healthBefore )
+        {
+            damage = healthBefore;
+        }
+    }
+
+    if ( damage > 0 )
+    {
+        attackerInfo = BuildPlayerInfoString( eAttacker );
+        if ( IsPlayer( eInflictor ) )
+        {
+            attackerInfo = BuildPlayerInfoString( eInflictor );
+        }
+
+        logprint( "GSE;D;" + BuildPlayerInfoString( self ) + ";" + attackerInfo + ";" + WeaponName( sWeapon ) + ";" + damage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n" );
+    }
 }
 
 // T7 ZM laststand signature (9 args — _zm.gsc:1536 callback_playerlaststand). Same as T6.
@@ -475,6 +644,7 @@ function OnPlayerDowned( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon,
     // De-dupe re-fires while player is still downed.
     if ( !IsDefined( self.revivetrigger ) )
     {
+        self.iw4m_downed = true;
         logprint( "GSE;ZP;" + BuildPlayerInfoString( self ) + ";down\n" );
     }
 
@@ -497,16 +667,18 @@ function PrintPlayerRoundData( isGameOver )
 
     for ( i = 0; i < players.size; i++ )
     {
-        // At game over keep players who bled out this round (is_zombie): the engine leaves
-        // them in spectator through intermission, and without this RD their final round and
-        // match completion are never recorded. Never-spawned joiners are still skipped.
-        if ( IsDefined( players[i].sessionstate ) && players[i].sessionstate == "spectator" )
+        // At game over the players who bled out this round still need their final RD, so only
+        // joiners who were never in the match are skipped.
+        if ( isGameOver )
         {
-            bledOut = IsDefined( players[i].is_zombie ) && players[i].is_zombie;
-            if ( !isGameOver || !bledOut )
+            if ( !IsPlayerInMatch( players[i] ) )
             {
                 continue;
             }
+        }
+        else if ( IsDefined( players[i].sessionstate ) && players[i].sessionstate == "spectator" )
+        {
+            continue;
         }
 
         totalScore = 0;
@@ -1372,7 +1544,7 @@ function WaitForT7EasterEggSteps()
             //   Upgraded Bouncing Bettys (Trip Mines) — "bouncingbetty_holly"
             //     mine type registered at zm_zod_ee_side.gsc:65.
             //   Upgraded Li'l Arnies — hash-literal terminal notify
-            //     #"hash_21edb6b6" fired at zm_zod_ee_side.gsc:1481 after the
+            //     hash 0x21edb6b6 fired at zm_zod_ee_side.gsc:1481 after the
             //     stage-dance cutscene. BO3 EOL = hash frozen, safe to wait.
             level thread WatchWeaponSubstringUpgrade( "zod_riotshield_upgraded", "t7_soe_shield_upgrade" );
             level thread WatchWeaponSubstringUpgrade( "bouncingbetty_holly",     "t7_soe_betty_upgrade" );
@@ -1454,10 +1626,10 @@ function WaitForT7EasterEggSteps()
             //   run + shoot aq_wh_burial_chamber_damage_trig, no flag) -> repaired
             //   -> placed -> upgraded.
             level thread WatchT7FlagStep( "wolf_howl_paintings", "t7_de_bow_wolf_paintings" );
-            level thread WatchT7EntDamageStep( "aq_wh_skull_shrine_trig", "t7_de_bow_wolf_shrine" );
+            level thread WatchT7BowHitStep( "aq_wh_skull_shrine_trig", "t7_de_bow_wolf_shrine", "wolf_howl_paintings" );
             level thread WatchT7WolfSkullPlaced( "t7_de_bow_wolf_skull" );
             level thread WatchT7FlagStep( "wolf_howl_escort", "t7_de_bow_wolf_escort" );
-            level thread WatchT7EntDamageStep( "aq_wh_burial_chamber_damage_trig", "t7_de_bow_wolf_symbol" );
+            level thread WatchT7BowHitStep( "aq_wh_burial_chamber_damage_trig", "t7_de_bow_wolf_symbol", "wolf_howl_escort" );
             level thread WatchT7FlagStep( "wolf_howl_repaired", "t7_de_bow_wolf_repaired" );
             level thread WatchT7FlagStep( "wolf_howl_placed", "t7_de_bow_wolf_placed" );
             level thread WatchT7FlagStep( "wolf_howl_upgraded", "t7_de_bow_wolf_upgraded" );
@@ -1533,7 +1705,7 @@ function WaitForT7EasterEggSteps()
             // Gorod Krovi — FOUR quests, all solo-canonical:
             //   Love and War (main): 8 steps from zm_stalingrad_ee_main.gsc +
             //     zm_stalingrad_gauntlet.gsc. Terminal is a hashed notify
-            //     (#"hash_6460283a") fired inside ee_outro() — no named flag
+            //     (hash 0x6460283a) fired inside ee_outro() — no named flag
             //     exists for "EE complete" on this map. Real call site:
             //     zm_stalingrad_nikolai.gsc:114 post-boss-defeat.
             //   Song "Dead Ended" — 3 vodka bottles → "dead_ended" state.
@@ -1592,7 +1764,7 @@ function WaitForT7EasterEggSteps()
             level thread WatchT7FlagStep( "boss_fight",            "t7_rv_boss" );
             level thread WatchT7FlagStep( "ending_room",           "t7_rv_complete" );
             // The Gift: side_ee_song_bear (same shared bear pattern).
-            level thread WatchT7SongScriptOriginAtStruct( "side_ee_song_bear", "t7_rv_song", 3 );
+            level thread WatchT7NotifyCounter( "iw4m_sr2aw55", "t7_rv_song", 3 );
             level thread WatchT7FlagStep( "lil_arnie_prereq_done", "t7_rv_arnie_prereq" );
             level thread WatchT7FlagStep( "lil_arnie_done",        "t7_rv_arnie_done" );
             break;
@@ -1604,10 +1776,11 @@ function WaitForT7EasterEggSteps()
             //     notifies once per barrel destroyed.
             //   Hide-and-Seek "Samantha's Lullaby" (NEW Chronicles) — 4 hidden
             //     buttons → snd_zhdegg_activate flag set by zm_prototype.gsc:659.
-            //     The post-flag doll-hunt phase has no server-visible state we
-            //     can hook; flag completion is our terminal.
+            //     That flag only STARTS the doll hunt. _zm_audio_zhd.gsc sets
+            //     snd_zhdegg_completed when it is finished, on every Chronicles
+            //     map (Origins sets it itself), so that is the step we wait for.
             level thread WatchT7MusicStateStep( "undone", "t7_nu_song" );
-            level thread WatchT7FlagStep( "snd_zhdegg_activate", "t7_nu_hns" );
+            level thread WatchT7FlagStep( "snd_zhdegg_completed", "t7_nu_hns" );
             break;
         case "zm_asylum":
             // Verruckt — two EEs:
@@ -1618,7 +1791,7 @@ function WaitForT7EasterEggSteps()
             //     flushed in 935 pattern (right 9 / middle 3 / left 5) →
             //     snd_zhdegg_activate set by zm_asylum.gsc:1512.
             level thread WatchT7MusicStateStep( "lullaby_for_a_dead_man", "t7_vr_song" );
-            level thread WatchT7FlagStep( "snd_zhdegg_activate", "t7_vr_hns" );
+            level thread WatchT7FlagStep( "snd_zhdegg_completed", "t7_vr_hns" );
             break;
         case "zm_sumpf":
             // Shi No Numa — two EEs:
@@ -1630,7 +1803,7 @@ function WaitForT7EasterEggSteps()
             //     pans in Fishing Hut shot with starting pistol → flag set by
             //     zm_sumpf.gsc:1268.
             level thread WatchT7MusicStateStep( "the_one", "t7_sh_song" );
-            level thread WatchT7FlagStep( "snd_zhdegg_activate", "t7_sh_hns" );
+            level thread WatchT7FlagStep( "snd_zhdegg_completed", "t7_sh_hns" );
             break;
         case "zm_cosmodrome":
             // Ascension — FOUR quests:
@@ -1655,9 +1828,9 @@ function WaitForT7EasterEggSteps()
             level thread WatchT7FlagStep( "weapons_combined",    "t7_as_complete" );
             // Abracadavre: songstructs via shared zm_audio_zhd mechanism.
             // NRTD: egg_phone structs use self.broken (not b_activated).
-            level thread WatchT7SongScriptOriginAtStruct( "songstructs", "t7_as_song_abracadavre", 3 );
+            level thread WatchT7NotifyCounter( "iw4m_fhzdd93", "t7_as_song_abracadavre", 3 );
             level thread WatchT7SongStructBroken(         "egg_phone",   "t7_as_song_nrtd",        3 );
-            level thread WatchT7FlagStep( "snd_zhdegg_activate", "t7_as_hns" );
+            level thread WatchT7FlagStep( "snd_zhdegg_completed", "t7_as_hns" );
             break;
         case "zm_theater":
             // Kino der Toten — TWO quests, no main EE (W@W/BO1 never had one,
@@ -1669,8 +1842,8 @@ function WaitForT7EasterEggSteps()
             //     return to original. snd_zhdegg_activate flag set by
             //     zm_theater_amb.gsc:483 on terminal step.
             // "115": songstructs via shared zm_audio_zhd mechanism.
-            level thread WatchT7SongScriptOriginAtStruct( "songstructs", "t7_kn_song", 3 );
-            level thread WatchT7FlagStep( "snd_zhdegg_activate", "t7_kn_hns" );
+            level thread WatchT7NotifyCounter( "iw4m_fhzdd93", "t7_kn_song", 3 );
+            level thread WatchT7FlagStep( "snd_zhdegg_completed", "t7_kn_hns" );
             break;
         case "zm_moon":
             // Moon — FOUR quests:
@@ -1697,9 +1870,9 @@ function WaitForT7EasterEggSteps()
             level thread WatchT7FlagStep( "complete_be_1",       "t7_mn_complete" );
             // Coming Home: songstructs via shared zm_audio_zhd mechanism.
             // Nightmare: excavator suicide — 1-step (single mechanic).
-            level thread WatchT7SongScriptOriginAtStruct( "songstructs", "t7_mn_song_cominghome", 3 );
+            level thread WatchT7NotifyCounter( "iw4m_fhzdd93", "t7_mn_song_cominghome", 3 );
             level thread WatchT7MusicStateStep( "nightmare", "t7_mn_song_nightmare" );
-            level thread WatchT7FlagStep( "snd_zhdegg_activate", "t7_mn_hns" );
+            level thread WatchT7FlagStep( "snd_zhdegg_completed", "t7_mn_hns" );
             break;
         case "zm_temple":
             // Shangri-La — THREE quests:
@@ -1720,8 +1893,8 @@ function WaitForT7EasterEggSteps()
             level thread WatchT7FlagStep( "given_dynamite",    "t7_sl_dynamite" );
             level thread WatchT7FlagStep( "meteorite_shrunk",  "t7_sl_complete" );
             // Pareidolia: songstructs via shared zm_audio_zhd mechanism.
-            level thread WatchT7SongScriptOriginAtStruct( "songstructs", "t7_sl_song", 3 );
-            level thread WatchT7FlagStep( "snd_zhdegg_activate", "t7_sl_hns" );
+            level thread WatchT7NotifyCounter( "iw4m_fhzdd93", "t7_sl_song", 3 );
+            level thread WatchT7FlagStep( "snd_zhdegg_completed", "t7_sl_hns" );
             break;
         case "zm_tomb":
             // Origins — NINE quests, solo-canonical:
@@ -1784,10 +1957,10 @@ function WaitForT7EasterEggSteps()
             //     on each struct (function_89a607c3, zm_tomb_amb.gsc:529).
             //   Shepherd: ee_radio_pos structs → named counter
             //     level.found_ee_radio_count++ (zm_tomb_ee_side.gsc:828).
-            level thread WatchT7SongScriptOriginAtStruct( "songstructs",  "t7_or_song_archangel", 3 );
+            level thread WatchT7NotifyCounter( "iw4m_fhzdd93", "t7_or_song_archangel", 3 );
             level thread WatchT7SongStructNotify(         "mus115", "115_trig_activated", "t7_or_song_aether", 3 );
             level thread WatchT7CounterStep( "found_ee_radio_count", "t7_or_song_shepherd", 3 );
-            level thread WatchT7FlagStep( "snd_zhdegg_activate", "t7_or_hns" );
+            level thread WatchT7FlagStep( "snd_zhdegg_completed", "t7_or_hns" );
             break;
         default:               return;
     }
@@ -2207,22 +2380,35 @@ function WaitForEntFlagThenCount( flagName, stepKey )
     level.zm_ee_lit_count[ stepKey ]++;
 }
 
-// Single-entity damage hook. Emits step on first damage event the entity
-// receives. Source quest functions guard with weapon checks (bow only) —
-// we don't replicate that since aux triggers are usually shot exclusively
-// by the quest weapon anyway. If false positives surface in live play,
-// tighten by adding a weapon-name substring check on the waittill payload.
-function WatchT7EntDamageStep( targetname, stepKey )
+// Emits once the entity is hit by a bow after the preceding quest step (gateFlag). The
+// triggers exist from map start and take damage from anything; stock only accepts an
+// elemental_bow weapon (zm_castle_weap_quest_upgrade.gsc function_51a90202).
+function WatchT7BowHitStep( targetname, stepKey, gateFlag )
 {
     level endon( "end_game" );
+
+    WaitForT7FlagInit( gateFlag );
+    level flag::wait_till( gateFlag );
+
     e = WaitForEntPopulated( targetname, 60 );
     if ( !IsDefined( e ) )
     {
-        logprint( "[ZM-EE] WatchT7EntDamageStep: NO entity targetname=" + targetname + " stepKey=" + stepKey + "\n" );
+        logprint( "[ZM-EE] WatchT7BowHitStep: NO entity targetname=" + targetname + " stepKey=" + stepKey + "\n" );
         return;
     }
-    e waittill( "damage", amount, attacker, direction, point, mod, tagname, modelname, partname, weapon );
-    EmitEeStep( stepKey );
+
+    e endon( "death" );
+
+    for ( ;; )
+    {
+        e waittill( "damage", amount, attacker, direction, point, mod, tagname, modelname, partname, weapon );
+
+        if ( IsDefined( weapon ) && IsDefined( weapon.name ) && IsSubStr( weapon.name, "elemental_bow" ) )
+        {
+            EmitEeStep( stepKey );
+            return;
+        }
+    }
 }
 
 // Wolf Bow "place Skadi's skull" step proxy. Source `function_b9485994`
@@ -2417,12 +2603,10 @@ function FindNearestScriptOrigin( pos, radius )
 // states; the only failure mode is entity destruction, in which case
 // we'd never have caught the press via waittill either.
 //
-// Used universally for bear/gramophone/songstruct patterns:
+// Used for bears and gramophones:
 //   - Castle bears/gramophones — entity persists, b_activated stays 1
-//   - zhd-shared songstructs    — entity DELETED post-activation;
-//                                 b_activated is set briefly before
-//                                 deletion. 0.5s poll is fast enough
-//                                 to catch state before GC.
+// NOT for songstructs or the Revelations bears: stock sets b_activated and
+// deletes the entity in the same frame. Those use WatchT7NotifyCounter.
 function WaitForBActivatedThenEmit( stepKey )
 {
     level endon( "end_game" );
@@ -2453,31 +2637,24 @@ function WaitForStructNotifyThenEmit( notifyName, stepKey )
     EmitEeStep( stepKey );
 }
 
-// Wait on a script-emitted hashed notify and emit stepKeyPrefix_<N> per
-// fire, capped at maxFires. Used for per-trigger song-progression detection
-// on maps whose songs don't go through zm_audio::sndmusicsystem_eesetup
-// — most T7 maps have custom per-song counters with hashed notifies (e.g.
-// zm_castle_ee_side.gsc fires #"hash_c3f82290" per Dead Again bear).
+// Counts a level notify and emits stepKeyPrefix_<N> per fire, up to maxFires. Used for songs
+// whose trigger entity is deleted in the same frame as the press, where polling it
+// (WaitForBActivatedThenEmit) can only ever see it gone.
 //
-// Per t7-gsc-compile-chain gotcha 8: script-script hash literals match by
-// construction (linker compiles same literal on both notify + waittill
-// sides). This is distinct from the engine-emitted-hash failure case.
-//
-// GSC requires compile-time hash literals — each known hash needs its own
-// `case` branch below. Add new hashes as new song mechanisms are mapped.
-function WatchT7HashedNotifyCounter( hashLabel, stepKeyPrefix, maxFires )
+// Stock notifies these under names that are only known as hashes. Do NOT write
+// `#"hash_xxxxxxxx"`: our linker hashes that text again and the wait never fires. Notify names
+// hash with FNV-1a (seed 0x4B9ACE2F), so any string with the same hash works. Ours:
+//   iw4m_fhzdd93 = 0x9b53c751  _zm_audio_zhd.gsc, one per songstructs press
+//   iw4m_sr2aw55 = 0xc3f82290  zm_genesis_sound.gsc, one per bear press
+//   iw4m_174b_ei = 0x6460283a  zm_stalingrad_ee_main.gsc, ee_outro
+//   iw4m_agiaomq = 0x21edb6b6  zm_zod_ee_side.gsc, upgraded Li'l Arnies
+function WatchT7NotifyCounter( notifyName, stepKeyPrefix, maxFires )
 {
     level endon( "end_game" );
+
     for ( i = 1; i <= maxFires; i++ )
     {
-        switch ( hashLabel )
-        {
-            case "hash_c3f82290": level waittill( #"hash_c3f82290" ); break;  // zm_castle Dead Again — per-bear
-            case "hash_9c9fb305": level waittill( #"hash_9c9fb305" ); break;  // zm_castle Requiem  — per-gramophone
-            default:
-                logprint( "[ZM-ERROR] WatchT7HashedNotifyCounter unknown hash " + hashLabel + "\n" );
-                return;
-        }
+        level waittill( notifyName );
         EmitEeStep( stepKeyPrefix + "_" + i );
     }
 }
@@ -2532,27 +2709,25 @@ function WatchT7NotifyCounterStep( notifyName, stepKeyPrefix, maxFires )
 
 // Gorod Krovi "Love and War" terminal. zm_stalingrad_ee_main.gsc has no named
 // "EE complete" flag; the only deterministic signal is the hashed level notify
-// #"hash_6460283a" fired at the very top of ee_outro() (line 4413). The real
+// hash 0x6460283a fired at the very top of ee_outro() (line 4413). The real
 // production call site for ee_outro is zm_stalingrad_nikolai.gsc:114 — fired
 // from function_a21082e5() which runs after the Mother Dragon is killed.
-// BO3 is end-of-life so the compile-time hash is frozen; hash-literal waittill
-// is robust.
 function WatchGorodKroviComplete()
 {
     level endon( "end_game" );
-    level waittill( #"hash_6460283a" );
+    level waittill( "iw4m_174b_ei" ); // 0x6460283a, see WatchT7NotifyCounter
     EmitEeStep( "t7_gk_complete" );
 }
 
 // Shadows of Evil Upgraded Li'l Arnies terminal. zm_zod_ee_side.gsc:1481 fires
-// level notify(#"hash_21edb6b6") at the end of function_c4842cb1, the stage-
+// hash 0x21edb6b6 at the end of function_c4842cb1, the stage-
 // dance cutscene that runs after the player completes the placement chain
 // (top hat / cane / bow tie + Black Lace stage). No named flag exists for
-// this EE's terminal; hash-literal waittill is the only deterministic signal.
+// this EE's terminal; the hashed notify is the only deterministic signal.
 function WatchSoEArnieUpgrade()
 {
     level endon( "end_game" );
-    level waittill( #"hash_21edb6b6" );
+    level waittill( "iw4m_agiaomq" ); // 0x21edb6b6, see WatchT7NotifyCounter
     EmitEeStep( "t7_soe_arnie_upgrade" );
 }
 

@@ -26,13 +26,7 @@ Init()
     thread WaitForWeaponPurchases();
     thread WaitForPackAPunch();
     thread WaitForDoorPurchases();
-    // Box detection: all four stock T4 maps (Nacht/Verrückt/Shi No Numa/
-    // Der Riese) plus Der-Riese-derived customs. No map-name check —
-    // outcome resolution polls user_grabbed_weapon notify + self.timedOut
-    // + iw4m_box_teddy_marker, all of which exist uniformly across the
-    // stock maps. See the header comment above WaitForMysteryBox.
     thread WaitForMysteryBox();
-    thread WaitForBoxTeddySuppression();
     thread WaitForTrapActivations();
     thread WaitForEasterEggComplete();
     thread WaitForEasterEggSteps();
@@ -164,6 +158,8 @@ WaitForPlayerConnect()
         // zm mode does not actually kill a player after down timer expires
         // they get put into spectator without a kill callback
         player thread WaitForPlayerZombified();
+        player thread TrackPlayerDowned();
+        player thread TrackPlayerSpawned();
     }
 }
 
@@ -174,16 +170,62 @@ WaitForPlayerConnect()
 WaitForPlayerZombified()
 {
     self endon( "disconnect" );
-    
+
     for ( ;; )
     {
-        // zombified notify occurs when a player is moved to spectator
-        // after downed timer expires
+        // Fired when a player is moved to spectator: after a bleed-out, but also for a mid-game
+        // joiner waiting for the next round. Only a player who went down can have died.
         self waittill( "zombified" );
-        playerInfo = BuildPlayerInfoString( self );
-        
-        LogPrint( "GSE;K;" + playerInfo + ";-1;-1;axis;Zombie;default_weapon;0;MOD_MELEE;none\n");
+
+        if ( !IsDefined( self.iw4m_downed ) || !self.iw4m_downed )
+        {
+            self.iw4m_in_match = false;
+            continue;
+        }
+
+        self.iw4m_downed = false;
+
+        LogPrint( "GSE;K;" + BuildPlayerInfoString( self ) + ";-1;-1;axis;Zombie;default_weapon;0;MOD_MELEE;none\n" );
     }
+}
+
+// self.iw4m_downed: the player is in last stand. OnPlayerDowned sets it too, but the engine
+// skips that callback for the down that ends the game.
+TrackPlayerDowned()
+{
+    self endon( "disconnect" );
+
+    for ( ;; )
+    {
+        self waittill( "player_downed" );
+        self.iw4m_downed = true;
+    }
+}
+
+// self.iw4m_in_match: false while a mid-game joiner waits in spectator, true once spawned.
+TrackPlayerSpawned()
+{
+    self endon( "disconnect" );
+
+    for ( ;; )
+    {
+        self waittill( "spawned_player" );
+        self.iw4m_in_match = true;
+        self.iw4m_downed = false;
+    }
+}
+
+// Whether the player took part in the game that just ended. sessionstate cannot answer that:
+// the engine rewrites it for every player when the game ends. It is only the fallback for a
+// player no spawn was seen for.
+IsPlayerInMatch( player )
+{
+    if ( IsDefined( player.iw4m_in_match ) )
+    {
+        return player.iw4m_in_match;
+    }
+
+    return !IsDefined( player.sessionstate ) || player.sessionstate != "spectator";
 }
 
 /////////////////////////////////////////////////////////
@@ -197,6 +239,7 @@ WaitForPlayerRevive()
     for ( ;; )
     {
         self waittill( "player_revived", reviver );
+        self.iw4m_downed = false;
 
         // give time for the weapon switch to occur
         wait ( 0.1 ); 
@@ -380,9 +423,11 @@ WaitForRoundChange()
         PrintLn( "WaitForRoundStart TRIGGERED" );
         #/
         
+        isGameOver = IsDefined( result ) && result == "intermission";
+
         players = get_players();
 
-        for ( i = 0; i < players.size; i++ )
+        for ( i = 0; isGameOver && i < players.size; i++ )
         {
             // they were downed and not revived, so we already printed the event
             if ( ( IsDefined( players[i].is_zombie ) && players[i].is_zombie ) )
@@ -390,15 +435,8 @@ WaitForRoundChange()
                 continue;
             }
 
-            // Mid-game joiners waiting in spectator never played this match; only players
-            // still up or in last stand get the synthetic game-over death.
-            if ( IsDefined( players[i].sessionstate ) && players[i].sessionstate == "spectator" )
-            {
-                continue;
-            }
-    
-            // if there are no zombies alive, then the game is not over
-            if ( Get_Enemy_Count() == 0 )
+            // Mid-game joiners still waiting in spectator never played this match.
+            if ( !IsPlayerInMatch( players[i] ) )
             {
                 continue;
             }
@@ -417,7 +455,6 @@ WaitForRoundChange()
         // before RD/RC events arrive.
         wait ( 0.1 );
 
-        isGameOver = IsDefined( result ) && result == "intermission";
         PrintPlayerRoundData( isGameOver );
 
         if ( isGameOver )
@@ -478,6 +515,9 @@ GetReportedDamageCap()
 
 OnActorDamage( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, iModelIndex, iTimeOffset )
 {
+    // Pre-hit health; read back by OnActorKilled to cap the final blow.
+    self.iw4m_health = self.health;
+
     if ( IsPlayer( eInflictor ) || IsPlayer( eAttacker ) || IsPlayer( self ) )
     {
         victimInfo = BuildPlayerInfoString( self );
@@ -517,10 +557,13 @@ OnActorKilled( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sHi
             attackerInfo = BuildPlayerInfoString( eInflictor );
         }
 
-        // Cap kill damage at the victim's max HP so the final blow doesn't
-        // include overkill / engine-inflated iDamage. Same fallback as OnActorDamage.
         damage = iDamage;
         cap = self GetReportedDamageCap();
+        // The final blow only removes the health that was left (see OnActorDamage).
+        if ( IsDefined( self.iw4m_health ) && self.iw4m_health > 0 )
+        {
+            cap = self.iw4m_health;
+        }
         if ( IsDefined( cap ) && damage > cap )
         {
             damage = cap;
@@ -532,30 +575,42 @@ OnActorKilled( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sHi
     [[level.callbackActorKilledOriginal]]( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sHitLoc, iTimeOffset );
 }
 
-OnPlayerDamaged( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, iModelIndex, timeOffset )
+// Logs the health the hit actually removed. The engine drops teammate damage and perk or
+// last-stand immunities, and rewrites most other amounts, after this callback receives iDamage.
+// The original is threaded because it can wait (even forever) on the hit that ends the game.
+OnPlayerDamaged( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, iModelIndex, iTimeOffset )
 {
-    if ( IsPlayer( eInflictor ) || IsPlayer( eAttacker ) || IsPlayer( self ) )
-    {
-        victimInfo = BuildPlayerInfoString( self );
-        attackerInfo = BuildPlayerInfoString( eAttacker );
+    healthBefore = self.health;
 
+    self thread [[ level.callbackPlayerDamageOriginal ]]( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, iModelIndex, iTimeOffset );
+
+    if ( !IsDefined( self ) || !IsDefined( self.health ) || !IsDefined( healthBefore ) )
+    {
+        return;
+    }
+
+    damage = healthBefore - self.health;
+
+    // Mob of the Dead raises health when a fatal hit sends the player into afterlife.
+    if ( damage < 0 )
+    {
+        damage = iDamage;
+        if ( damage > healthBefore )
+        {
+            damage = healthBefore;
+        }
+    }
+
+    if ( damage > 0 )
+    {
+        attackerInfo = BuildPlayerInfoString( eAttacker );
         if ( IsPlayer( eInflictor ) )
         {
             attackerInfo = BuildPlayerInfoString( eInflictor );
         }
 
-        // Player victim — bound received damage by the player's max HP. self is the player.
-        reportedDamage = iDamage;
-        cap = self GetReportedDamageCap();
-        if ( IsDefined( cap ) && reportedDamage > cap )
-        {
-            reportedDamage = cap;
-        }
-
-        LogPrint( "GSE;D;" + victimInfo + ";" + attackerInfo + ";" + sWeapon + ";" + reportedDamage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n" );
+        LogPrint( "GSE;D;" + BuildPlayerInfoString( self ) + ";" + attackerInfo + ";" + sWeapon + ";" + damage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n" );
     }
-
-    [[level.callbackPlayerDamageOriginal]]( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, iModelIndex, timeOffset );
 }
 
 OnPlayerDowned( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sHitLoc, psOffsetTime, deathAnimDuration )
@@ -567,6 +622,7 @@ OnPlayerDowned( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sH
         return;
     }
 
+    self.iw4m_downed = true;
     LogPrint( "GSE;ZP;" + BuildPlayerInfoString( self ) + ";down\n" );
 
     [[level.callbackPlayerLastStandOriginal]]( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sHitLoc, psOffsetTime, deathAnimDuration );
@@ -594,16 +650,18 @@ PrintPlayerRoundData( isGameOver )
     {
         // Skip players who never spawned (e.g. joined mid-game into spectator)
         // to avoid crediting them with starting points they never earned
-        // At game over keep players who bled out this round (is_zombie): the engine leaves
-        // them in spectator through intermission, and without this RD their final round and
-        // match completion are never recorded. Never-spawned joiners are still skipped.
-        if ( IsDefined( players[i].sessionstate ) && players[i].sessionstate == "spectator" )
+        // At game over the players who bled out this round still need their final RD, so only
+        // joiners who were never in the match are skipped.
+        if ( isGameOver )
         {
-            bledOut = IsDefined( players[i].is_zombie ) && players[i].is_zombie;
-            if ( !isGameOver || !bledOut )
+            if ( !IsPlayerInMatch( players[i] ) )
             {
                 continue;
             }
+        }
+        else if ( IsDefined( players[i].sessionstate ) && players[i].sessionstate == "spectator" )
+        {
+            continue;
         }
 
         totalScore = 0;
@@ -1167,46 +1225,25 @@ DoorPurchaseCommitted( trig, doorParts, player, scoreAtWake, cost )
 /////////////////////////////////////////////////////////
 // T4 Mystery Box Detection (all stock T4 maps + Der-Riese-derived customs).
 //
-// Engine reference: `_zombiemode_weapons.gsc` per map. Key entities/state:
-//   - Chest trigger: targetname "treasure_chest_use" (all stock T4 maps)
-//   - Entity chain: chest → lid (self.target) → weapon_spawn_org (lid.target)
-//   - weapon_spawn_org.weapon_string: cycles ~40 times during the ~3.9s
-//     randomization animation; final value persists until the next pull.
-//   - self.chest_user: assigned in treasure_chest_think on Der-Riese-style
-//     chests only (Nacht/Verrückt/Shi No Numa don't set it). NOT relied on
-//     for outcome detection — set+cleared inside one cooperative-scheduler
-//     frame on instant grabs even on Der Riese, so polling can't see it.
-//   - self.timedOut: false at the top of every treasure_chest_think iter on
-//     all four stock maps, true after the 12s no-grab timeout. Used here as
-//     both the per-chest "is supported chest" discriminator (no map-name
-//     check) AND the pass outcome signal.
-//   - self notify("user_grabbed_weapon"): fires immediately before the
-//     weapon is given on all four stock maps + Der-Riese-derived customs
-//     (Nacht L323, Verrückt L447, Shi No L535, Der Riese L820). Primary
-//     take outcome signal — captured by WatchUserGrabbedFlag into
-//     self.iw4m_box_user_grabbed.
-//   - level notify("weapon_fly_away_start"): fires on the teddy-bear path
-//     (Verrückt + Shi No + Der Riese; Nacht has no teddy). Captured by
-//     WaitForBoxTeddySuppression into self.iw4m_box_teddy_marker, scoped
-//     to chests in late_phase so the mark can't bleed across iterations.
-//   - "trigger" notify on the chest entity: fires whenever a player presses
-//     USE on the chest. Recorded as self.iw4m_box_last_trigger and used
-//     as the buyer-attribution fallback when chest_user wasn't captured
-//     (always the case on Nacht/Verrückt/Shi No and on teddy paths).
+// Engine reference: `_zombiemode_weapons.gsc` per map (treasure_chest_think and
+// treasure_chest_weapon_spawn). One pull is:
+//   1. A press on the chest ("trigger" on the chest entity) that the engine accepts. It
+//      charges the buyer, sets self.timedOut = false and disables the trigger.
+//   2. weapon_spawn_org notify("randomization_done") when the animation ends, once per pull.
+//      Entity chain: chest -> lid (self.target) -> weapon_spawn_org (lid.target).
+//   3. The outcome:
+//        teddy - level flag "moving_chest_now", set before randomization_done (Nacht has none)
+//        take  - self notify("user_grabbed_weapon")
+//        pass  - self.timedOut = true after 12s
 //
-// Outcome resolution (WatchBoxOutcome):
-//   Phase 3 polls three independent flags every 0.1s with a 25s hard cap.
-//   First-to-fire wins; priority is teddy > take > pass for the rare case
-//   that more than one is set. If no flag fires we skip emission rather
-//   than guess. Buyer comes from chest_user when available (Der Riese
-//   patient grabs), else from the trigger fallback.
+// weapon_spawn_org.weapon_string holds the offered weapon. It is assigned once per pull and
+// keeps its value until the next one, so it cannot be used to notice a pull: the same weapon
+// twice in a row looks like nothing happened.
 //
-// Per-chest state used by this subsystem:
-//   - self.iw4m_box_user_grabbed    — set by WatchUserGrabbedFlag, reset per iter
-//   - self.iw4m_box_teddy_marker    — set by suppression, consumed in Phase 3
-//   - self.iw4m_box_in_late_phase   — true between Phase 1 exit and iter end
-//   - self.iw4m_box_last_trigger    — most recent player who pressed USE on
-//                                     this chest; reset at iter end
+// Buyer: the engine tells nobody who paid (Der Riese's self.chest_user is only set after the
+// animation and not at all on a teddy). Accepting a buy disables the trigger until the
+// animation ends, so the last player to press before randomization_done is the buyer. Rejected
+// presses (no money, reviving) come before it and are overwritten.
 /////////////////////////////////////////////////////////
 WaitForMysteryBox()
 {
@@ -1221,43 +1258,32 @@ WaitForMysteryBox()
 
     for ( i = 0; i < chests.size; i++ )
     {
-        chests[i].iw4m_box_teddy_marker = false;
-        chests[i].iw4m_box_in_late_phase = false;
-        chests[i].iw4m_box_user_grabbed = false;
-
-        // Pre-cache weapon_spawn_org via lid traversal so WatchBoxOutcome
-        // can read weapon_string without re-traversing every poll.
-        if ( IsDefined( chests[i].target ) )
+        if ( !IsDefined( chests[i].target ) )
         {
-            lid = getent( chests[i].target, "targetname" );
-            if ( IsDefined( lid ) && IsDefined( lid.target ) )
-            {
-                weaponSpawnOrg = getent( lid.target, "targetname" );
-                if ( IsDefined( weaponSpawnOrg ) )
-                {
-                    chests[i].iw4m_weapon_spawn_org = weaponSpawnOrg;
-                }
-            }
+            continue;
         }
 
-        chests[i] thread WatchBoxOutcome();
-        chests[i] thread WatchBoxTriggerForBuyer();
+        lid = getent( chests[i].target, "targetname" );
+        if ( !IsDefined( lid ) || !IsDefined( lid.target ) )
+        {
+            continue;
+        }
+
+        weaponSpawnOrg = getent( lid.target, "targetname" );
+        if ( !IsDefined( weaponSpawnOrg ) )
+        {
+            continue;
+        }
+
+        chests[i].iw4m_box_user_grabbed = false;
+
+        chests[i] thread WatchBoxOutcome( weaponSpawnOrg );
+        chests[i] thread WatchBoxLastPresser();
         chests[i] thread WatchUserGrabbedFlag();
     }
 }
 
-/////////////////////////////////////////////////////////
-// Sets a per-chest "take" flag on the engine's user_grabbed_weapon
-// notify. Fires on all four stock T4 maps (Nacht L323, Verrückt L447,
-// Shi No L535, Der Riese L820), inside treasure_chest_think on `self`
-// (the chest trigger) immediately before treasure_chest_give_weapon.
-//
-// Primary outcome signal for take detection — chest_user is unreliable
-// across the maps that don't assign it (Nacht/Verrückt/Shi No), and even
-// on Der Riese it gets set+cleared inside one frame on instant grabs.
-// WatchBoxOutcome polls this flag (plus self.timedOut for pass and
-// iw4m_box_teddy_marker for teddy) so we work uniformly across all maps.
-/////////////////////////////////////////////////////////
+// Fires on all four stock maps right before the weapon is given.
 WatchUserGrabbedFlag()
 {
     for ( ;; )
@@ -1267,186 +1293,37 @@ WatchUserGrabbedFlag()
     }
 }
 
-/////////////////////////////////////////////////////////
-// Teddy bear suppression.
-//
-// Engine fires `level notify("weapon_fly_away_start")` on the teddy path
-// (Verrückt + Shi No + Der Riese; Nacht has no teddy). We mark only chests
-// in `iw4m_box_in_late_phase == true` so an idle chest that hasn't entered
-// Phase 1 since the previous teddy can't carry a stale marker forward. On
-// stock maps only one chest is active at a time, so exactly one chest gets
-// marked per teddy event.
-/////////////////////////////////////////////////////////
-WaitForBoxTeddySuppression()
-{
-    wait ( 5 );
-
-    for ( ;; )
-    {
-        level waittill( "weapon_fly_away_start" );
-
-        chests = getEntArray( "treasure_chest_use", "targetname" );
-        if ( !IsDefined( chests ) || chests.size == 0 )
-        {
-            continue;
-        }
-
-        for ( k = 0; k < chests.size; k++ )
-        {
-            if ( IsDefined( chests[k].iw4m_box_in_late_phase ) && chests[k].iw4m_box_in_late_phase )
-            {
-                chests[k].iw4m_box_teddy_marker = true;
-            }
-        }
-    }
-}
-
-/////////////////////////////////////////////////////////
-// Parallel ground-truth capture of who pressed USE on the chest.
-//
-// `treasure_chest_think` consumes "trigger" via `self waittill("trigger", user)`
-// to read the buyer. GSC's notify model lets multiple threads waittill on the
-// same notify and all of them resume — so this thread peacefully co-exists,
-// recording the buyer on `self.iw4m_box_last_trigger`. Phase 3 uses this as
-// the buyer source whenever chest_user wasn't captured (always the case on
-// Nacht/Verrückt/Shi No, and on teddy paths everywhere).
-//
-// Lock-on-first-valid-press: we record only the FIRST trigger of an
-// iteration that comes from a player who could afford the buy, then ignore
-// every subsequent press until iter end (which clears the lock). This is
-// the buyer because:
-//   - The engine enforces `grabber == user` in treasure_chest_think on all
-//     four stock T4 maps + Der-Riese-derived customs (Nacht L319, Verrückt
-//     L443, Shi No L531, Der Riese L816). Other players' F presses fire
-//     "trigger" but the engine discards them.
-//   - The buyer's own grab press fires trigger again, but they're already
-//     locked so it's a noop.
-//   - Without the lock, in multiplayer, another player's noise press would
-//     overwrite the real buyer mid-iter and we'd misattribute.
-//
-// Affordability gate: a player can press F with insufficient funds — trigger
-// fires but the engine rejects. Without the score check we'd lock the wrong
-// player and never update when the real buyer presses. Cost is read from
-// level.zombie_treasure_chest_cost (Der Riese-style global, defaults to 950).
-/////////////////////////////////////////////////////////
-WatchBoxTriggerForBuyer()
+WatchBoxLastPresser()
 {
     for ( ;; )
     {
         self waittill( "trigger", who );
 
-        if ( IsDefined( self.iw4m_box_last_trigger ) )
+        // The engine also notifies this with `level` when the offer times out.
+        if ( IsDefined( who ) && IsPlayer( who ) )
         {
-            continue;
+            self.iw4m_box_last_presser = who;
         }
-        if ( !IsDefined( who ) || !IsPlayer( who ) )
-        {
-            continue;
-        }
-
-        cost = 950;
-        if ( IsDefined( level.zombie_treasure_chest_cost ) )
-        {
-            cost = level.zombie_treasure_chest_cost;
-        }
-        else if ( IsDefined( self.zombie_cost ) )
-        {
-            cost = self.zombie_cost;
-        }
-
-        if ( !IsDefined( who.score ) || who.score < cost )
-        {
-            continue;
-        }
-
-        self.iw4m_box_last_trigger = who;
     }
 }
 
-WatchBoxOutcome()
+WatchBoxOutcome( weaponSpawnOrg )
 {
-    if ( !IsDefined( self.iw4m_weapon_spawn_org ) )
-    {
-        return;
-    }
-    weaponSpawnOrg = self.iw4m_weapon_spawn_org;
-
-    // Sentinel — never matches any real weapon name. Guards the first-iter
-    // case where weapon_string is still undefined. On subsequent iters,
-    // prevWeapon holds the previous iter's final weapon (stable until the
-    // next animation begins).
-    prevWeapon = "__none__";
-
     for ( ;; )
     {
+        weaponSpawnOrg waittill( "randomization_done" );
+
+        buyer = self.iw4m_box_last_presser;
         self.iw4m_box_user_grabbed = false;
+        isTeddy = IsDefined( level.flag ) && IsDefined( level.flag[ "moving_chest_now" ] ) && level.flag[ "moving_chest_now" ];
 
-        // Phase 1: wait for weapon_string to start changing (animation begins).
-        animStarted = false;
-        firstChanged = undefined;
-        while ( !animStarted )
+        // Nacht assigns weapon_string right after the notify, in the same frame.
+        waittillframeend;
+
+        weaponName = "undef";
+        if ( IsDefined( weaponSpawnOrg.weapon_string ) )
         {
-            if ( IsDefined( weaponSpawnOrg.weapon_string ) )
-            {
-                if ( weaponSpawnOrg.weapon_string != prevWeapon )
-                {
-                    animStarted = true;
-                    firstChanged = weaponSpawnOrg.weapon_string;
-                }
-                else
-                {
-                    prevWeapon = weaponSpawnOrg.weapon_string;
-                }
-            }
-
-            if ( !animStarted )
-            {
-                wait ( 0.1 );
-            }
-        }
-
-        self.iw4m_box_in_late_phase = true;
-
-        // Phase 2: wait for weapon_string to stabilize (5 consecutive equal
-        // polls × 0.1s = ~0.5s of stability). Also opportunistically capture
-        // chest_user — present on Der Riese patient grabs, missed on instant
-        // grabs and absent entirely on Nacht/Verrückt/Shi No.
-        stableFrames = 0;
-        stableWeapon = firstChanged;
-        capturedUser = undefined;
-        while ( stableFrames < 5 )
-        {
-            wait ( 0.1 );
-
-            currentWeapon = undefined;
-            if ( IsDefined( weaponSpawnOrg.weapon_string ) )
-            {
-                currentWeapon = weaponSpawnOrg.weapon_string;
-            }
-
-            if ( IsDefined( currentWeapon ) && currentWeapon == stableWeapon )
-            {
-                stableFrames = stableFrames + 1;
-            }
-            else
-            {
-                stableFrames = 0;
-                if ( IsDefined( currentWeapon ) )
-                {
-                    stableWeapon = currentWeapon;
-                }
-            }
-
-            if ( !IsDefined( capturedUser ) && IsDefined( self.chest_user ) && IsPlayer( self.chest_user ) )
-            {
-                capturedUser = self.chest_user;
-            }
-        }
-
-        weaponName = stableWeapon;
-        if ( !IsDefined( weaponName ) )
-        {
-            weaponName = "undef";
+            weaponName = weaponSpawnOrg.weapon_string;
         }
 
         cost = 950;
@@ -1459,103 +1336,31 @@ WatchBoxOutcome()
             cost = self.zombie_cost;
         }
 
-        // timedOutDefined is the per-chest "is supported chest" gate — only
-        // chests whose treasure_chest_think initialises self.timedOut emit
-        // outcomes. All four stock maps qualify; arbitrary custom chest
-        // implementations that don't init timedOut silently no-op.
-        timedOutDefined = 0;
-        if ( IsDefined( self.timedOut ) )
+        // The offer lasts 12s; 25s means a custom chest whose outcome we cannot see.
+        waited = 0;
+        while ( !isTeddy && !self.iw4m_box_user_grabbed && !( IsDefined( self.timedOut ) && self.timedOut ) && waited < 25 )
         {
-            timedOutDefined = 1;
-        }
-
-        user = capturedUser;
-        if ( !IsDefined( user ) && IsDefined( self.chest_user ) && IsPlayer( self.chest_user ) )
-        {
-            user = self.chest_user;
-        }
-
-        // Phase 3: wait for one of three independent outcome signals — take
-        // (user_grabbed_weapon notify → iw4m_box_user_grabbed), pass (engine
-        // sets self.timedOut after 12s), or teddy (weapon_fly_away_start →
-        // iw4m_box_teddy_marker). 25s hard cap covers 12s timeout + grab
-        // animation + safety; hitting the cap means no signal fired and we
-        // skip emission rather than guessing.
-        closeWaits = 0;
-        maxWaits = 250;
-        for ( ;; )
-        {
-            if ( self.iw4m_box_user_grabbed )
-            {
-                break;
-            }
-            if ( IsDefined( self.timedOut ) && self.timedOut )
-            {
-                break;
-            }
-            if ( IsDefined( self.iw4m_box_teddy_marker ) && self.iw4m_box_teddy_marker )
-            {
-                break;
-            }
-            if ( closeWaits >= maxWaits )
-            {
-                break;
-            }
             wait ( 0.1 );
-            closeWaits = closeWaits + 1;
+            waited = waited + 0.1;
         }
 
-        isTake = false;
-        if ( self.iw4m_box_user_grabbed )
+        if ( !IsDefined( buyer ) || !IsPlayer( buyer ) )
         {
-            isTake = true;
-        }
-        isPass = false;
-        if ( IsDefined( self.timedOut ) && self.timedOut )
-        {
-            isPass = true;
-        }
-        isTeddy = false;
-        if ( IsDefined( self.iw4m_box_teddy_marker ) && self.iw4m_box_teddy_marker )
-        {
-            isTeddy = true;
-        }
-        self.iw4m_box_teddy_marker = false;
-
-        // Buyer fallback — typical on Nacht/Verrückt/Shi No (no chest_user)
-        // and on teddy paths everywhere (chest_user never set on teddy).
-        // Gated on timedOutDefined so we don't emit for chests we don't
-        // understand the iteration boundaries of.
-        if ( !IsDefined( user ) && timedOutDefined == 1
-             && IsDefined( self.iw4m_box_last_trigger ) && IsPlayer( self.iw4m_box_last_trigger ) )
-        {
-            user = self.iw4m_box_last_trigger;
+            continue;
         }
 
-        // Outcome priority: teddy > take > pass. Mutually exclusive in
-        // practice; priority is defensive against engine weirdness.
-        if ( IsDefined( user ) )
+        if ( isTeddy )
         {
-            if ( isTeddy )
-            {
-                LogPrint( "GSE;ZP;" + BuildPlayerInfoString( user ) + ";box;teddy;" + cost + "\n" );
-            }
-            else if ( isTake )
-            {
-                LogPrint( "GSE;ZP;" + BuildPlayerInfoString( user ) + ";box;take;" + weaponName + ";" + cost + "\n" );
-            }
-            else if ( isPass )
-            {
-                LogPrint( "GSE;ZP;" + BuildPlayerInfoString( user ) + ";box;pass;" + weaponName + ";" + cost + "\n" );
-            }
+            LogPrint( "GSE;ZP;" + BuildPlayerInfoString( buyer ) + ";box;teddy;" + cost + "\n" );
         }
-
-        self.iw4m_box_last_trigger = undefined;
-        self.iw4m_box_in_late_phase = false;
-        self.iw4m_box_user_grabbed = false;
-
-        // Seed prevWeapon so next iter's Phase 1 waits for the NEXT animation.
-        prevWeapon = weaponName;
+        else if ( self.iw4m_box_user_grabbed )
+        {
+            LogPrint( "GSE;ZP;" + BuildPlayerInfoString( buyer ) + ";box;take;" + weaponName + ";" + cost + "\n" );
+        }
+        else if ( IsDefined( self.timedOut ) && self.timedOut )
+        {
+            LogPrint( "GSE;ZP;" + BuildPlayerInfoString( buyer ) + ";box;pass;" + weaponName + ";" + cost + "\n" );
+        }
     }
 }
 

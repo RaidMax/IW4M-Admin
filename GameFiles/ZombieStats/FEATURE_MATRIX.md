@@ -14,7 +14,7 @@ Legend: ✅ supported · ➖ not applicable to engine · ❌ deliberately not tr
 | | T4 (W@W / Pluto T4) | T5 (BO1 / Pluto T5) | T6 (BO2 / Pluto T6) | T7 (BO3 / T7x AlterWare) |
 |---|---|---|---|---|
 | Source file | `_zm_stats_t4.gsc` | `_zm_stats_t5.gsc` | `_zm_stats_t6.gsc` | `_zm_stats_t7.gsc` |
-| Lines | 2,087 | 2,305 | 2,582 | 2,641 |
+| Lines | 1911 | 2395 | 2682 | 2835 |
 | Compile step | ➖ (interpreted) | ➖ | ➖ | ✅ `_zm_stats_t7.compiled.gsc` via Cerberus |
 | Helper script ships | ➖ | ➖ | ➖ | ➖ (dev-only helper lives outside repo) |
 | Engine entry | `level thread Init()` | same | same | `REGISTER_SYSTEM("zombie_stats", &__init__, undefined)` |
@@ -41,6 +41,8 @@ Legend: ✅ supported · ➖ not applicable to engine · ❌ deliberately not tr
 `<playerInfo>;<totalScore>;<currentScore>;<round>;<isGameOver>`.
 `isGameOver` is accepted as `1` or `true` (the parser does not depend on how a title stringifies the GSC boolean).
 `<playerInfo>` is `<guid>;<clientNum>;<team>;<name>`. Every title sends `null` for an undefined name; T4/T5 also send `none` for an undefined team.
+`AD`/`D` damage is the health actually removed (T4 `AD`: raw amount of non-lethal hits). A lethal hit emits only `AK`,
+capped at the remaining health. T7 `AD`/`AK` include vehicle-type enemies (parasite, Meatball, spider, Sentinel Drone).
 Kills / downs / revives / damage are derived server-side from the AK/AD/K/D
 stream — never pre-aggregated in GSC.
 
@@ -62,11 +64,14 @@ stream — never pre-aggregated in GSC.
 Match-ID seed uses `randomint(1000000)+"_"+randomint(1000000)` not `gettime()`
 because the engine clock returns 0 at init on T4/T5/T6.
 
-Game over: bled-out players stay in `sessionstate == "spectator"` (with
-`is_zombie` set) through intermission, so `PrintPlayerRoundData` emits their
-final `RD` when `isGameOver` and still skips never-spawned joiners. The
-synthetic game-over `K` goes only to players who are up or in last stand —
-spectating joiners never played and bled-out players already got their `K`.
+Game over: the synthetic `K` is emitted on `intermission` only, to players who
+are up or in last stand. The final `RD` goes to everyone who took part, including
+players who bled out. Joiners still waiting to spawn get neither: `zombified`
+without a preceding down marks them (`iw4m_in_match = false`) until they spawn.
+`sessionstate` is not used for this because the engine rewrites it at game over.
+
+The down that ends a match is not emitted as `down` on any title: the engine
+skips the last-stand callback for it. Deliberately left as is for now.
 
 ---
 
@@ -135,10 +140,11 @@ Source: `level.zombie_total` + `get_enemy_count()` (T4/T5/T6) or BO3 equivalent.
 | Self-revive (solo QR / Who's Who / Self Revive gum) | `revive;self` | ➖ (no self-revive in W@W) | ✅ | ✅ | ✅ |
 | Down | `down` | ✅ | ✅ | ✅ | ✅ |
 
-Bleed-out is not a `ZP` subtype: it is emitted as a `GSE;K` death.
+Bleed-out is not a `ZP` subtype: it is emitted as a `GSE;K` death, and only after a down.
 
-Box detection: notify-driven with 3-tier user resolution + scoped teddy
-suppression. PaP detection: lock-first attribution (`WatchPapTakenFlag` /
+Box detection: notify-driven. T4 takes the last presser before `randomization_done`
+as the buyer and reads the teddy from the `moving_chest_now` flag; T5/T6/T7 use 3-tier
+user resolution + scoped teddy suppression. PaP detection: lock-first attribution (`WatchPapTakenFlag` /
 `WatchPapTimeoutFlag` / `WatchPapTriggerForBuyer` / `VerifyPapBuyerLock` /
 `WatchPapOutcome` / `WatchPapDisconnectFlag`). All four engines have full
 disconnect-cleanup coverage; T4/T5 synthesise the `pap_player_disconnected`
@@ -253,7 +259,7 @@ in `WaitForEasterEggComplete` — terminal notify hooks live in
 
 | Map (engine name) | Main | Song | Side / upgrade quests |
 |---|---|---|---|
-| `zm_zod` (SoE) | ✅ 8 main-quest flags | ✅ 3 song states | Arnie upgrade (hashed `#"hash_21edb6b6"`), Shield, Bouncing Bettys; ❌ Apothicon Sword per-character (deferred) |
+| `zm_zod` (SoE) | ✅ 8 main-quest flags | ✅ 3 song states | Arnie upgrade (hashed notify), Shield, Bouncing Bettys; ❌ Apothicon Sword per-character (deferred) |
 | `zm_factory` (The Giant) | ✅ | ✅ | Flytrap (3-target) + secret-perk pad |
 | `zm_castle` (Der Eisendrache) | ✅ 8 steps | ✅ 2 songs + music box + disco + Dead Again (3 bears) + Requiem (3 gramophones) | 4 elemental bow upgrades (weapon-substring poll); Storm ritual sub-steps `lit/wallrun/batteries/electrify` tracked; Wolf/Fire/Void ritual flags hashed → only upgrade tracked; Keeper / Wrath bow (nested EeStep tree) |
 | `zm_island` (Zetsubou) | ✅ | ✅ | KT-4 base+upgrade + 4 skull rituals + 3 spider EE |

@@ -147,6 +147,8 @@ WaitForPlayerConnect()
         // zm mode does not actually kill a player after down timer expires
         // they get put into spectator without a kill callback
         player thread WaitForPlayerZombified();
+        player thread TrackPlayerDowned();
+        player thread TrackPlayerSpawned();
 
         // _zm_perks::give_perk() fires "perk_bought" on the player for every
         // perk acquisition on every map. This is more reliable than
@@ -192,13 +194,59 @@ WaitForPlayerZombified()
 
     for ( ;; )
     {
-        // zombified notify occurs when a player is moved to spectator
-        // after downed timer expires
+        // Fired when a player is moved to spectator: after a bleed-out, but also for a mid-game
+        // joiner waiting for the next round. Only a player who went down can have died.
         self waittill( "zombified" );
-        playerInfo = BuildPlayerInfoString( self );
 
-        logprint( "GSE;K;" + playerInfo + ";-1;-1;axis;Zombie;default_weapon;0;MOD_MELEE;none\n");
+        if ( !IsDefined( self.iw4m_downed ) || !self.iw4m_downed )
+        {
+            self.iw4m_in_match = false;
+            continue;
+        }
+
+        self.iw4m_downed = false;
+
+        logprint( "GSE;K;" + BuildPlayerInfoString( self ) + ";-1;-1;axis;Zombie;default_weapon;0;MOD_MELEE;none\n" );
     }
+}
+
+// self.iw4m_downed: the player is in last stand. OnPlayerDowned sets it too, but the engine
+// skips that callback for the down that ends the game.
+TrackPlayerDowned()
+{
+    self endon( "disconnect" );
+
+    for ( ;; )
+    {
+        self waittill( "player_downed" );
+        self.iw4m_downed = true;
+    }
+}
+
+// self.iw4m_in_match: false while a mid-game joiner waits in spectator, true once spawned.
+TrackPlayerSpawned()
+{
+    self endon( "disconnect" );
+
+    for ( ;; )
+    {
+        self waittill( "spawned_player" );
+        self.iw4m_in_match = true;
+        self.iw4m_downed = false;
+    }
+}
+
+// Whether the player took part in the game that just ended. sessionstate cannot answer that:
+// the engine rewrites it for every player when the game ends. It is only the fallback for a
+// player no spawn was seen for.
+IsPlayerInMatch( player )
+{
+    if ( IsDefined( player.iw4m_in_match ) )
+    {
+        return player.iw4m_in_match;
+    }
+
+    return !IsDefined( player.sessionstate ) || player.sessionstate != "spectator";
 }
 
 /////////////////////////////////////////////////////////
@@ -213,6 +261,15 @@ WaitForPlayerRevive()
     {
         // T6 always passes the reviver as a parameter to the notify
         self waittill( "player_revived", reviver );
+        wasDowned = IsDefined( self.iw4m_downed ) && self.iw4m_downed;
+        self.iw4m_downed = false;
+
+        // No reviver and no down: not a revive (Mob of the Dead notifies this when a player
+        // leaves afterlife).
+        if ( !wasDowned && ( !IsDefined( reviver ) || !IsPlayer( reviver ) ) )
+        {
+            continue;
+        }
 
         // Self-revive (solo Quick Revive auto / Who's Who): reviver==self. Emit
         // distinct subtype so downstream classification doesn't need guid compare.
@@ -696,9 +753,11 @@ WaitForRoundChange()
         println( "WaitForRoundStart TRIGGERED" );
         #/
 
+        isGameOver = IsDefined( result ) && result == "intermission";
+
         players = get_players();
 
-        for ( i = 0; i < players.size; i++ )
+        for ( i = 0; isGameOver && i < players.size; i++ )
         {
             // they were downed and not revived, so we already printed the event
             if ( ( IsDefined( players[i].is_zombie ) && players[i].is_zombie ) )
@@ -706,15 +765,8 @@ WaitForRoundChange()
                 continue;
             }
 
-            // Mid-game joiners waiting in spectator never played this match; only players
-            // still up or in last stand get the synthetic game-over death.
-            if ( IsDefined( players[i].sessionstate ) && players[i].sessionstate == "spectator" )
-            {
-                continue;
-            }
-
-            // if there are no zombies alive, then the game is not over
-            if ( get_current_zombie_count() == 0 )
+            // Mid-game joiners still waiting in spectator never played this match.
+            if ( !IsPlayerInMatch( players[i] ) )
             {
                 continue;
             }
@@ -733,7 +785,6 @@ WaitForRoundChange()
         // before RD/RC events arrive.
         wait ( 0.1 );
 
-        isGameOver = IsDefined( result ) && result == "intermission";
         PrintPlayerRoundData( isGameOver );
 
         if ( isGameOver )
@@ -808,35 +859,35 @@ GetReportedDamageCap()
     return undefined;
 }
 
+// Runs the engine's damage handling first, then logs the health the hit actually removed.
+// iDamage is the raw hit: the engine's override can scale it, zero it or kill with it, and
+// self.health is still the pre-hit value here, so neither can be trusted up front. A lethal
+// hit logs nothing: OnActorKilled reports it, so one hit is never counted twice.
 OnActorDamage( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, psOffsetTime, boneIndex )
 {
-    if ( IsPlayer( eInflictor ) || IsPlayer( eAttacker ) || IsPlayer( self ) )
-    {
-        victimInfo = BuildPlayerInfoString( self );
-        attackerInfo = BuildPlayerInfoString( eAttacker );
+    // Read back by OnActorKilled, which runs inside the call below on a lethal hit.
+    self.iw4m_health = self.health;
 
+    [[ level.callbackActorDamageOriginal ]]( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, psOffsetTime, boneIndex );
+
+    if ( !IsDefined( self ) || !IsDefined( self.health ) || !IsDefined( self.iw4m_health ) || self.health <= 0 )
+    {
+        return;
+    }
+
+    damage = self.iw4m_health - self.health;
+    self.iw4m_health = self.health;
+
+    if ( damage > 0 && ( IsPlayer( eInflictor ) || IsPlayer( eAttacker ) ) )
+    {
+        attackerInfo = BuildPlayerInfoString( eAttacker );
         if ( IsPlayer( eInflictor ) )
         {
             attackerInfo = BuildPlayerInfoString( eInflictor );
         }
 
-        // we only want to log damage if they aren't going to die
-        // T6/Plutonium reduces self.health before the callback fires,
-        // so we check if the zombie is still alive after the hit
-        if ( IsDefined( self.health ) && self.health > 0 )
-        {
-            reportedDamage = iDamage;
-            cap = self GetReportedDamageCap();
-            if ( IsDefined( cap ) && reportedDamage > cap )
-            {
-                reportedDamage = cap;
-            }
-
-            logprint( "GSE;AD;" + victimInfo +  ";" + attackerInfo + ";" + sWeapon + ";" + reportedDamage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n" );
-        }
+        logprint( "GSE;AD;" + BuildPlayerInfoString( self ) + ";" + attackerInfo + ";" + sWeapon + ";" + damage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n" );
     }
-
-    [[ level.callbackActorDamageOriginal ]]( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, psOffsetTime, boneIndex );
 }
 
 // T6 actor killed signature: (einflictor, attacker, idamage, smeansofdeath, sweapon, vdir, shitloc, psoffsettime)
@@ -852,11 +903,13 @@ OnActorKilled( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sHi
             attackerInfo = BuildPlayerInfoString( eInflictor );
         }
 
-        // Cap kill damage at the victim's max HP so the final blow doesn't
-        // include overkill / engine-inflated iDamage. Same fallback as OnActorDamage
-        // for special enemies that don't expose maxhealth.
         damage = iDamage;
         cap = self GetReportedDamageCap();
+        // The final blow only removes the health that was left (see OnActorDamage).
+        if ( IsDefined( self.iw4m_health ) && self.iw4m_health > 0 )
+        {
+            cap = self.iw4m_health;
+        }
         if ( IsDefined( cap ) && damage > cap )
         {
             damage = cap;
@@ -870,31 +923,42 @@ OnActorKilled( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sHi
 
 // T6 player damage signature: (einflictor, eattacker, idamage, idflags, smeansofdeath, sweapon, vpoint, vdir, shitloc, psoffsettime, boneindex)
 // T4 had (iModelIndex, iTimeOffset) as last two params; T6 uses (psoffsettime, boneindex)
+// Logs the health the hit actually removed. The engine drops teammate damage and perk or
+// last-stand immunities, and rewrites most other amounts, after this callback receives iDamage.
+// The original is threaded because it can wait (even forever) on the hit that ends the game.
 OnPlayerDamaged( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, psOffsetTime, boneIndex )
 {
-    if ( IsPlayer( eInflictor ) || IsPlayer( eAttacker ) || IsPlayer( self ) )
-    {
-        victimInfo = BuildPlayerInfoString( self );
-        attackerInfo = BuildPlayerInfoString( eAttacker );
+    healthBefore = self.health;
 
+    self thread [[ level.callbackPlayerDamageOriginal ]]( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, psOffsetTime, boneIndex );
+
+    if ( !IsDefined( self ) || !IsDefined( self.health ) || !IsDefined( healthBefore ) )
+    {
+        return;
+    }
+
+    damage = healthBefore - self.health;
+
+    // Mob of the Dead raises health when a fatal hit sends the player into afterlife.
+    if ( damage < 0 )
+    {
+        damage = iDamage;
+        if ( damage > healthBefore )
+        {
+            damage = healthBefore;
+        }
+    }
+
+    if ( damage > 0 )
+    {
+        attackerInfo = BuildPlayerInfoString( eAttacker );
         if ( IsPlayer( eInflictor ) )
         {
             attackerInfo = BuildPlayerInfoString( eInflictor );
         }
 
-        // Player victim — bound received damage by the player's max HP for the same
-        // reason as actor damage (engine-inflated iDamage). self is the player here.
-        reportedDamage = iDamage;
-        cap = self GetReportedDamageCap();
-        if ( IsDefined( cap ) && reportedDamage > cap )
-        {
-            reportedDamage = cap;
-        }
-
-        logprint( "GSE;D;" + victimInfo + ";" + attackerInfo + ";" + sWeapon + ";" + reportedDamage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n" );
+        logprint( "GSE;D;" + BuildPlayerInfoString( self ) + ";" + attackerInfo + ";" + sWeapon + ";" + damage + ";" + sMeansOfDeath + ";" + sHitLoc + "\n" );
     }
-
-    [[ level.callbackPlayerDamageOriginal ]]( eInflictor, eAttacker, iDamage, iDFlags, sMeansOfDeath, sWeapon, vPoint, vDir, sHitLoc, psOffsetTime, boneIndex );
 }
 
 // T6 laststand signature: (einflictor, eattacker, idamage, smeansofdeath, sweapon, vdir, shitloc, psoffsettime, deathanimduration)
@@ -907,6 +971,7 @@ OnPlayerDowned( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sH
         return;
     }
 
+    self.iw4m_downed = true;
     logprint( "GSE;ZP;" + BuildPlayerInfoString( self ) + ";down\n" );
 
     [[ level.callbackPlayerLastStandOriginal ]]( eInflictor, eAttacker, iDamage, sMeansOfDeath, sWeapon, vDir, sHitLoc, psOffsetTime, deathAnimDuration );
@@ -934,16 +999,18 @@ PrintPlayerRoundData( isGameOver )
     {
         // Skip players who never spawned (e.g. joined mid-game into spectator)
         // to avoid crediting them with starting points they never earned
-        // At game over keep players who bled out this round (is_zombie): the engine leaves
-        // them in spectator through intermission, and without this RD their final round and
-        // match completion are never recorded. Never-spawned joiners are still skipped.
-        if ( IsDefined( players[i].sessionstate ) && players[i].sessionstate == "spectator" )
+        // At game over the players who bled out this round still need their final RD, so only
+        // joiners who were never in the match are skipped.
+        if ( isGameOver )
         {
-            bledOut = IsDefined( players[i].is_zombie ) && players[i].is_zombie;
-            if ( !isGameOver || !bledOut )
+            if ( !IsPlayerInMatch( players[i] ) )
             {
                 continue;
             }
+        }
+        else if ( IsDefined( players[i].sessionstate ) && players[i].sessionstate == "spectator" )
+        {
+            continue;
         }
 
         totalScore = 0;
@@ -1993,7 +2060,21 @@ WatchT6PrisonPgw()
     level thread WatchT6Flag( "spoon_obtained",           "t6_md_pgw_spoon" );
     level thread WatchT6PrisonCodes();
     level thread WatchT6PrisonAudioLogs();
-    level thread WatchT6Flag( "plane_boarded",            "t6_md_pgw_plane" );
+    level thread WatchT6PrisonFinalFlight();
+}
+
+// "plane_boarded" is set on every flight, including the ordinary ones that come before this
+// step. Only boarding the final flight sets level.final_flight_activated (zm_prison_sq_final.gsc).
+WatchT6PrisonFinalFlight()
+{
+    level endon( "end_game" );
+
+    while ( !IsDefined( level.final_flight_activated ) || !level.final_flight_activated )
+    {
+        wait ( 1.0 );
+    }
+
+    EmitEeStep( "t6_md_pgw_plane" );
 }
 
 // 4 mobster prison numbers (101, 481, 386, 872). Stock fires per-code notify

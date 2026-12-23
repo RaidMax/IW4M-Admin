@@ -50,6 +50,8 @@ T7 is the only engine that requires compilation. The runtime loads compiled GSC 
 <bo3_install>\t7x\custom_scripts\
 ```
 
+On BOIII (Plutainer) the folder is `runtime/gamefiles/boiii/custom_scripts/`; do not use `runtime/boiii/data/`, its updater deletes unknown files there.
+
 Deploy `_zm_stats_t7.compiled.gsc` from this directory into `<bo3_install>\t7x\custom_scripts\`. The file is identified internally by magic bytes `80 47 53 43 0D 0A` (`ÇGSC\r\n`).
 
 **Suffix gate** — T7x enforces `filename.endsWith(".gsc")` on every file in `custom_scripts/`. Cerberus's native `.gscc` output is rejected as `failed to load due to invalid suffix`. The `.compiled.gsc` double-extension passes the gate (last 4 chars = `.gsc`) and disambiguates from the `_zm_stats_t7.gsc` source filename.
@@ -114,6 +116,13 @@ Copy-Item ".\Cerberus\ExtractedScripts\Black Ops III\scripts\$name.gscc" `
 
 All four engines seed `sv_iw4m_zm_matchid` at init with `randomint(1000000) + "_" + randomint(1000000)` (~10¹² collision space). `gettime()` is deliberately avoided because the engine clock returns 0 at init on T4/T5/T6. The lookup index is `(ServerId, GameMatchId)` so cross-server collisions are harmless.
 
+### Damage and deaths
+
+- `AD` and `D` carry the health the hit actually removed, measured around the engine's own handler, because the engine rescales or drops many hits after the callback receives them. A lethal hit emits only `AK`, capped at the health the victim had left. T4 is the exception for `AD`: its actor callbacks come from Plutonium, so it still logs the raw amount of non-lethal hits.
+- `zombified` also fires for a mid-game joiner sent to spectator, so a `K` needs a preceding down (`self.iw4m_downed`). `self.iw4m_in_match` marks who has really spawned and decides who gets the game-over `K` and `RD`.
+- The synthetic game-over `K` is emitted on `intermission` only. Zombies can still be alive at a normal round change.
+- T7 parasites, Meatballs, spiders and Sentinel Drones are vehicles and are reported through the vehicle callbacks (not hooked on Origins).
+
 ### Concurrent K/RD drain
 
 All four wait 0.1s between K (death) emission and RD/RC (round data / complete) to prevent the C# side's concurrent processing from rolling up RD before the K death increment lands.
@@ -121,7 +130,7 @@ All four wait 0.1s between K (death) emission and RD/RC (round data / complete) 
 ## Caveats
 
 - **Special rounds break Seconds Per Horde** unless the SPH calculator skips them via the `ZW;round_special` signal (handled server-side).
-- **T7 hash literals are frozen** because BO3 is end-of-life — `#"hash_21edb6b6"` (SoE Arnie) and `#"hash_6460283a"` (GK terminal) will not change but cannot be reverse-resolved to names (verified absent from the 3287-name candidate dict via `hash-name.ps1`).
+- **T7 hashed notifies**: never write `#"hash_xxxxxxxx"` in the source. The linker hashes that text again, so the wait never fires. Notify names hash with FNV-1a (seed `0x4B9ACE2F`), so the script waits on made-up strings that hash to the value stock notifies (`iw4m_174b_ei`, `iw4m_agiaomq`, `iw4m_fhzdd93`, `iw4m_sr2aw55`; see `WatchT7NotifyCounter`).
 - **T4 perk-buy** edge case: if a player buys a perk and is downed within 0.1s, the emission is dropped (no `perk_bought` notify exists on W@W; weapon-switch poll is the only path).
 - **Self-revive** is emitted as `revive;self` on T5/T6/T7 only. T4 has no self-revive mechanic in W@W.
 

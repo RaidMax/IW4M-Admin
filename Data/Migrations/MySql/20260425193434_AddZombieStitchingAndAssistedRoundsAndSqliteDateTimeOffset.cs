@@ -10,10 +10,6 @@ namespace Data.Migrations.MySql
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropIndex(
-                name: "IX_EFZombieMatches_ServerId",
-                table: "EFZombieMatches");
-
             migrationBuilder.AddColumn<string>(
                 name: "GameMatchId",
                 table: "EFZombieMatches",
@@ -38,11 +34,21 @@ namespace Data.Migrations.MySql
                 name: "IX_EFZombieMatches_ServerId_GameMatchId_MatchEndDate",
                 table: "EFZombieMatches",
                 columns: new[] { "ServerId", "GameMatchId", "MatchEndDate" });
+
+            // After its replacement exists: InnoDB refuses to drop the only index a foreign key can use.
+            migrationBuilder.DropIndex(
+                name: "IX_EFZombieMatches_ServerId",
+                table: "EFZombieMatches");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.CreateIndex(
+                name: "IX_EFZombieMatches_ServerId",
+                table: "EFZombieMatches",
+                column: "ServerId");
+
             migrationBuilder.DropIndex(
                 name: "IX_EFZombieMatches_ServerId_GameMatchId_MatchEndDate",
                 table: "EFZombieMatches");
@@ -58,11 +64,6 @@ namespace Data.Migrations.MySql
             migrationBuilder.DropColumn(
                 name: "SoloFromRound",
                 table: "EFZombieMatchClientStats");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_EFZombieMatches_ServerId",
-                table: "EFZombieMatches",
-                column: "ServerId");
         }
     }
 }

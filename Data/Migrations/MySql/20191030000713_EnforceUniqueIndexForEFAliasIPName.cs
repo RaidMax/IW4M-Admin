@@ -66,7 +66,7 @@ WHERE
 SELECT
     MIN(`AliasId`) `MIN`,
     MAX(`AliasId`) `MAX`,
-    `LinkId`
+    MIN(`LinkId`) `LinkId`
 FROM
     `EFAlias`
 WHERE

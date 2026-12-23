@@ -10,14 +10,6 @@ namespace Data.Migrations.MySql
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropIndex(
-                name: "IX_EFZombieEvents_MatchId",
-                table: "EFZombieEvents");
-
-            migrationBuilder.DropIndex(
-                name: "IX_EFZombieEvents_SourceClientId",
-                table: "EFZombieEvents");
-
             migrationBuilder.DropColumn(
                 name: "ClientsCompleted",
                 table: "EFZombieMatches");
@@ -66,19 +58,20 @@ namespace Data.Migrations.MySql
                 name: "IX_EFZombieEvents_SourceClientId_EventType",
                 table: "EFZombieEvents",
                 columns: new[] { "SourceClientId", "EventType" });
+
+            // After their replacements exist: InnoDB refuses to drop the only index a foreign key can use.
+            migrationBuilder.DropIndex(
+                name: "IX_EFZombieEvents_MatchId",
+                table: "EFZombieEvents");
+
+            migrationBuilder.DropIndex(
+                name: "IX_EFZombieEvents_SourceClientId",
+                table: "EFZombieEvents");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropIndex(
-                name: "IX_EFZombieEvents_MatchId_EventType",
-                table: "EFZombieEvents");
-
-            migrationBuilder.DropIndex(
-                name: "IX_EFZombieEvents_SourceClientId_EventType",
-                table: "EFZombieEvents");
-
             migrationBuilder.DropColumn(
                 name: "BankOperations",
                 table: "EFZombieClientStats");
@@ -115,6 +108,15 @@ namespace Data.Migrations.MySql
                 name: "IX_EFZombieEvents_SourceClientId",
                 table: "EFZombieEvents",
                 column: "SourceClientId");
+
+            // After their replacements exist: InnoDB refuses to drop the only index a foreign key can use.
+            migrationBuilder.DropIndex(
+                name: "IX_EFZombieEvents_MatchId_EventType",
+                table: "EFZombieEvents");
+
+            migrationBuilder.DropIndex(
+                name: "IX_EFZombieEvents_SourceClientId_EventType",
+                table: "EFZombieEvents");
         }
     }
 }

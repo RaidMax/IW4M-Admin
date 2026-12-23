@@ -63,7 +63,7 @@ Deploy `_zm_stats_t7.compiled.gsc` from this directory into `<bo3_install>\t7x\c
 Required when `_zm_stats_t7.gsc` changes. PowerShell only — Bash/MSYS can't load the required Windows DLLs.
 
 ```powershell
-$root = "C:\Users\Amos\_OtherProjects\CoD Scripts\T7\_COMPILATION_TOOLS\ModTools\T7 Mod Tools Stripped"
+$root = "C:\Users\Amos\_AgenticProgramming\CoD\CoD Scripts\T7\_COMPILATION_TOOLS\ModTools\T7 Mod Tools Stripped"
 $name = "_zm_stats_t7"
 $env:TA_GAME_PATH         = "$root\"
 $env:TA_LOCAL_ASSET_CACHE = "$root\share\assetconvert\"
@@ -78,7 +78,7 @@ Copy-Item "<repo>\GameFiles\ZombieStats\_zm_stats_t7.gsc" "$proj\scripts\$name.g
 Set-Content "$proj\zone_source\$name.zone"     "scriptparsetree,scripts/$name.gsc"
 Set-Content "$proj\zone_source\loc\$name.zone" ""
 & "$root\bin\linker_modtools.exe" -language english -modsource $name
-"" | & "C:\Users\Amos\_OtherProjects\CoD Scripts\T7\_COMPILATION_TOOLS\Cerberus\Cerberus.CLI.exe" "$proj\zone\$name.ff"
+"" | & "C:\Users\Amos\_AgenticProgramming\CoD\CoD Scripts\T7\_COMPILATION_TOOLS\Cerberus\Cerberus.CLI.exe" "$proj\zone\$name.ff"
 
 # Cerberus extracts to: ...\ExtractedScripts\Black Ops III\scripts\$name.gscc
 # Rename .gscc -> .compiled.gsc and copy back to the repo:

@@ -1411,7 +1411,7 @@ WatchBuildableComplete( buildableName )
 // in level.zombie_craftablestubs and emitting "<name>_crafted" on level
 // (see _zm_craftables.gsc:1581 — `level notify( name + "_crafted", player )`).
 //
-// Origins items: 4 elemental staffs, zombie shield, dieseldrone (G-Strike),
+// Origins items: 4 elemental staffs, zombie shield, dieseldrone (Maxis Drone),
 // gramophone. MotD items: riot shield, packasplat (Acid Gat Kit), plane,
 // refuelable_plane, quest_key1.
 //

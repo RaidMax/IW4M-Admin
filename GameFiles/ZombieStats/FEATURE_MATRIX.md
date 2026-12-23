@@ -361,7 +361,7 @@ Only T7 needs compilation:
 - Magic bytes: `80 47 53 43 0d 0a` (`ÇGSC\r\n`)
 - Toolchain: `linker_modtools.exe` + `Cerberus.CLI.exe` (PowerShell only — DLL search)
 - Known benign noise: T7x logs `[DB] Error: Could not find scriptparsetree "custom_scripts/..."` on every custom_scripts/ load — script still executes correctly (verified by event flow in `games_zm.log`). Believed to be a secondary DB asset registry lookup running after the primary runtime load succeeded. No known suppression.
-- See [`README.md`](README.md) for full build chain + gotchas, and [`t7-gsc-compile-chain.md`](../../../../.claude/projects/C--Users-Amos-RiderProjects--Cloned-IW4MAdmin/memory/t7-gsc-compile-chain.md)
+- See [`README.md`](README.md) for full build chain + gotchas, and [`t7-gsc-compile-chain.md`](../../../../.claude/projects/C--Users-Amos--AgenticProgramming-IW4MAdmin-IW4MAdmin/memory/t7-gsc-compile-chain.md)
 
 T4/T5/T6 are interpreted by Pluto runtime directly — drop the `.gsc` in the
 appropriate `scripts/zm/` (or game equivalent) and reload.

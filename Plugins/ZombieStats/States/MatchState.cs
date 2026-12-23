@@ -18,8 +18,26 @@ public record MatchState(IGameServer Server, ZombieMatch PersistentMatch)
     public Dictionary<long, ZombieMatchClientStat> PersistentMatchAggregateStats { get; } = new();
     public Dictionary<long, ZombieAggregateClientStat> PersistentLifetimeAggregateStats { get; } = new();
     public Dictionary<long, ZombieAggregateClientStat> PersistentLifetimeServerAggregateStats { get; } = new();
-    public Dictionary<long, Dictionary<string, EFClientStatTagValue>> PersistentStatTagValues { get; } = new();
+
+    /// <summary>
+    /// Players who left and came back, until their next round data shows whether the game
+    /// reset their score.
+    /// </summary>
+    public HashSet<long> RejoinedAwaitingScore { get; } = [];
+
+    /// <summary>
+    /// Match totals at the moment a rejoined player's in-game score restarted. Their later
+    /// scores count on top of these.
+    /// </summary>
+    public Dictionary<long, (long Earned, long Spent)> ScoreBaselines { get; } = new();
+
     public int RoundNumber { get; set; }
+
+    /// <summary>Each player's best round when they entered this match, for the one personal-best message.</summary>
+    public Dictionary<long, int> BestRoundBeforeMatch { get; } = new();
+
+    /// <summary>Names of everyone seen in this match, including players who have left.</summary>
+    public Dictionary<long, string> PlayerNames { get; } = new();
 
     /// <summary>
     /// Timestamp of the last <c>StartNextRound</c> for this match.

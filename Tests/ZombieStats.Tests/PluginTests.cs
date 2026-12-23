@@ -114,6 +114,42 @@ public sealed class PluginTests : IDisposable
     }
 
     [Fact]
+    public async Task A_server_restarted_in_multiplayer_is_no_longer_treated_as_zombies()
+    {
+        await Script("GSE;RC;2");
+        typeof(Server).GetProperty("Gametype")!.SetValue(_server, "dm");
+        typeof(Server).GetProperty("CurrentMap")!.SetValue(_server, new Map { Name = "mp_nuked" });
+        var client = Connect(12345);
+        await Handle("OnClientAuthorized", new ClientStateAuthorizeEvent { Client = client, Source = _server });
+        Assert.Null(client.GetAdditionalProperty<Delegate>("EloRatingFunction"));
+        Assert.DoesNotContain(Enhancer.Calls, c => c.Name == "OnClientAuthorized");
+        // Forgotten for good, not just while that map runs.
+        typeof(Server).GetProperty("CurrentMap")!.SetValue(_server, new Map { Name = "zombie_moon" });
+        await Script("GSE;RC;3");
+        Assert.Single(Enhancer.Calls, c => c.Name == "ProcessEventAsync");
+    }
+
+    [Fact]
+    public async Task A_bad_gametype_poll_at_map_start_does_not_lose_the_match_start()
+    {
+        await Script("GSE;RC;2");
+        Connect(12345);
+        typeof(Server).GetProperty("Gametype")!.SetValue(_server, "dm");
+        await Handle("OnMatchStarted", new MatchStartEvent { Owner = _server });
+        Assert.Contains(Enhancer.Calls, c => c.Name == "OnMatchStarted");
+        Assert.Null(_server.ZombieRoundNumber);
+    }
+
+    [Fact]
+    public async Task Each_round_is_queued_so_standard_stats_are_saved()
+    {
+        await Script("GSE;RC;7");
+        Assert.Equal(7, Assert.IsType<SharedLibraryCore.Events.Game.GameScript.RoundEndEvent>(Assert.Single(Manager.Queued)).RoundNumber);
+        await Script("GSE;RD;12345;2;allies;x;99999;1000;500;6;0"); // unescaped ';' in the name
+        Assert.Equal(7, _server.ZombieRoundNumber);
+    }
+
+    [Fact]
     public async Task Malformed_script_does_not_forward_or_flush_and_round_data_updates_the_display()
     {
         await Script("GSE;RC;bad");

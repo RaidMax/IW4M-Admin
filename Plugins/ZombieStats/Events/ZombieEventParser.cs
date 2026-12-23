@@ -83,6 +83,7 @@ public class ZombieEventParser(ILogger<ZombieEventParser> logger)
 
     private static GameEventV2 ParsePlayerKilledEvent(GameScriptEvent scriptEvent, string[] data)
     {
+        RequireFields(data, 12);
         var (victim, attacker) = ParseClientInfo(scriptEvent, data);
 
         return new PlayerKilledGameEvent
@@ -98,6 +99,7 @@ public class ZombieEventParser(ILogger<ZombieEventParser> logger)
 
     private static GameEventV2 ParsePlayerDamageEvent(GameScriptEvent scriptEvent, string[] data)
     {
+        RequireFields(data, 12);
         var (victim, attacker) = ParseClientInfo(scriptEvent, data);
 
         return new PlayerDamageGameEvent
@@ -113,6 +115,7 @@ public class ZombieEventParser(ILogger<ZombieEventParser> logger)
 
     private static GameEventV2 ParseZombieDamageEvent(GameScriptEvent scriptEvent, string[] data)
     {
+        RequireFields(data, 12);
         var (victim, attacker) = ParseClientInfo(scriptEvent, data);
 
         return new ZombieDamageGameEvent
@@ -128,6 +131,7 @@ public class ZombieEventParser(ILogger<ZombieEventParser> logger)
 
     private static GameEventV2 ParseZombieKilledEvent(GameScriptEvent scriptEvent, string[] data)
     {
+        RequireFields(data, 12);
         var (victim, attacker) = ParseClientInfo(scriptEvent, data);
 
         return new ZombieKilledGameEvent
@@ -143,10 +147,20 @@ public class ZombieEventParser(ILogger<ZombieEventParser> logger)
 
     #endregion
 
+    // Older scripts print names unescaped; a ';' in one shifts every field after it.
+    private static void RequireFields(string[] data, int count)
+    {
+        if (data.Length != count)
+        {
+            throw new FormatException($"Expected {count} fields but got {data.Length}");
+        }
+    }
+
     #region Round events (unchanged)
 
     private static GameEventV2 ParsePlayerRoundDataEvent(GameScriptEvent scriptEvent, string[] data)
     {
+        RequireFields(data, 8);
         var client = ParseVictimClient(scriptEvent, data);
 
         return new PlayerRoundDataGameEvent

@@ -77,7 +77,7 @@ public class Plugin : IPluginV2
     /// processing for the rest of the match — the round-progression freeze observed
     /// 2026-06-20, where a T5 Moon match stopped advancing at round 10 while the game ran
     /// to 25 and nothing was logged. Once a server has been confirmed zombie this session
-    /// (the cache is never cleared) keep processing its events even if a later poll
+    /// (until it loads a multiplayer map) keep processing its events even if a later poll
     /// disagrees, and warn once with the offending gametype so the cause is visible.
     /// </remarks>
     // Last time a premium call outlived the host's handler timeout; throttles that warning.
@@ -149,6 +149,19 @@ public class Plugin : IPluginV2
             return true;
         }
 
+        // A multiplayer map settles it: the server was restarted in another mode, and zombie
+        // skill functions must not touch its players. Zombie maps never use this prefix.
+        if (server.Map?.Name?.StartsWith("mp_", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            lock (_zombieServerStateLock)
+            {
+                _knownZombieServerIds.Remove(serverId);
+                _gametypeFallbackActive.Remove(serverId);
+            }
+
+            return false;
+        }
+
         bool known, firstFallback;
         lock (_zombieServerStateLock)
         {
@@ -213,7 +226,7 @@ public class Plugin : IPluginV2
             var raceFlag = $"ZmLog_AuthRace_{server.LegacyDatabaseId}";
             if (clientEvent.Client.GetAdditionalProperty<bool>(raceFlag)) return;
             clientEvent.Client.SetAdditionalProperty(raceFlag, true);
-            _logger.LogWarning(
+            _logger.LogDebug(
                 "ZombieAuthRace: client={Name}({ClientId}) server={Server} game={Game} gametype={Gametype}",
                 clientEvent.Client.Name, clientEvent.Client.ClientId, server.ServerName,
                 server.GameCode, server.Gametype);
@@ -230,7 +243,7 @@ public class Plugin : IPluginV2
         if (!clientEvent.Client.GetAdditionalProperty<bool>(attachFlag))
         {
             clientEvent.Client.SetAdditionalProperty(attachFlag, true);
-            _logger.LogWarning(
+            _logger.LogDebug(
                 "ZombieSkillFunctionAttached: client={Name}({ClientId}) server={Server}",
                 clientEvent.Client.Name, clientEvent.Client.ClientId, server.ServerName);
         }
@@ -267,6 +280,13 @@ public class Plugin : IPluginV2
             RoundEndEvent roundEnd => roundEnd.RoundNumber,
             _ => scriptEvent.Owner.ZombieRoundNumber
         };
+
+        // Lets the Stats plugin save every round. T7 never reports a match end, so without this a
+        // crash loses everything since the players joined.
+        if (parsedScriptEvent is RoundEndEvent)
+        {
+            scriptEvent.Owner.Manager.QueueEvent(parsedScriptEvent);
+        }
 
         // Bridge zombie kills/damage/deaths to the standard Stats plugin (K/D/Score/hit locations)
         ConvertToStatsEvent(scriptEvent, parsedScriptEvent);
@@ -363,7 +383,7 @@ public class Plugin : IPluginV2
 
     private async Task OnMatchStarted(MatchStartEvent matchEvent, CancellationToken token)
     {
-        if (!matchEvent.Server.IsZombieServer())
+        if (!ShouldProcessZombieEvent(matchEvent.Server))
         {
             return;
         }
@@ -379,11 +399,6 @@ public class Plugin : IPluginV2
         if (!matchEvent.Server.ConnectedClients.Any())
         {
             return;
-        }
-
-        lock (_zombieServerStateLock)
-        {
-            _knownZombieServerIds.Add(matchEvent.Server.LegacyDatabaseId);
         }
 
         if (_enhancer is not null)

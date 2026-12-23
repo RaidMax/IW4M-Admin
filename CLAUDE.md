@@ -10,10 +10,10 @@ IW4MAdmin is a game server administration tool for Call of Duty dedicated server
 
 ```bash
 # Restore packages
-dotnet restore IW4MAdmin.sln
+dotnet restore IW4MAdmin.slnx
 
 # Build the full solution (Debug)
-dotnet build IW4MAdmin.sln
+dotnet build IW4MAdmin.slnx
 
 # Build the main application
 dotnet build Application/Application.csproj
@@ -43,7 +43,11 @@ The web frontend requires additional steps beyond `dotnet build`:
 
 ## Tests
 
-Tests are in `Tests/ApplicationTests/` but are **not** included in the solution file. They use NUnit with FakeItEasy/Moq and FluentAssertions. Test fixtures and mock data are in `Tests/ApplicationTests/Fixtures/` and `Tests/ApplicationTests/Mocks/`.
+Test projects live under `Tests/`:
+- `Tests/ZombieStats.Tests` (xUnit, in `IW4MAdmin.slnx`, run in CI): `dotnet test Tests/ZombieStats.Tests/ZombieStats.Tests.csproj -c Prerelease`
+- `Tests/Security.Tests` (xUnit, deliberately not in the solution): `dotnet test Tests/Security.Tests/Security.Tests.csproj -c Prerelease`
+- `Tests/RegressionTests` (console harness, in the solution)
+- `Tests/ApplicationTests` (NUnit sources with no project file, so they can't be built or run)
 
 ## Database & Migrations
 
@@ -104,13 +108,13 @@ Application (entry point, console host)
 **Plugin System — two generations**:
 - **IPluginV2** (modern): Registers DI dependencies via `RegisterDependencies(IServiceCollection)`, subscribes to events. Used by Stats, Mute, etc.
 - **IPlugin** (legacy): Older interface, still supported.
-- **Script plugins**: JavaScript (via Jint engine) and C# scripts in `Plugins/ScriptPlugins/`. These are the game-specific parser plugins (e.g., `ParserIW4x.js`, `ParserPlutoniumT6.js`).
+- **Script plugins**: C# scripts in `Plugins/ScriptPlugins/`, mainly the game-specific parsers (e.g., `ParserIW4x.cs`, `ParserPlutoniumT6.cs`). The Application project still references the Jint engine.
 
 Plugin DLLs are loaded dynamically at runtime by `Application/Plugin/PluginImporter.cs`.
 
 **Command System**: Commands extend `SharedLibraryCore.Command`. Built-in commands in `Application/Commands/` and `SharedLibraryCore/Commands/`. Commands are permission-gated by `EFClient.Permission` level.
 
-**Web Layer**: ASP.NET Core with Blazor Server. Components in `WebfrontCore/Components/`. REST API controllers in `WebfrontCore/Controllers/API/`. Auth uses cookies + JWT + optional TOTP 2FA. Real-time updates via SignalR.
+**Web Layer**: ASP.NET Core with Blazor Server. Components in `WebfrontCore/Components/`. REST API controllers in `WebfrontCore/Controllers/API/`. Auth uses cookies with optional TOTP 2FA. Real-time updates via SignalR.
 
 **RCon Communication**: Game servers are controlled via Remote Console (RCon) protocol. Parsers in `Application/RConParsers/` handle game-specific response formats. `Integrations.Cod` implements the CoD-specific RCon wire protocol.
 

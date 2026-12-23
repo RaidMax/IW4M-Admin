@@ -182,7 +182,7 @@ namespace IW4MAdmin.Application.Plugin
 
             // we only want to load the most recent assembly in case of duplicates
             return candidates
-                .GroupBy(candidate => candidate.Assembly.FullName)
+                .GroupBy(candidate => candidate.Assembly.GetName().Name)
                 .Select(SelectHighestVersion)
                 .Select(candidate => candidate.Assembly)
                 .ToList();

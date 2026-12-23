@@ -35,6 +35,8 @@ public static class EventExtensions
             {
                 Log.Error(ex, "InvokeAsync for event type {EventType} failed. Cancellation Token is None", typeof(TEventType).Name);
             }
+
+            return;
         }
 
         using var timeoutToken = new CancellationTokenSource(Utilities.DefaultCommandTimeout);

@@ -26,6 +26,10 @@ namespace SharedLibraryCore.Interfaces
         /// <returns></returns>
         Task<string[]> SendQueryAsync(StaticHelpers.QueryType type, string parameters = "", CancellationToken token = default, Action<DateTime> onPacketSent = null);
 
+        /// <summary>The signature plugins compiled against earlier versions call.</summary>
+        Task<string[]> SendQueryAsync(StaticHelpers.QueryType type, string parameters, CancellationToken token) =>
+            SendQueryAsync(type, parameters, token, null);
+
         /// <summary>
         ///     sets the rcon parser
         /// </summary>

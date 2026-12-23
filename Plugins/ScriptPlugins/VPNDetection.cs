@@ -1,5 +1,6 @@
 #:package RaidMax.IW4MAdmin.SharedLibraryCore@2026.1.6.1
 
+using System.IO;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -47,6 +48,14 @@ public class VpnDetectionPlugin : IPluginV2
             if (configuration is not null)
             {
                 return configuration;
+            }
+
+            // A file that exists but can't be read (a typo) must stay as the operator left it.
+            var path = PluginDirectoryResolver.CombineWithinRoot(
+                PluginDirectoryResolver.ResolveDirectory(typeof(VpnDetectionConfiguration).Assembly), ConfigurationName, ".json");
+            if (File.Exists(path))
+            {
+                return new VpnDetectionConfiguration();
             }
 
             var logger = serviceProvider.GetRequiredService<ILogger<VpnDetectionPlugin>>();

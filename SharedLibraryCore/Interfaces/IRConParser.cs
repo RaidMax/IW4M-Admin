@@ -72,6 +72,10 @@ namespace SharedLibraryCore.Interfaces
         /// <returns></returns>
         Task<bool> SetDvarAsync(IRConConnection connection, string dvarName, object dvarValue, CancellationToken token = default, Action<DateTime> onPacketSent = null);
 
+        /// <summary>The signature plugins compiled against earlier versions call.</summary>
+        Task<bool> SetDvarAsync(IRConConnection connection, string dvarName, object dvarValue, CancellationToken token) =>
+            SetDvarAsync(connection, dvarName, dvarValue, token, null);
+
         /// <summary>
         ///     executes a console command on the server
         /// </summary>

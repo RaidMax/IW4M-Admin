@@ -112,6 +112,8 @@ public partial class LiveRadar : IAsyncDisposable
         }
     }
 
+    private bool _scriptFaultReported;
+
     private async Task PushSnapshotAsync()
     {
         var server = Servers.FirstOrDefault(s => s.ToString() == ServerId);
@@ -140,9 +142,18 @@ public partial class LiveRadar : IAsyncDisposable
 
             await JS.InvokeVoidAsync("setRadarData", players);
         }
-        catch
+        catch (Exception ex) when (ex is JSDisconnectedException or OperationCanceledException or ObjectDisposedException)
         {
             // circuit tearing down between the timer tick and the invoke
+        }
+        catch (JSException ex) when (!_scriptFaultReported)
+        {
+            _scriptFaultReported = true;
+            Console.WriteLine($"[LiveRadar] JS update failed: {ex.Message}");
+        }
+        catch (JSException)
+        {
+            // already reported for this page
         }
     }
 

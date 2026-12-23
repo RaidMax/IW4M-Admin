@@ -854,8 +854,12 @@ namespace SharedLibraryCore
             return await server.GetDvarAsync(mappedKey, defaultValue, token: token);
         }
 
+        // Separate overload: plugins compiled against earlier versions bind to exactly this signature.
+        public static Task SetDvarAsync(this Server server, string dvarName, object dvarValue, CancellationToken token) =>
+            SetDvarAsync(server, dvarName, dvarValue, token, null);
+
         public static async Task SetDvarAsync(this Server server, string dvarName, object dvarValue,
-            CancellationToken token, Action<DateTime> onPacketSent = null)
+            CancellationToken token, Action<DateTime> onPacketSent)
         {
             await server.RconParser.SetDvarAsync(server.RemoteConnection, dvarName, dvarValue, token, onPacketSent);
         }

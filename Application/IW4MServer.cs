@@ -458,9 +458,10 @@ namespace IW4MAdmin
                             E.Origin.Tag = clientTag.Value;
                         }
                                  
+                        // before OnJoin, which saves the client
+                        E.Origin.Connections += 1;
                         await E.Origin.OnJoin(E.Origin.IPAddress, Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking);
                         E.Origin.State = ClientState.Connected;
-                        E.Origin.Connections += 1;
 
                         try
                         {
@@ -901,6 +902,8 @@ namespace IW4MAdmin
             }
         }
 
+        private static readonly SemaphoreSlim PerformanceBucketLock = new(1, 1);
+
         public async Task EnsureServerAdded()
         {
             var gameServer = await _serverCache
@@ -941,17 +944,27 @@ namespace IW4MAdmin
             var normalizedPerformanceCode = PerformanceCode?.ToLowerInvariant();
             if (gameServer.PerformanceBucket?.Code != normalizedPerformanceCode && !string.IsNullOrEmpty(normalizedPerformanceCode))
             {
-                var bucket = await context.Set<Data.Models.Client.Stats.EFPerformanceBucket>()
-                    .FirstOrDefaultAsync(b => b.Code == normalizedPerformanceCode);
-
-                if (bucket == null)
+                // Servers start in parallel and often share a bucket.
+                await PerformanceBucketLock.WaitAsync();
+                try
                 {
-                    bucket = new Data.Models.Client.Stats.EFPerformanceBucket { Code = normalizedPerformanceCode };
-                    context.Add(bucket);
-                    await context.SaveChangesAsync();
+                    var bucket = await context.Set<Data.Models.Client.Stats.EFPerformanceBucket>()
+                        .FirstOrDefaultAsync(b => b.Code == normalizedPerformanceCode);
+
+                    if (bucket == null)
+                    {
+                        bucket = new Data.Models.Client.Stats.EFPerformanceBucket { Code = normalizedPerformanceCode };
+                        context.Add(bucket);
+                        await context.SaveChangesAsync();
+                    }
+
+                    gameServer.PerformanceBucketId = bucket.PerformanceBucketId;
+                }
+                finally
+                {
+                    PerformanceBucketLock.Release();
                 }
 
-                gameServer.PerformanceBucketId = bucket.PerformanceBucketId;
                 context.Entry(gameServer).Property(p => p.PerformanceBucketId).IsModified = true;
             }
 

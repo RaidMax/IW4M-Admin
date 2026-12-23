@@ -92,9 +92,9 @@ namespace IW4MAdmin.Application.Migration
                     File.Move(jsFile, jsFile + ".disabled", overwrite: true);
                     Console.WriteLine($"Migrated plugin: {Path.GetFileNameWithoutExtension(jsFile)}.js → .cs");
                 }
-                catch (IOException)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    // best effort — file may be locked
+                    // best effort — file may be locked or owned by another user
                 }
             }
         }
@@ -173,9 +173,9 @@ namespace IW4MAdmin.Application.Migration
                     File.Move(looseDll, looseDll + ".disabled", overwrite: true);
                     Console.WriteLine($"Migrated plugin: {entryAssemblyFile} → bundle ({Path.GetFileName(zipFile)})");
                 }
-                catch (IOException)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    // best effort — file may be locked
+                    // best effort — file may be locked or owned by another user
                 }
             }
         }

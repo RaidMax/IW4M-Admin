@@ -917,8 +917,18 @@ public class WebfrontDataService : IWebfrontDataService
         return msg;
     }
 
+    private bool IsKnownPerformanceBucket(string? code) => code is null || PerformanceBucketCodes.IsDefault(code)
+        || _manager.GetServers().Any(server => PerformanceBucketCodes.Normalize(server.PerformanceCode)
+                                               == PerformanceBucketCodes.Normalize(code));
+
     public async Task<TopStatsResponse> GetTopStatsAsync(TopStatsRequest request)
     {
+        // Anonymous callers pick the code and every distinct one is cached, so only real ones get through.
+        if (!IsKnownPerformanceBucket(request.PerformanceBucketCode))
+        {
+            return new TopStatsResponse { Players = [], TotalRankedClients = 0, NextOffset = request.Offset };
+        }
+
         var server = _manager.GetServers().FirstOrDefault(s => s.Id == request.ServerId) as IGameServer;
         var legacyId = server?.LegacyDatabaseId;
 
@@ -948,6 +958,11 @@ public class WebfrontDataService : IWebfrontDataService
 
     public async Task<AdvancedStatsInfo?> GetClientStatisticsAsync(int clientId, string? serverId = null, string? performanceBucketCode = null)
     {
+        if (!IsKnownPerformanceBucket(performanceBucketCode))
+        {
+            performanceBucketCode = null;
+        }
+
         var hitInfo = (await _advancedStatsHelper.QueryResource(new StatsInfoRequest
         {
             ClientId = clientId,
@@ -994,17 +1009,42 @@ public class WebfrontDataService : IWebfrontDataService
         return result.Results.ToList();
     }
 
+    /// <summary>
+    /// The files an owner can edit, by the name shown to them: host settings by file name, a plugin's
+    /// as <c>folder/file</c>. Saving goes through the same list, so no other path can be written.
+    /// </summary>
+    private static Dictionary<string, string> EditableConfigurationFiles()
+    {
+        var files = Directory.GetFiles(Path.Join(Utilities.OperatingDirectory, "Configuration"), "*.json")
+            .ToDictionary(path => Path.GetFileName(path), path => path);
+
+        if (!Directory.Exists(Utilities.PluginsDirectory))
+        {
+            return files;
+        }
+
+        foreach (var folder in Directory.GetDirectories(Utilities.PluginsDirectory))
+        {
+            foreach (var path in Directory.GetFiles(folder, "*.json")
+                         .Where(path => !path.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase)
+                                        && !path.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase)))
+            {
+                files[$"{Path.GetFileName(folder)}/{Path.GetFileName(path)}"] = path;
+            }
+        }
+
+        return files;
+    }
+
     public async Task<IEnumerable<ConfigurationFileInfo>> GetConfigurationFilesAsync()
     {
         try
         {
-            var files = await Task.WhenAll(Directory
-                .GetFiles(Path.Join(Utilities.OperatingDirectory, "Configuration"))
-                .Where(file => file.EndsWith(".json", StringComparison.InvariantCultureIgnoreCase))
-                .Select(async fileName => new ConfigurationFileInfo
+            var files = await Task.WhenAll(EditableConfigurationFiles()
+                .Select(async file => new ConfigurationFileInfo
                 {
-                    FileName = fileName.Split(Path.DirectorySeparatorChar).Last(),
-                    FileContent = await File.ReadAllTextAsync(fileName)
+                    FileName = file.Key,
+                    FileContent = await File.ReadAllTextAsync(file.Value)
                 }));
             return files;
         }
@@ -1035,10 +1075,7 @@ public class WebfrontDataService : IWebfrontDataService
             throw new ArgumentException($"File is not valid. {fileName}: {ex.Message}");
         }
 
-        var path = Path.Join(Utilities.OperatingDirectory, "Configuration",
-            fileName.Replace($"{Path.DirectorySeparatorChar}", ""));
-
-        if (!File.Exists(path))
+        if (!EditableConfigurationFiles().TryGetValue(fileName.Replace('\\', '/'), out var path))
         {
             throw new FileNotFoundException($"{fileName} does not exist");
         }

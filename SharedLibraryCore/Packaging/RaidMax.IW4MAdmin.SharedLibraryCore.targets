@@ -242,14 +242,21 @@ foreach (var kv in byClass)
     <Target Name="IW4MAdminDownloadTailwind"
             Condition="'$(IW4MAdminTailwind)' == 'true' AND Exists('$(IW4MAdminTailwindInput)') AND !Exists('$(IW4MAdminTailwindExe)')">
         <PropertyGroup>
-            <_TwUrl Condition="$([MSBuild]::IsOSPlatform('Windows'))">https://github.com/tailwindlabs/tailwindcss/releases/latest/download/tailwindcss-windows-x64.exe</_TwUrl>
-            <_TwUrl Condition="$([MSBuild]::IsOSPlatform('Linux'))">https://github.com/tailwindlabs/tailwindcss/releases/latest/download/tailwindcss-linux-x64</_TwUrl>
-            <_TwUrl Condition="$([MSBuild]::IsOSPlatform('OSX'))">https://github.com/tailwindlabs/tailwindcss/releases/latest/download/tailwindcss-macos-x64</_TwUrl>
+            <!-- pinned: "latest" gave each machine whatever was current on the day of its first build -->
+            <IW4MAdminTailwindVersion Condition="'$(IW4MAdminTailwindVersion)' == ''">v4.3.5</IW4MAdminTailwindVersion>
+            <_TwArch>x64</_TwArch>
+            <_TwArch Condition="'$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">arm64</_TwArch>
+            <_TwUrl Condition="$([MSBuild]::IsOSPlatform('Windows'))">https://github.com/tailwindlabs/tailwindcss/releases/download/$(IW4MAdminTailwindVersion)/tailwindcss-windows-x64.exe</_TwUrl>
+            <_TwUrl Condition="$([MSBuild]::IsOSPlatform('Linux'))">https://github.com/tailwindlabs/tailwindcss/releases/download/$(IW4MAdminTailwindVersion)/tailwindcss-linux-$(_TwArch)</_TwUrl>
+            <_TwUrl Condition="$([MSBuild]::IsOSPlatform('OSX'))">https://github.com/tailwindlabs/tailwindcss/releases/download/$(IW4MAdminTailwindVersion)/tailwindcss-macos-$(_TwArch)</_TwUrl>
         </PropertyGroup>
         <MakeDir Directories="$(IW4MAdminTailwindCacheDir)" />
         <Message Importance="high" Text="IW4MAdmin: downloading Tailwind CLI to $(IW4MAdminTailwindCacheDir)" />
-        <Exec Command="curl -sL $(_TwUrl) -o &quot;$(IW4MAdminTailwindExe)&quot;" />
-        <Exec Condition="!$([MSBuild]::IsOSPlatform('Windows'))" Command="chmod +x &quot;$(IW4MAdminTailwindExe)&quot;" />
+        <!-- -f fails on an HTTP error, and only a finished download gets the final name; otherwise an
+             error page or half a file stays in the cache and breaks every later build. -->
+        <Exec Command="curl -fsSL $(_TwUrl) -o &quot;$(IW4MAdminTailwindExe).download&quot;" />
+        <Exec Condition="!$([MSBuild]::IsOSPlatform('Windows'))" Command="chmod +x &quot;$(IW4MAdminTailwindExe).download&quot;" />
+        <Move SourceFiles="$(IW4MAdminTailwindExe).download" DestinationFiles="$(IW4MAdminTailwindExe)" />
     </Target>
 
     <Target Name="IW4MAdminCompileTailwind"

@@ -43,7 +43,7 @@ public static class PluginCssScoper
 {
     /// <summary>UTF-8 convenience overload for the in-memory asset pipeline (bytes in, bytes out).</summary>
     public static byte[] ScopeCss(byte[] css, string pluginId) =>
-        Encoding.UTF8.GetBytes(ScopeCss(Encoding.UTF8.GetString(css), pluginId));
+        Encoding.UTF8.GetBytes(ScopeCss(Encoding.UTF8.GetString(css).TrimStart('\uFEFF'), pluginId));
 
     /// <summary>The attribute selector the host stamps on a plugin's content wrapper.</summary>
     public static string MarkerSelectorFor(string pluginId) => $"[data-iw4m-plugin=\"{pluginId}\"]";

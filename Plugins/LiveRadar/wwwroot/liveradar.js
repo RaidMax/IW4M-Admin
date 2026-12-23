@@ -2,6 +2,8 @@
 let previousRadarData = undefined;
 let newRadarData = undefined;
 let stateInfo;
+// Declared here because modules are strict: assigning an undeclared name throws and stops the draw loop.
+let now = 0;
 
 /************************
  *          IW4         *

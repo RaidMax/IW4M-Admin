@@ -31,10 +31,10 @@ public enum ZombieSpecialRoundType
     /// <summary>Pentagon Thief rounds — T5 Five.</summary>
     Thief = 4,
 
-    /// <summary>Apothicon Servant ("wasp") rounds — T7 Revelations.</summary>
+    /// <summary>Parasite ("wasp") rounds — T7 Shadows of Evil and Revelations.</summary>
     Wasp = 5,
 
-    /// <summary>"Spiders from Mars" rounds — T7 Zetsubou No Shima.</summary>
+    /// <summary>Spider rounds — T7 Zetsubou No Shima and Revelations.</summary>
     Spider = 6,
 
     /// <summary>Three-robot rounds — T7 Origins-style maps.</summary>
@@ -48,6 +48,15 @@ public enum ZombieSpecialRoundType
 
     /// <summary>Easter-egg round — T7 Gorod Krovi.</summary>
     Ee = 10,
+
+    /// <summary>Meatball ("raps") rounds — T7 Shadows of Evil.</summary>
+    Raps = 11,
+
+    /// <summary>Mangler ("raz") rounds — T7 Gorod Krovi.</summary>
+    Raz = 12,
+
+    /// <summary>Sentinel Drone rounds — T7 Gorod Krovi.</summary>
+    Sentinel = 13,
 }
 
 public static class ZombieSpecialRoundTypeExtensions
@@ -68,6 +77,9 @@ public static class ZombieSpecialRoundTypeExtensions
         "quad"   => ZombieSpecialRoundType.Quad,
         "boss"   => ZombieSpecialRoundType.Boss,
         "ee"     => ZombieSpecialRoundType.Ee,
+        "raps"   => ZombieSpecialRoundType.Raps,
+        "raz"    => ZombieSpecialRoundType.Raz,
+        "sentinel" => ZombieSpecialRoundType.Sentinel,
         _        => null,
     };
 
@@ -85,6 +97,9 @@ public static class ZombieSpecialRoundTypeExtensions
         ZombieSpecialRoundType.Quad   => "quad",
         ZombieSpecialRoundType.Boss   => "boss",
         ZombieSpecialRoundType.Ee     => "ee",
+        ZombieSpecialRoundType.Raps   => "raps",
+        ZombieSpecialRoundType.Raz    => "raz",
+        ZombieSpecialRoundType.Sentinel => "sentinel",
         _ => string.Empty,
     };
 }

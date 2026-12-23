@@ -157,6 +157,8 @@ public sealed class ParserTests : IDisposable
     [InlineData("wasp", ZombieSpecialRoundType.Wasp)] [InlineData("spider", ZombieSpecialRoundType.Spider)]
     [InlineData("robot", ZombieSpecialRoundType.Robot)] [InlineData("quad", ZombieSpecialRoundType.Quad)]
     [InlineData("boss", ZombieSpecialRoundType.Boss)] [InlineData("ee", ZombieSpecialRoundType.Ee)]
+    [InlineData("raps", ZombieSpecialRoundType.Raps)] [InlineData("raz", ZombieSpecialRoundType.Raz)]
+    [InlineData("sentinel", ZombieSpecialRoundType.Sentinel)]
     [InlineData("future_kind", null)]
     public void Special_round_tokens_are_forward_compatible(string token, ZombieSpecialRoundType? expected)
     {

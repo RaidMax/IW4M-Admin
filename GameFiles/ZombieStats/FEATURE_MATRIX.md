@@ -14,7 +14,7 @@ Legend: ✅ supported · ➖ not applicable to engine · ❌ deliberately not tr
 | | T4 (W@W / Pluto T4) | T5 (BO1 / Pluto T5) | T6 (BO2 / Pluto T6) | T7 (BO3 / T7x AlterWare) |
 |---|---|---|---|---|
 | Source file | `_zm_stats_t4.gsc` | `_zm_stats_t5.gsc` | `_zm_stats_t6.gsc` | `_zm_stats_t7.gsc` |
-| Lines | 1911 | 2395 | 2682 | 2835 |
+| Lines | 1922 | 2453 | 2457 | 2668 |
 | Compile step | ➖ (interpreted) | ➖ | ➖ | ✅ `_zm_stats_t7.compiled.gsc` via Cerberus |
 | Helper script ships | ➖ | ➖ | ➖ | ➖ (dev-only helper lives outside repo) |
 | Engine entry | `level thread Init()` | same | same | `REGISTER_SYSTEM("zombie_stats", &__init__, undefined)` |
@@ -59,6 +59,7 @@ stream — never pre-aggregated in GSC.
 | Game-over `RD` for players who bled out in the final round | ✅ | ✅ | ✅ | ✅ |
 | Game-over synthetic `K` skips spectating mid-game joiners | ✅ | ✅ | ✅ | ✅ |
 | Concurrent K/RD drain wait (0.1s) | ✅ | ✅ | ✅ | ✅ |
+| Watchers end on `intermission`, not `end_game` | ✅ | ✅ | ✅ | ✅ |
 | ExitLevel / fast-restart cleanup | implicit via endon | same | same | same |
 
 Match-ID seed uses `randomint(1000000)+"_"+randomint(1000000)` not `gettime()`
@@ -69,6 +70,10 @@ are up or in last stand. The final `RD` goes to everyone who took part, includin
 players who bled out. Joiners still waiting to spawn get neither: `zombified`
 without a preceding down marks them (`iw4m_in_match = false`) until they spawn.
 `sessionstate` is not used for this because the engine rewrites it at game over.
+
+Never `endon( "end_game" )` in a watcher: stock also sends it when the last client
+leaves before a game started, and on T4/T5 the next game then runs on the same map
+load with those watchers dead.
 
 The down that ends a match is not emitted as `down` on any title: the engine
 skips the last-stand callback for it. Deliberately left as is for now.
@@ -81,7 +86,7 @@ skips the last-stand callback for it. Deliberately left as is for now.
 |---|---|---|---|---|
 | `RD` per player per round | ✅ | ✅ | ✅ | ✅ |
 | `RC;<round>` | ✅ | ✅ | ✅ | ✅ |
-| Round-special detection (`ZW;round_special;<round>;<type>`) | ✅ dog only | ✅ dog/monkey/thief | ✅ dog/leaper | ✅ dog/monkey/wasp/spider/robot/quad/boss/ee |
+| Round-special detection (`ZW;round_special;<round>;<type>`) | ✅ dog only | ✅ dog/monkey/thief | ✅ dog/leaper | ✅ dog/monkey/wasp/raps/raz/sentinel/spider/robot/quad/boss/ee |
 
 **Special-round flag sources per engine:**
 
@@ -92,7 +97,10 @@ skips the last-stand callback for it. Deliberately left as is for now.
 | thief | `thief_round` | ➖ | ✅ (Five) | ➖ | ➖ |
 | leaper | `leaper_round` | ➖ | ➖ | ✅ (Die Rise) | ➖ |
 | wasp | `wasp_round` | ➖ | ➖ | ➖ | ✅ |
-| spider | `spiders_from_mars_round` | ➖ | ➖ | ➖ | ✅ |
+| raps | `raps_round` | ➖ | ➖ | ➖ | ✅ (Shadows of Evil) |
+| raz | `raz_round` | ➖ | ➖ | ➖ | ✅ (Gorod Krovi) |
+| sentinel | `sentinel_round` | ➖ | ➖ | ➖ | ✅ (Gorod Krovi) |
+| spider | `spider_round`, `spiders_from_mars_round` | ➖ | ➖ | ➖ | ✅ |
 | robot | `three_robot_round` | ➖ | ➖ | ➖ | ✅ |
 | quad | `special_quad_round` | ➖ | ➖ | ➖ | ✅ |
 | boss | `boss_round` | ➖ | ➖ | ➖ | ✅ |
@@ -126,7 +134,7 @@ Source: `level.zombie_total` + `get_enemy_count()` (T4/T5/T6) or BO3 equivalent.
 | Mystery box outcome | `box;take\|pass\|teddy;...` | ✅ | ✅ | ✅ | ✅ |
 | Box move | — | ❌ | ❌ | ❌ | ❌ |
 | Power-up grab | `powerup;grab;<name>` | ✅ | ✅ | ✅ | ✅ |
-| Trap activate | `trap;activate;<name>;<cost>` | ✅ electric | ✅ electric+turret | ✅ | ✅ |
+| Trap activate | `trap;activate;<name>;<cost>` | ✅ electric+pendulum | ✅ electric+turret | ✅ | ✅ |
 | Buildable complete | `build;complete;<name>` | ➖ | ➖ | ✅ | ✅ (craftables) |
 | Craftable complete | `build;complete;<name>` | ➖ | ➖ | ✅ | ✅ |
 | Gobblegum activate | `gum;activate;<bgb>` | ➖ | ➖ | ➖ | ✅ |
@@ -144,12 +152,13 @@ Bleed-out is not a `ZP` subtype: it is emitted as a `GSE;K` death, and only afte
 
 Box detection: notify-driven. T4 takes the last presser before `randomization_done`
 as the buyer and reads the teddy from the `moving_chest_now` flag; T5/T6/T7 use 3-tier
-user resolution + scoped teddy suppression. PaP detection: lock-first attribution (`WatchPapTakenFlag` /
-`WatchPapTimeoutFlag` / `WatchPapTriggerForBuyer` / `VerifyPapBuyerLock` /
-`WatchPapOutcome` / `WatchPapDisconnectFlag`). All four engines have full
-disconnect-cleanup coverage; T4/T5 synthesise the `pap_player_disconnected`
-notify via the `WatchPapBuyerDisconnect` helper since their engines don't
-emit it natively (T6/T7 do).
+user resolution + scoped teddy suppression. The price is read at the spin, not after the offer.
+
+PaP detection: T6/T7 read the buyer, weapons and price from the machine trigger
+(`pack_player`, `current_weapon`, `upgrade_name` / `upgrade_weapon`, `cost`). T4/T5
+store no buyer, so they use lock-first attribution (`WatchPapTriggerForBuyer` /
+`VerifyPapBuyerLock` / `WatchPapOutcome`) and synthesise the
+`pap_player_disconnected` notify via `WatchPapBuyerDisconnect`.
 
 Perk detection diverges per engine:
 
@@ -170,15 +179,18 @@ nothing is decided at wake time:
 | Door | use press, then after `waittillframeend`: trigger deleted (classic maps) or `doors[0].door_moving` set (Der Riese), else full-cost score drop in the frame; once per door target | use press, then after `waittillframeend`: `doors[0].door_moving` set (`door_activate`), else full-cost score drop in the frame; once per door target | engine commit: trigger `door_opened` notify + `self.purchaser` (consumed after emit) | same as T6 |
 | Debris | as door (trigger deleted with the charge) | as door | use press, then trigger deleted (or full-cost score drop) after `waittillframeend`; once per target | same as T6 |
 | Wall buy | owned weapon/upgrade before the press (0.25 s inventory snapshot) vs. owned after `waittillframeend`; ammo refills and rejected presses never emit | same as T4 (upgrade name from `level.zombie_weapons[w].upgrade_name`) | engine `weapon_bought` notify | engine notify |
-| Trap | engine `in_use` flips to 1 after `waittillframeend` (Der Riese `zombie_dmg_trig.in_use`; Verrückt/Shi No Numa trigger `in_use`), credited once per activation; unknown custom traps need a full-cost score drop | `_trap_in_use` poll | `_trap_in_use` poll | `_trap_in_use` poll |
+| Trap | engine `in_use` flips to 1 after `waittillframeend` (Der Riese `zombie_dmg_trig.in_use`; Verrückt/Shi No Numa trigger `in_use`), credited once per activation; unknown custom traps need a full-cost score drop | press on a use trigger that flips the trap's state in the same frame: `_trap_in_use` (shared script), `in_use` (W@W maps) | same as T5; Mob of the Dead fan/acid/tower traps via `in_use` | engine `activated_by_player` when `_trap_in_use` flips |
+
+Moon airlocks (T5, `zombie_airlock_buy`): `door_opened` in the same frame as a press.
 
 Residual: where only the score-drop fallback applies (T4 classic
 `slide_apart` doors, T5 delay/kill-counter doors, unknown custom traps) a
 purchase is missed if the engine's handler happens to run first. Electric
 (power-only) doors are never credited.
 
-Power-up: proximity-poll on `script_model` entities with `powerup_name` set.
-T4 explicitly does NOT hook `level.zombie_powerup_grab_func` — hooking it
+Power-up: T5/T6/T7 read `power_up_grab_player`, which the engine sets on the entity
+at the grab. T4 stores nothing, so it polls player distance on `script_model`
+entities with `powerup_name` set. It explicitly does NOT hook `level.zombie_powerup_grab_func` — hooking it
 disables the effect.
 
 ---
@@ -187,7 +199,7 @@ disables the effect.
 
 | Subtype | T4 | T5 | T6 | T7 |
 |---|---|---|---|---|
-| `power;on;world` | ✅ | ✅ | ✅ | ✅ |
+| `power;on;world` | ✅ (not Shi No Numa: it has no power) | ✅ | ✅ | ✅ |
 | `power;on;player;<info>` | ✅ | ✅ | ✅ | ✅ |
 | `power;off;world` | ➖ (W@W maps never power off) | ✅ | ✅ Tranzit | ✅ |
 | `round_special;<round>;<type>` | ✅ | ✅ | ✅ | ✅ |

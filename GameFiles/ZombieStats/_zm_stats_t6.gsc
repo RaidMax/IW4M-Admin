@@ -101,6 +101,10 @@ init()
     SetupCallbacks();
 }
 
+// Long-running watchers end on "intermission", not "end_game". Stock also notifies "end_game"
+// when the last connected client leaves before a game has started (checkForAllDead), and then
+// plays the next game on the same map load, so an "end_game" endon silently killed the
+// watchers for that whole match.
 SetupCallbacks()
 {
     waittillframeend;
@@ -306,34 +310,7 @@ WaitForPerkBought()
 }
 
 /////////////////////////////////////////////////////////
-// Waits for "pap_taken" player notify fired by
-// _zm_perks::vending_weapon_upgrade() when a player
-// grabs their upgraded weapon from the PaP machine
-/////////////////////////////////////////////////////////
-// T6 Pack-a-Punch — POLLING APPROACH
-//
-// pap_taken fires on the player, but by the time our thread resumes,
-// getCurrentWeapon() returns "none" (weapon not given yet).
-// Same approach as T4/T5: poll the PaP trigger's .current_weapon
-// property which is set when the player places their weapon.
-/////////////////////////////////////////////////////////
-// T6 Pack-a-Punch — DEBUG INSTRUMENTED BUILD
-//
-// Mirrors the T4 redesign (notify-driven, lock-first buyer attribution,
-// distinct outcomes via pap_taken/pap_timeout). T6 adds a third notify:
-// pap_player_disconnected (engine fires when buyer disconnects mid-iter).
-// We track it via WatchPapDisconnectFlag and skip emission on disconnect
-// (no player to credit).
-//
-// T6 engine reference (`_zm_perks.gsc::vending_weapon_upgrade`):
-//   - Trigger discovery: targetname "zombie_vending" + script_noteworthy
-//     "specialty_weapupgrade", OR legacy targetname "zombie_vending_upgrade"
-//   - Field: self.current_weapon (~L630 set, ~L645 clear)
-//   - Take notify: self notify("pap_taken")  ~L742
-//   - Timeout notify: self notify("pap_timeout")  ~L793
-//   - Disconnect notify: self notify("pap_player_disconnected")  ~L816
-//   - Cost: 5000 base
-//   - Timeout: level.packapunch_timeout = 15s
+// Pack-a-Punch (_zm_perks.gsc vending_weapon_upgrade), see WatchPapOutcome.
 /////////////////////////////////////////////////////////
 WaitForPackAPunch()
 {
@@ -376,234 +353,60 @@ WaitForPackAPunch()
 
     for ( i = 0; i < papTriggers.size; i++ )
     {
-        papTriggers[i].iw4m_pap_buyer = undefined;
-        papTriggers[i].iw4m_pap_buyer_weapon = undefined;
-        papTriggers[i].iw4m_pap_taken_flag = false;
-        papTriggers[i].iw4m_pap_timeout_flag = false;
-        papTriggers[i].iw4m_pap_disconnect_flag = false;
-
         papTriggers[i] thread WatchPapOutcome();
-        papTriggers[i] thread WatchPapTriggerForBuyer();
-        papTriggers[i] thread WatchPapTakenFlag();
-        papTriggers[i] thread WatchPapTimeoutFlag();
-        papTriggers[i] thread WatchPapDisconnectFlag();
     }
 }
 
-// First-notify-wins. Engine has stale per-iter threads (wait_for_player_to_take,
-// wait_for_timeout) that can outlive their iter and fire pap_taken/pap_timeout
-// AFTER another notify has already resolved the iter. Ignoring later notifies
-// prevents misclassification (e.g., abandon emitted as upgrade when a stale
-// take notify fires after timeout cleared the iter).
-WatchPapTakenFlag()
-{
-    for ( ;; )
-    {
-        self waittill( "pap_taken" );
-        if ( self.iw4m_pap_taken_flag || self.iw4m_pap_timeout_flag || self.iw4m_pap_disconnect_flag )
-        {
-            continue;
-        }
-        self.iw4m_pap_taken_flag = true;
-    }
-}
-
-WatchPapTimeoutFlag()
-{
-    for ( ;; )
-    {
-        self waittill( "pap_timeout" );
-        if ( self.iw4m_pap_taken_flag || self.iw4m_pap_timeout_flag || self.iw4m_pap_disconnect_flag )
-        {
-            continue;
-        }
-        self.iw4m_pap_timeout_flag = true;
-    }
-}
-
-WatchPapDisconnectFlag()
-{
-    for ( ;; )
-    {
-        self waittill( "pap_player_disconnected" );
-        if ( self.iw4m_pap_taken_flag || self.iw4m_pap_timeout_flag || self.iw4m_pap_disconnect_flag )
-        {
-            continue;
-        }
-        self.iw4m_pap_disconnect_flag = true;
-    }
-}
-
-WatchPapTriggerForBuyer()
-{
-    for ( ;; )
-    {
-        self waittill( "trigger", who );
-
-        if ( IsDefined( self.iw4m_pap_buyer ) )
-        {
-            continue;
-        }
-        if ( !IsDefined( who ) || !IsPlayer( who ) )
-        {
-            continue;
-        }
-
-        // Phase2 path: engine already accepted a buy (current_weapon set).
-        // The buyer is the player whose weapon engine just took — their
-        // GetCurrentWeapon() is now empty/none. Late F-pressers in phase2
-        // still hold their own weapon, so this discriminates cleanly.
-        // Lock immediately with engine's current_weapon as authority; skip
-        // verify (engine already accepted). Without this path, scheduler
-        // ordering that runs the engine handler before ours causes legit
-        // buyers to be rejected as phase2 late-pressers, dropping the emit.
-        if ( IsDefined( self.current_weapon ) && self.current_weapon != "" )
-        {
-            buyerWeapon = who GetCurrentWeapon();
-            if ( IsDefined( buyerWeapon ) && buyerWeapon != "" && buyerWeapon != "none" )
-            {
-                continue;
-            }
-            self.iw4m_pap_buyer = who;
-            self.iw4m_pap_buyer_weapon = self.current_weapon;
-            continue;
-        }
-
-        // Phase1 path: engine hasn't accepted yet. Replicate engine gates
-        // (score, upgradeable weapon) so we don't lock on rejected presses.
-        if ( !IsDefined( who.score ) || who.score < 5000 )
-        {
-            continue;
-        }
-
-        // T6 weapons have _zm suffix; upgrade variant is at
-        // level.zombie_weapons[weapon].upgrade_name (NOT weapon + "_upgraded"
-        // — that produces "weapon_zm_upgraded" vs real "weapon_upgraded_zm").
-        weapon = who GetCurrentWeapon();
-        if ( weapon == "" || weapon == "none" )
-        {
-            continue;
-        }
-        if ( !IsDefined( level.zombie_weapons ) || !IsDefined( level.zombie_weapons[weapon] ) )
-        {
-            continue;
-        }
-        if ( !IsDefined( level.zombie_weapons[weapon].upgrade_name ) )
-        {
-            continue;
-        }
-
-        self.iw4m_pap_buyer = who;
-        self.iw4m_pap_buyer_weapon = weapon;
-
-        // Verify engine actually accepted; unlock otherwise. Handles engine-
-        // side gates we don't replicate (laststand, throwing grenade,
-        // switching weapons).
-        self thread VerifyPapBuyerLock();
-    }
-}
-
-VerifyPapBuyerLock()
-{
-    // Poll for engine acceptance up to 2s. Single 0.25s wait was too short on
-    // T6 (engine sometimes delays setting self.current_weapon past 0.25s,
-    // unlocking legit buyer → later stale F-press re-locks wrong weapon →
-    // false mismatch → skipped emit). Polling fix is identical across
-    // T4/T5/T6 even though only T6 was observed failing — defensive
-    // consistency.
-    timeoutMs = 2000;
-    pollMs = 50;
-    elapsedMs = 0;
-    while ( elapsedMs < timeoutMs )
-    {
-        if ( IsDefined( self.current_weapon ) && self.current_weapon != "" )
-        {
-            return;
-        }
-        wait ( 0.05 );
-        elapsedMs = elapsedMs + pollMs;
-    }
-
-    if ( IsDefined( self.iw4m_pap_buyer ) )
-    {
-        self.iw4m_pap_buyer = undefined;
-        self.iw4m_pap_buyer_weapon = undefined;
-    }
-}
-
+// One iteration per purchase. The engine keeps everything on the trigger: pack_player (who
+// paid, cleared when the machine is free again), current_weapon (what went in) and
+// upgrade_name (what comes out).
 WatchPapOutcome()
 {
     for ( ;; )
     {
-        // Reset per-iter state
-        self.iw4m_pap_taken_flag = false;
-        self.iw4m_pap_timeout_flag = false;
-        self.iw4m_pap_disconnect_flag = false;
-        self.iw4m_pap_buyer = undefined;
-        self.iw4m_pap_buyer_weapon = undefined;
-
-        // Phase 1: wait for engine to accept a buy (current_weapon set).
-        while ( !IsDefined( self.current_weapon ) || self.current_weapon == "" )
+        while ( !IsDefined( self.pack_player ) || !IsDefined( self.current_weapon ) || self.current_weapon == "" )
         {
             wait ( 0.05 );
         }
 
+        buyer = self.pack_player;
         oldWeapon = self.current_weapon;
 
-        // Phase 2: wait for iter boundary. Boundary = current_weapon changes
-        // (clears OR engine immediately starts a new iter with a different
-        // weapon in the same frame our poll would otherwise miss). Detecting
-        // weapon-change as an exit prevents losing back-to-back iters when
-        // engine clears + re-sets within one 50ms poll window.
-        while ( IsDefined( self.current_weapon ) && self.current_weapon == oldWeapon )
+        // Read now: a bonfire sale can start or end before the weapon is taken. An already
+        // upgraded weapon goes in for another attachment at its own price.
+        cost = 5000;
+        if ( IsDefined( self.attachment_cost ) && IsSubStr( oldWeapon, "_upgraded" ) )
+        {
+            cost = self.attachment_cost;
+        }
+        else if ( IsDefined( self.cost ) )
+        {
+            cost = self.cost;
+        }
+
+        outcome = self waittill_any_return( "pap_taken", "pap_timeout", "pap_player_disconnected" );
+
+        if ( IsDefined( buyer ) && IsPlayer( buyer ) )
+        {
+            if ( outcome == "pap_taken" )
+            {
+                newWeapon = oldWeapon + "_upgraded";
+                if ( IsDefined( self.upgrade_name ) )
+                {
+                    newWeapon = self.upgrade_name;
+                }
+
+                logprint( "GSE;ZP;" + BuildPlayerInfoString( buyer ) + ";weapon;upgrade;" + oldWeapon + ";" + newWeapon + ";" + cost + "\n" );
+            }
+            else if ( outcome == "pap_timeout" )
+            {
+                logprint( "GSE;ZP;" + BuildPlayerInfoString( buyer ) + ";weapon;abandon;" + oldWeapon + ";" + cost + "\n" );
+            }
+        }
+
+        while ( IsDefined( self.pack_player ) )
         {
             wait ( 0.05 );
-        }
-
-        // Disconnect short-circuits emission (no player to credit).
-        if ( self.iw4m_pap_disconnect_flag )
-        {
-            continue;
-        }
-
-        // Emit policy: engine_weapon (oldWeapon) is authoritative for what got
-        // upgraded/abandoned. Locked buyer is best-effort attribution. Lock-vs-
-        // engine weapon mismatch happens when player switches weapons between
-        // F-presses or when scheduler ordering causes our lock to fire after
-        // engine commits — engine's choice wins. Skip emission only when no
-        // buyer was ever locked.
-        if ( !IsDefined( self.iw4m_pap_buyer ) || !IsPlayer( self.iw4m_pap_buyer ) )
-        {
-            continue;
-        }
-
-        // Resolve actual cost engine charged. Engine sets self.cost (5000
-        // base, 1000 during bonfire sale) and self.attachment_cost (2000
-        // base, 1000 sale) on the trigger via vending_weapon_upgrade_cost.
-        // Attachment-only upgrade fires on already-upgraded weapons on
-        // re-PaP-enabled maps (BO2 attachment-perk maps); engine charges
-        // attachment_cost in that case. Substring check on _upgraded is a
-        // proxy for engine's will_upgrade_weapon_as_attachment gate (engine
-        // also requires zombiemode_reusing_pack_a_punch + supports_attachments
-        // — but those gates already passed if we're at phase1_enter with an
-        // upgraded weapon). Misses pers_upgrade double_points modifier
-        // (per-player premium feature, rare).
-        cost = 5000;
-        if ( IsDefined( self.cost ) ) { cost = self.cost; }
-        if ( IsDefined( self.attachment_cost ) && IsSubStr( oldWeapon, "_upgraded" ) ) { cost = self.attachment_cost; }
-
-        if ( self.iw4m_pap_taken_flag )
-        {
-            newWeapon = oldWeapon + "_upgraded";
-            if ( IsDefined( level.zombie_weapons ) && IsDefined( level.zombie_weapons[oldWeapon] ) && IsDefined( level.zombie_weapons[oldWeapon].upgrade_name ) )
-            {
-                newWeapon = level.zombie_weapons[oldWeapon].upgrade_name;
-            }
-            logprint( "GSE;ZP;" + BuildPlayerInfoString( self.iw4m_pap_buyer ) + ";weapon;upgrade;" + oldWeapon + ";" + newWeapon + ";" + cost + "\n" );
-        }
-        else if ( self.iw4m_pap_timeout_flag )
-        {
-            logprint( "GSE;ZP;" + BuildPlayerInfoString( self.iw4m_pap_buyer ) + ";weapon;abandon;" + oldWeapon + ";" + cost + "\n" );
         }
     }
 }
@@ -653,70 +456,40 @@ WatchdogCallbacks()
     }
 }
 
-/////////////////////////////////////////////////////////
-// Periodically checks active script_models to see if any
-// have a defined powerup_name. If so monitors for pickup
-/////////////////////////////////////////////////////////
+// The engine lists every power-up that is on the ground in level.active_powerups.
 WaitForPowerupSpawned()
 {
-    powerupEntCount = 0;
-
     for ( ;; )
     {
-        // the powerup ent is not named and there are
-        // no events to tell us when one is spawned
-        // so we need to periodically check for changes
-        // and wait for a player to get in range
-        // additionally, overriding the level.zombie_powerup_grab_func
-        // prevents original powerup code from running
-        models = GetEntArray( "script_model", "classname" );
-        powerupEnts = [];
-
-        for ( i = 0; i < models.size; i++ )
+        if ( IsDefined( level.active_powerups ) )
         {
-            if( IsDefined( models[i].powerup_name ) && !IsDefined( models[i].isWaiting ) )
+            for ( i = 0; i < level.active_powerups.size; i++ )
             {
-                powerupEnts[powerupEnts.size] = models[i];
+                powerup = level.active_powerups[i];
+
+                if ( IsDefined( powerup ) && !IsDefined( powerup.iw4m_powerup_watched ) )
+                {
+                    powerup thread WaitForPowerupGrab();
+                }
             }
         }
-
-        if ( powerupEnts.size != 0 && powerupEnts.size != powerupEntCount )
-        {
-            // we only want to start a new thread if the size increases
-            // if it's decreased that means a powerup despawned
-            if ( powerupEnts.size >= powerupEntCount )
-            {
-                array_thread( powerupEnts, ::WaitForPowerupGrab );
-            }
-        }
-
-        powerupEntCount = powerupEnts.size;
 
         wait ( 0.05 );
     }
 }
 
-/////////////////////////////////////////////////////////
-// Waits until a player gets within proximity of a powerup
-// or the powerup despawns. Write powerup to game log
-/////////////////////////////////////////////////////////
+// The engine stores the player who took the power-up on the entity and keeps it for another
+// 0.1s, so there is nothing to work out. Power-ups that zombies pick up, or that a Shangri-La
+// monkey steals and drops again, never set it.
 WaitForPowerupGrab()
 {
-    self.isWaiting = true;
-
-    self endon( "powerup_timedout" );
-    self endon( "powerup_grabbed" );
+    self.iw4m_powerup_watched = true;
 
     while ( IsDefined( self ) )
     {
-        players = get_players();
-
-        for ( i = 0; i < players.size; i++ )
+        if ( IsDefined( self.power_up_grab_player ) )
         {
-            // this is not ideal, but this is the only way
-            // to properly replicate how the powerup grab
-            // is determined in the original code
-            if ( Distance( players[i].origin, self.origin ) < 64 )
+            if ( IsPlayer( self.power_up_grab_player ) )
             {
                 powerup = "unknown";
 
@@ -725,12 +498,10 @@ WaitForPowerupGrab()
                     powerup = self.powerup_name;
                 }
 
-                self.isWaiting = false;
-
-                logprint( "GSE;ZP;" + BuildPlayerInfoString( players[i] ) + ";powerup;grab;" + powerup + "\n" );
-
-                return;
+                logprint( "GSE;ZP;" + BuildPlayerInfoString( self.power_up_grab_player ) + ";powerup;grab;" + powerup + "\n" );
             }
+
+            return;
         }
 
         wait ( 0.05 );
@@ -1355,6 +1126,13 @@ WatchBoxOutcome()
         // Iter starts when engine signals randomization done.
         self.zbarrier waittill( "randomization_done" );
 
+        // Read now: a fire sale can end while the weapon is on offer.
+        cost = 950;
+        if ( IsDefined( self.zombie_cost ) )
+        {
+            cost = self.zombie_cost;
+        }
+
         // Mark for teddy suppression scoping. Cleared at iter end.
         self.iw4m_box_in_late_phase = true;
 
@@ -1430,12 +1208,6 @@ WatchBoxOutcome()
             }
         }
 
-        cost = 950;
-        if ( IsDefined( self.zombie_cost ) )
-        {
-            cost = self.zombie_cost;
-        }
-
         if ( IsDefined( user ) )
         {
             if ( isTeddy )
@@ -1458,129 +1230,139 @@ WatchBoxOutcome()
     }
 }
 
-/////////////////////////////////////////////////////////
-// T6 Trap Detection — POLLING _trap_in_use
-//
-// Same approach as T5. T6's _zm_traps only fires "trap_activate"
-// notify from trap_activate_electric(). Fire, rotating, and flipper
-// traps don't fire it. _trap_in_use is set to 1 on purchase for
-// ALL trap types by the shared trap_think() function.
-//
-// Mob of the Dead's custom traps (fan/acid/tower) use their own
-// system entirely — no zombie_trap targetname, no _trap_in_use.
-// The IsSubStr("trap") scan catches their trigger entities but
-// _trap_in_use won't be set. Those traps are not supported.
-/////////////////////////////////////////////////////////
 WaitForTrapActivations()
 {
-    // Wait for traps to be initialized
     wait ( 2 );
 
-    // Standard T6 traps use "zombie_trap" targetname
+    // Shared trap script (_zm_traps.gsc): the use triggers are separate from the trap.
     traps = getEntArray( "zombie_trap", "targetname" );
 
     for ( i = 0; i < traps.size; i++ )
     {
-        traps[i] thread WatchTrapActivation();
+        if ( !IsDefined( traps[i]._trap_use_trigs ) )
+        {
+            continue;
+        }
+
+        trapType = "trap";
+        if ( IsDefined( traps[i].script_noteworthy ) )
+        {
+            trapType = traps[i].script_noteworthy;
+        }
+
+        for ( t = 0; t < traps[i]._trap_use_trigs.size; t++ )
+        {
+            traps[i]._trap_use_trigs[t] thread WatchTrapUseTrigger( traps[i], trapType );
+        }
     }
 
-    // Also scan for non-standard trap triggers (e.g. Mob of the Dead:
-    // fan_trap_use_trigger, acid_trap_trigger, tower_trap_activate_trigger)
-    allTriggers = getEntArray( "trigger_use", "classname" );
+    // Mob of the Dead's traps have their own trap scripts.
+    WatchTrapTriggers( "fan_trap_use_trigger", "fan" );
+    WatchTrapTriggers( "acid_trap_trigger", "acid" );
+    WatchTrapTriggers( "tower_trap_activate_trigger", "tower" );
+}
 
-    for ( i = 0; i < allTriggers.size; i++ )
+WatchTrapTriggers( targetname, trapType )
+{
+    trigs = getEntArray( targetname, "targetname" );
+
+    for ( i = 0; i < trigs.size; i++ )
     {
-        if ( !IsDefined( allTriggers[i].targetname ) )
-        {
-            continue;
-        }
-
-        name = allTriggers[i].targetname;
-
-        if ( name == "zombie_trap" )
-        {
-            continue;
-        }
-
-        if ( IsSubStr( name, "trap" ) )
-        {
-            allTriggers[i] thread WatchTrapActivation();
-        }
+        trigs[i] thread WatchTrapUseTrigger( undefined, trapType );
     }
 }
 
-// Polls _trap_in_use instead of waittill("trap_activate").
-// T6 (like T5) only fires "trap_activate" from trap_activate_electric().
-// Fire, rotating, flipper traps don't fire it. _trap_in_use is set to 1
-// on purchase for ALL trap types.
-WatchTrapActivation()
+// The player who starts a trap is the one whose press on a use trigger flips the trap's own
+// in-use state in the same frame. `owner` holds that state.
+WatchTrapUseTrigger( owner, trapType )
 {
-    trapType = "trap";
-    if ( IsDefined( self.script_noteworthy ) )
-    {
-        trapType = self.script_noteworthy;
-    }
-
-    cost = 1000;
-    if ( IsDefined( self.zombie_cost ) )
-    {
-        cost = self.zombie_cost;
-    }
-
     for ( ;; )
     {
-        // Wait for trap to be activated (purchased)
-        while ( true )
+        self waittill( "trigger", player );
+
+        // The engine's handler may run before or after this thread on the same notify.
+        waittillframeend;
+
+        if ( !IsDefined( self ) )
         {
-            if ( IsDefined( self._trap_in_use ) )
-            {
-                if ( self._trap_in_use == 1 )
-                {
-                    break;
-                }
-            }
-            wait ( 0.2 );
+            return;
         }
 
-        // Find who activated it from the connected players
-        // The game stores the activator context but doesn't pass it with the notify,
-        // so we check who most recently triggered the use trigger
-        players = getPlayers();
-        closest = undefined;
-        closestDist = 99999;
-
-        for ( i = 0; i < players.size; i++ )
+        if ( !IsDefined( player ) || !IsPlayer( player ) )
         {
-            if ( !IsAlive( players[i] ) )
-            {
-                continue;
-            }
-
-            dist = distance( players[i].origin, self.origin );
-            if ( dist < closestDist )
-            {
-                closestDist = dist;
-                closest = players[i];
-            }
+            continue;
         }
 
-        if ( IsDefined( closest ) )
+        stateOwner = owner;
+        if ( !IsDefined( stateOwner ) )
         {
-            logprint( "GSE;ZP;" + BuildPlayerInfoString( closest ) + ";trap;activate;" + trapType + ";" + cost + "\n" );
+            stateOwner = TrapStateOwner( self );
         }
 
-        // Wait for trap to finish and cool down before re-polling
-        while ( true )
+        // Presses while it runs or cools down see it in use too; credit each start once.
+        if ( !IsDefined( stateOwner ) || !TrapInUse( stateOwner ) || IsDefined( stateOwner.iw4m_trap_credited ) )
         {
-            if ( IsDefined( self._trap_in_use ) )
-            {
-                if ( self._trap_in_use != 1 )
-                {
-                    break;
-                }
-            }
-            wait ( 1 );
+            continue;
         }
+
+        stateOwner.iw4m_trap_credited = true;
+        stateOwner thread ClearTrapCreditWhenIdle();
+
+        cost = 1000;
+        if ( IsDefined( stateOwner.zombie_cost ) )
+        {
+            cost = stateOwner.zombie_cost;
+        }
+        else if ( IsDefined( self.zombie_cost ) )
+        {
+            cost = self.zombie_cost;
+        }
+        else if ( IsDefined( self.cost ) )
+        {
+            cost = self.cost;
+        }
+
+        logprint( "GSE;ZP;" + BuildPlayerInfoString( player ) + ";trap;activate;" + trapType + ";" + cost + "\n" );
+    }
+}
+
+TrapInUse( owner )
+{
+    if ( IsDefined( owner._trap_in_use ) )
+    {
+        return owner._trap_in_use;
+    }
+
+    return IsDefined( owner.in_use ) && owner.in_use;
+}
+
+// Traps outside the shared trap script keep the state on the damage trigger
+// (the fan and acid traps) or on the use trigger itself (the tower trap).
+TrapStateOwner( trig )
+{
+    if ( IsDefined( trig.zombie_dmg_trig ) && IsDefined( trig.zombie_dmg_trig.in_use ) )
+    {
+        return trig.zombie_dmg_trig;
+    }
+
+    if ( IsDefined( trig.in_use ) )
+    {
+        return trig;
+    }
+
+    return undefined;
+}
+
+ClearTrapCreditWhenIdle()
+{
+    while ( IsDefined( self ) && TrapInUse( self ) )
+    {
+        wait ( 0.1 );
+    }
+
+    if ( IsDefined( self ) )
+    {
+        self.iw4m_trap_credited = undefined;
     }
 }
 
@@ -1709,21 +1491,16 @@ WatchGramophonePlacement()
 //-----------------------//
 
 
-///#
-// todo: remove
-DebugGiveScore()
-{
-    self endon( "disconnect" );
-    self waittill( "spawned_player" );
-    wait ( 0.5 );
-    self.score = 1000000;
-}
-
-
 // The log line format is ';'-separated and the name is the only free-text field, so a separator
 // inside a player's name would shift every field after it. Replace it.
 SanitizeLogField( value )
 {
+    // Runs for every hit; almost no name contains one.
+    if ( !IsSubStr( value, ";" ) )
+    {
+        return value;
+    }
+
     result = "";
     for ( i = 0; i < value.size; i++ )
     {
@@ -1774,7 +1551,7 @@ BuildPlayerInfoString( entity )
 /////////////////////////////////////////////////////////
 WaitForEasterEggComplete()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     notifyName = "";
     switch ( level.script )
@@ -1839,7 +1616,7 @@ WaitForEasterEggComplete()
 /////////////////////////////////////////////////////////
 WaitForT6EasterEggSteps()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     switch ( level.script )
     {
@@ -1934,7 +1711,7 @@ EmitEeStep( stepKey )
 // stage at least once" semantics).
 WatchT6SqProgress( group, key, stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     // Guard against init order: sq_progress is built inside sidequest_init_tracker
     // which runs after a "start_zombie_round_logic" flag_wait. Poll until ready.
@@ -1958,14 +1735,14 @@ WatchT6SqProgress( group, key, stepKey )
 // "<questId>_<stageId>_over" notifies on `level` when each stage completes.
 WatchT6LevelNotify( notifyName, stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     level waittill( notifyName );
     EmitEeStep( stepKey );
 }
 
 WatchT6HighriseMaxisPath()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     // Stock: sidequest_logic_2() fires sq_2_ssp_2_over and sq_2_pts_2_over.
     // Terminal handled separately by WatchT6HighriseTerminal so we don't
@@ -1976,7 +1753,7 @@ WatchT6HighriseMaxisPath()
 
 WatchT6HighriseRichPath()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     level thread WatchT6LevelNotify( "sq_1_ssp_1_over", "t6_dr_rich_a" );
     level thread WatchT6LevelNotify( "sq_1_pts_1_over", "t6_dr_rich_b" );
@@ -1989,7 +1766,7 @@ WatchT6HighriseRichPath()
 // reach this point.
 WatchT6HighriseTerminal()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     // sq_tower_active is initialized in zm_highrise_sq.gsc init (flag_init);
     // safe to flag_wait without an IsDefined guard.
@@ -2013,7 +1790,7 @@ WatchT6HighriseTerminal()
 
 WatchT6TransitMaxisPath()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     level thread WatchT6SqProgress( "maxis", "A_complete",  "t6_tr_maxis_a" );
     level thread WatchT6SqProgress( "maxis", "B_complete",  "t6_tr_maxis_b" );
@@ -2023,7 +1800,7 @@ WatchT6TransitMaxisPath()
 
 WatchT6TransitRichPath()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     level thread WatchT6SqProgress( "rich",  "A_complete",  "t6_tr_rich_a" );
     level thread WatchT6SqProgress( "rich",  "B_complete",  "t6_tr_rich_b" );
@@ -2036,7 +1813,7 @@ WatchT6TransitRichPath()
 // initialized yet (init order race).
 WatchT6Flag( flagName, stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     while ( !IsDefined( level.flag ) || !IsDefined( level.flag[ flagName ] ) )
     {
@@ -2053,7 +1830,7 @@ WatchT6Flag( flagName, stepKey )
 // (pop_goes_the_weasel_achieved) is hooked separately via WaitForEasterEggComplete.
 WatchT6PrisonPgw()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     level thread WatchT6Flag( "quest_completed_thrice",   "t6_md_pgw_cycle" );
     level thread WatchT6Flag( "warden_blundergat_obtained","t6_md_pgw_blundergat" );
@@ -2067,7 +1844,7 @@ WatchT6PrisonPgw()
 // step. Only boarding the final flight sets level.final_flight_activated (zm_prison_sq_final.gsc).
 WatchT6PrisonFinalFlight()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     while ( !IsDefined( level.final_flight_activated ) || !level.final_flight_activated )
     {
@@ -2082,7 +1859,7 @@ WatchT6PrisonFinalFlight()
 // arbitrary so we mirror the multi-wait — emit only when all 4 land.
 WatchT6PrisonCodes()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     level waittill_multiple( "nixie_final_386", "nixie_final_481", "nixie_final_101", "nixie_final_872" );
     EmitEeStep( "t6_md_pgw_codes" );
 }
@@ -2093,7 +1870,7 @@ WatchT6PrisonCodes()
 // is cleaner than chaining individual sound-done notifies.
 WatchT6PrisonAudioLogs()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     while ( !IsDefined( level.m_headphones ) )
     {
@@ -2113,7 +1890,7 @@ WatchT6PrisonAudioLogs()
 // concern (EmitEeStep dedups by step key anyway).
 WatchT6OriginsLittleGirlLost()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     level thread WatchT6LevelNotify( "little_girl_lost_step_1_over", "t6_or_llg_1" );
     level thread WatchT6LevelNotify( "little_girl_lost_step_2_over", "t6_or_llg_2" );
@@ -2140,7 +1917,7 @@ WatchT6OriginsLittleGirlLost()
 // weapon-poll instead of the unlock flag, so the infix difference is irrelevant.
 WatchT6OriginsStaffs()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     // Fire — Kagutsuchi's Blood
     level thread WatchT6Flag( "fire_puzzle_1_complete",      "t6_or_staff_fire_puzzle_1" );
@@ -2169,7 +1946,7 @@ WatchT6OriginsStaffs()
 // T6 weapons in getweaponslist() are strings (BO2 convention), not structs like T7.
 WatchT6WeaponSubstringUpgrade( weaponSubstr, stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     for ( ;; )
     {
         players = get_players();
@@ -2232,7 +2009,7 @@ EmitT6BuriedStep( stepSuffix )
 // switches/bells phase) instead and treat them as combined "Step 7".
 WatchT6BuriedStages()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     level thread WatchT6BuriedSimpleStage( "sq_bt_over",  "a" );  // build tower
     level thread WatchT6BuriedSimpleStage( "sq_mta_over", "b" );  // orbs
@@ -2246,7 +2023,7 @@ WatchT6BuriedStages()
 
 WatchT6BuriedSimpleStage( notifyName, stepSuffix )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     level waittill( notifyName );
     EmitT6BuriedStep( stepSuffix );
 }
@@ -2257,7 +2034,7 @@ WatchT6BuriedSimpleStage( notifyName, stepSuffix )
 // ctw_over until sq_wisp_success is set.
 WatchT6BuriedWispStage()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     while ( true )
     {
@@ -2276,7 +2053,7 @@ WatchT6BuriedWispStage()
 // shared buried_sidequest_achieved notify because path identity is unambiguous.
 WatchT6BuriedTerminals()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     level thread WatchT6LevelNotify( "sq_maxis_complete",     "t6_br_maxis_complete" );
     level thread WatchT6LevelNotify( "sq_richtofen_complete", "t6_br_rich_complete" );
@@ -2294,7 +2071,7 @@ WatchT6BuriedTerminals()
 // Get115Counter) below. Adding a new counter = add a new getter + pass it here.
 WatchT6CounterSong( stepKeyPrefix, counterGetter, target )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     // Stock map-init runs the counter setup before WaitForT6EasterEggSteps
     // is armed — but the counter var may not be set yet on race. Defend.
@@ -2356,14 +2133,16 @@ WatchT6MeteorCounterSong( stepKeyPrefix )
 
 WatchPowerSwitches()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     wait ( 2 );
 
     candidates = [];
-    candidates[0] = "use_power_switch";
-    candidates[1] = "power_switch_trig";
-    candidates[2] = "power_button";
+    // Stock names: Die Rise and Buried, Tranzit.
+    candidates[0] = "use_elec_switch";
+    candidates[1] = "powerswitch_buildable_trigger_power";
+    candidates[2] = "power_switch_trig";
+    candidates[3] = "power_button";
 
     triggers = [];
     for ( c = 0; c < candidates.size; c++ )
@@ -2383,8 +2162,7 @@ WatchPowerSwitches()
 
 WatchSinglePowerSwitch()
 {
-    level endon( "end_game" );
-    self endon( "death" );
+    level endon( "intermission" );
 
     for ( ;; )
     {
@@ -2399,11 +2177,14 @@ WatchSinglePowerSwitch()
 
 WatchPowerStateChanges()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     while ( true )
     {
         flag_wait( "power_on" );
+        // Several maps set the flag in the same frame as the press; let WatchSinglePowerSwitch
+        // record who pressed first.
+        wait ( 0.05 );
         EmitPowerOn();
 
         // Spin while flag remains set. Most T6 maps never clear it; TranZit
@@ -2421,7 +2202,7 @@ EmitPowerOn()
     activator = undefined;
     if ( IsDefined( level._iw4m_power_activator ) && IsDefined( level._iw4m_power_activator_time ) )
     {
-        if ( gettime() - level._iw4m_power_activator_time < 5000 )
+        if ( gettime() - level._iw4m_power_activator_time < 30000 )
         {
             activator = level._iw4m_power_activator;
         }
@@ -2455,7 +2236,7 @@ EmitPowerOff()
 // intermission.
 WatchZombiesRemaining()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     last_remaining = -1;
     last_alive = -1;
     while ( true )

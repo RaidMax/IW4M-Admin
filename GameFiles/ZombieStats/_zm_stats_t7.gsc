@@ -88,6 +88,10 @@ function init()
     thread WaitForGobbleGumMachines();
 }
 
+// Long-running watchers end on "intermission", not "end_game". Stock also notifies "end_game"
+// when the last connected client leaves before a game has started (checkForAllDead), and then
+// plays the next game on the same map load, so an "end_game" endon silently killed the
+// watchers for that whole match.
 function SetupCallbacks()
 {
     // ZM bypasses callback::callback() dispatcher (set in _zm.gsc:1504-1511).
@@ -441,6 +445,10 @@ function EmitSpecialRoundIfAny()
     if      ( IsDefined( level.flag[ "dog_round" ] )               && level.flag[ "dog_round" ] )               { specialType = "dog"; }
     else if ( IsDefined( level.flag[ "monkey_round" ] )            && level.flag[ "monkey_round" ] )            { specialType = "monkey"; }
     else if ( IsDefined( level.flag[ "wasp_round" ] )              && level.flag[ "wasp_round" ] )              { specialType = "wasp"; }
+    else if ( IsDefined( level.flag[ "raps_round" ] )              && level.flag[ "raps_round" ] )              { specialType = "raps"; }
+    else if ( IsDefined( level.flag[ "raz_round" ] )               && level.flag[ "raz_round" ] )               { specialType = "raz"; }
+    else if ( IsDefined( level.flag[ "sentinel_round" ] )          && level.flag[ "sentinel_round" ] )          { specialType = "sentinel"; }
+    else if ( IsDefined( level.flag[ "spider_round" ] )            && level.flag[ "spider_round" ] )            { specialType = "spider"; }
     else if ( IsDefined( level.flag[ "spiders_from_mars_round" ] ) && level.flag[ "spiders_from_mars_round" ] ) { specialType = "spider"; }
     else if ( IsDefined( level.flag[ "three_robot_round" ] )       && level.flag[ "three_robot_round" ] )       { specialType = "robot"; }
     else if ( IsDefined( level.flag[ "special_quad_round" ] )      && level.flag[ "special_quad_round" ] )      { specialType = "quad"; }
@@ -698,6 +706,12 @@ function PrintPlayerRoundData( isGameOver )
 // inside a player's name would shift every field after it. Replace it.
 function SanitizeLogField( value )
 {
+    // Runs for every hit; almost no name contains one.
+    if ( !IsSubStr( value, ";" ) )
+    {
+        return value;
+    }
+
     result = "";
     for ( i = 0; i < value.size; i++ )
     {
@@ -758,7 +772,7 @@ function WeaponName( w )
 //
 // Polling at script-init catches one-shot pre-existing entities (powerups spawned by
 // init scripts before our notify listeners attached). After init, the notify path
-// handles everything. iw4m_pwr_seen sentinel deduplicates poll vs notify pickups.
+// handles everything. iw4m_powerup_watched sentinel deduplicates poll vs notify pickups.
 function WaitForPowerupSpawned()
 {
     level thread WatchPowerupSpawnNotify();
@@ -771,8 +785,7 @@ function WatchPowerupSpawnNotify()
     {
         level waittill( "powerup_dropped", powerup );
         if ( !IsDefined( powerup ) ) { continue; }
-        if ( IsDefined( powerup.iw4m_pwr_seen ) ) { continue; }
-        powerup.iw4m_pwr_seen = true;
+        if ( IsDefined( powerup.iw4m_powerup_watched ) ) { continue; }
         powerup thread WaitForPowerupGrab();
     }
 }
@@ -786,44 +799,39 @@ function WatchPowerupSpawnInitScan()
     for ( i = 0; i < models.size; i++ )
     {
         if ( !IsDefined( models[i].powerup_name ) ) { continue; }
-        if ( IsDefined( models[i].iw4m_pwr_seen ) ) { continue; }
-        models[i].iw4m_pwr_seen = true;
+        if ( IsDefined( models[i].iw4m_powerup_watched ) ) { continue; }
         models[i] thread WaitForPowerupGrab();
     }
 }
 
+// The engine stores the player who took the power-up on the entity and keeps it for another
+// 0.1s, so there is nothing to work out. Power-ups that zombies pick up, or that a Shangri-La
+// monkey steals and drops again, never set it.
 function WaitForPowerupGrab()
 {
-    self endon( "powerup_timedout" );
+    self.iw4m_powerup_watched = true;
 
-    self waittill( "powerup_grabbed" );
-
-    if ( !IsDefined( self ) ) { return; }
-
-    powerup = "unknown";
-    if ( IsDefined( self.powerup_name ) ) { powerup = self.powerup_name; }
-
-    // Engine's grab notify carries no player arg — resolve grabbing player by
-    // nearest-distance snapshot. The engine's own grab logic uses ~64-unit
-    // proximity, so nearest-player at notify-fire time matches the engine's
-    // pick with very high accuracy (solo: 100%; co-op: ~99%).
-    grabber = undefined;
-    bestDist = 999999;
-    players = getplayers();
-    for ( i = 0; i < players.size; i++ )
+    while ( IsDefined( self ) )
     {
-        if ( !IsDefined( players[i] ) || !IsPlayer( players[i] ) ) { continue; }
-        if ( !IsDefined( players[i].origin ) ) { continue; }
-        d = distance( players[i].origin, self.origin );
-        if ( d < bestDist )
+        if ( IsDefined( self.power_up_grab_player ) )
         {
-            bestDist = d;
-            grabber = players[i];
-        }
-    }
+            if ( IsPlayer( self.power_up_grab_player ) )
+            {
+                powerup = "unknown";
 
-    if ( !IsDefined( grabber ) ) { return; }
-    logprint( "GSE;ZP;" + BuildPlayerInfoString( grabber ) + ";powerup;grab;" + powerup + "\n" );
+                if ( IsDefined( self.powerup_name ) )
+                {
+                    powerup = self.powerup_name;
+                }
+
+                logprint( "GSE;ZP;" + BuildPlayerInfoString( self.power_up_grab_player ) + ";powerup;grab;" + powerup + "\n" );
+            }
+
+            return;
+        }
+
+        wait ( 0.05 );
+    }
 }
 
 //----------------//
@@ -953,187 +961,58 @@ function WaitForPackAPunch()
 
     for ( i = 0; i < papTriggers.size; i++ )
     {
-        papTriggers[i].iw4m_pap_buyer = undefined;
-        papTriggers[i].iw4m_pap_buyer_weapon = undefined;
-        papTriggers[i].iw4m_pap_taken_flag = false;
-        papTriggers[i].iw4m_pap_timeout_flag = false;
-        papTriggers[i].iw4m_pap_disconnect_flag = false;
-
         papTriggers[i] thread WatchPapOutcome();
-        papTriggers[i] thread WatchPapTriggerForBuyer();
-        papTriggers[i] thread WatchPapTakenFlag();
-        papTriggers[i] thread WatchPapTimeoutFlag();
-        papTriggers[i] thread WatchPapDisconnectFlag();
     }
 }
 
-// First-notify-wins. Engine has stale per-iter threads (wait_for_player_to_take,
-// wait_for_timeout) that can outlive their iter and fire pap_taken/pap_timeout
-// AFTER another notify resolved the iter. Ignoring later notifies prevents
-// misclassification (abandon emitted as upgrade when stale take notify fires
-// after timeout cleared the iter).
-function WatchPapTakenFlag()
-{
-    for ( ;; )
-    {
-        self waittill( "pap_taken" );
-        if ( self.iw4m_pap_taken_flag || self.iw4m_pap_timeout_flag || self.iw4m_pap_disconnect_flag ) { continue; }
-        self.iw4m_pap_taken_flag = true;
-    }
-}
-
-function WatchPapTimeoutFlag()
-{
-    for ( ;; )
-    {
-        self waittill( "pap_timeout" );
-        if ( self.iw4m_pap_taken_flag || self.iw4m_pap_timeout_flag || self.iw4m_pap_disconnect_flag ) { continue; }
-        self.iw4m_pap_timeout_flag = true;
-    }
-}
-
-// T7 _zm_pack_a_punch.gsc:772 fires pap_player_disconnected when buyer leaves
-// mid-PaP. Short-circuits emission — no player to credit.
-function WatchPapDisconnectFlag()
-{
-    for ( ;; )
-    {
-        self waittill( "pap_player_disconnected" );
-        if ( self.iw4m_pap_taken_flag || self.iw4m_pap_timeout_flag || self.iw4m_pap_disconnect_flag ) { continue; }
-        self.iw4m_pap_disconnect_flag = true;
-    }
-}
-
-function WatchPapTriggerForBuyer()
-{
-    for ( ;; )
-    {
-        self waittill( "trigger", who );
-
-        if ( IsDefined( self.iw4m_pap_buyer ) ) { continue; }
-        if ( !IsDefined( who ) || !IsPlayer( who ) ) { continue; }
-
-        // Phase 2: engine accepted (self.current_weapon set to a real weapon
-        // struct, not level.weaponnone). Buyer is the player whose weapon engine
-        // just took — their getcurrentweapon() now returns level.weaponnone.
-        // Late F-pressers in phase2 still hold their own weapon → discriminates.
-        if ( IsDefined( self.current_weapon ) && self.current_weapon !== level.weaponnone )
-        {
-            buyerWeapon = who getcurrentweapon();
-            if ( IsDefined( buyerWeapon ) && buyerWeapon !== level.weaponnone )
-            {
-                continue;
-            }
-            self.iw4m_pap_buyer = who;
-            self.iw4m_pap_buyer_weapon = self.current_weapon;
-            continue;
-        }
-
-        // Phase 1: pre-engine-accept. Replicate engine score + upgradeable gates
-        // so we don't lock on rejected presses.
-        if ( !IsDefined( who.score ) || who.score < 5000 ) { continue; }
-
-        weapon = who getcurrentweapon();
-        if ( !IsDefined( weapon ) || weapon === level.weaponnone ) { continue; }
-        if ( !zm_weapons::can_upgrade_weapon( weapon ) ) { continue; }
-
-        self.iw4m_pap_buyer = who;
-        self.iw4m_pap_buyer_weapon = weapon;
-
-        // Verify engine actually accepted; unlock otherwise. Handles engine-side
-        // gates we don't replicate (laststand, throwing grenade, weapon switch).
-        self thread VerifyPapBuyerLock();
-    }
-}
-
-function VerifyPapBuyerLock()
-{
-    // Poll for engine acceptance up to 2s. T6 lesson: 0.25s wasn't long enough;
-    // engine sometimes delays setting current_weapon past that → unlocks legit
-    // buyer → later stale F-press re-locks wrong weapon → false mismatch →
-    // skipped emit. Defensive port even though only T6 was observed failing.
-    timeoutMs = 2000;
-    pollMs = 50;
-    elapsedMs = 0;
-    while ( elapsedMs < timeoutMs )
-    {
-        if ( IsDefined( self.current_weapon ) && self.current_weapon !== level.weaponnone )
-        {
-            return;
-        }
-        wait ( 0.05 );
-        elapsedMs = elapsedMs + pollMs;
-    }
-
-    if ( IsDefined( self.iw4m_pap_buyer ) )
-    {
-        self.iw4m_pap_buyer = undefined;
-        self.iw4m_pap_buyer_weapon = undefined;
-    }
-}
-
+// One iteration per purchase. The engine keeps everything on the trigger: pack_player (who
+// paid, cleared when the machine is free again), current_weapon (what went in) and
+// upgrade_weapon (what comes out).
 function WatchPapOutcome()
 {
     for ( ;; )
     {
-        self.iw4m_pap_taken_flag = false;
-        self.iw4m_pap_timeout_flag = false;
-        self.iw4m_pap_disconnect_flag = false;
-        self.iw4m_pap_buyer = undefined;
-        self.iw4m_pap_buyer_weapon = undefined;
-
-        // Phase 1: wait for engine to accept a buy. T7 _zm_pack_a_punch.gsc:507
-        // sets self.current_weapon = current_weapon (struct); cleared back to
-        // level.weaponnone at line 527.
-        while ( !IsDefined( self.current_weapon ) || self.current_weapon === level.weaponnone )
+        while ( !IsDefined( self.pack_player ) || !IsDefined( self.current_weapon ) || self.current_weapon === level.weaponnone )
         {
             wait ( 0.05 );
         }
 
+        buyer = self.pack_player;
         oldWeapon = self.current_weapon;
 
-        // Phase 2: wait for iter boundary (current_weapon clears OR engine
-        // immediately starts new iter with different weapon).
-        while ( IsDefined( self.current_weapon ) && self.current_weapon === oldWeapon )
+        // Read now: a bonfire sale can start or end before the weapon is taken. An already
+        // upgraded weapon goes in for an alternate ammo type at its own price.
+        cost = 5000;
+        if ( IsDefined( self.aat_cost ) && zm_weapons::weapon_supports_aat( oldWeapon ) )
+        {
+            cost = self.aat_cost;
+        }
+        else if ( IsDefined( self.cost ) )
+        {
+            cost = self.cost;
+        }
+
+        outcome = self util::waittill_any_return( "pap_taken", "pap_timeout", "pap_player_disconnected" );
+
+        if ( IsDefined( buyer ) && IsPlayer( buyer ) )
+        {
+            oldName = WeaponName( oldWeapon );
+
+            if ( outcome == "pap_taken" )
+            {
+                newName = WeaponName( self.upgrade_weapon );
+                if ( newName == "undef" ) { newName = oldName + "_upgraded"; }
+                logprint( "GSE;ZP;" + BuildPlayerInfoString( buyer ) + ";weapon;upgrade;" + oldName + ";" + newName + ";" + cost + "\n" );
+            }
+            else if ( outcome == "pap_timeout" )
+            {
+                logprint( "GSE;ZP;" + BuildPlayerInfoString( buyer ) + ";weapon;abandon;" + oldName + ";" + cost + "\n" );
+            }
+        }
+
+        while ( IsDefined( self.pack_player ) )
         {
             wait ( 0.05 );
-        }
-
-        // Disconnect short-circuits emission (no player to credit).
-        if ( self.iw4m_pap_disconnect_flag )
-        {
-            continue;
-        }
-
-        if ( !IsDefined( self.iw4m_pap_buyer ) || !IsPlayer( self.iw4m_pap_buyer ) )
-        {
-            continue;
-        }
-
-        // T7 PaP cost: self.cost = 5000 base, 1000 during sale. T7 replaces T6's
-        // attachment-only re-PaP (self.attachment_cost) with the AAT system —
-        // separate self.aat_cost, separate flow. Skip AAT for now; just emit
-        // base/upgrade cost.
-        cost = 5000;
-        if ( IsDefined( self.cost ) ) { cost = self.cost; }
-
-        if ( self.iw4m_pap_taken_flag )
-        {
-            // T7-native upgrade lookup via zm_weapons helper. Fallback to "<old>_upgraded"
-            // string if helper returns undef on some edge case.
-            upgradedWeapon = undefined;
-            if ( IsDefined( oldWeapon ) && oldWeapon !== level.weaponnone )
-            {
-                upgradedWeapon = zm_weapons::get_upgrade_weapon( oldWeapon );
-            }
-            oldName = WeaponName( oldWeapon );
-            newName = WeaponName( upgradedWeapon );
-            if ( newName == "undef" ) { newName = oldName + "_upgraded"; }
-            logprint( "GSE;ZP;" + BuildPlayerInfoString( self.iw4m_pap_buyer ) + ";weapon;upgrade;" + oldName + ";" + newName + ";" + cost + "\n" );
-        }
-        else if ( self.iw4m_pap_timeout_flag )
-        {
-            logprint( "GSE;ZP;" + BuildPlayerInfoString( self.iw4m_pap_buyer ) + ";weapon;abandon;" + WeaponName( oldWeapon ) + ";" + cost + "\n" );
         }
     }
 }
@@ -1201,6 +1080,11 @@ function WatchBoxOutcome()
     for ( ;; )
     {
         self.zbarrier waittill( "randomization_done" );
+
+        // Read now: a fire sale can end while the weapon is on offer.
+        cost = 950;
+        if ( IsDefined( self.zombie_cost ) ) { cost = self.zombie_cost; }
+
         self.iw4m_box_in_late_phase = true;
 
         // T7: zbarrier.weapon is a struct (set by treasure_chest_weapon_locking).
@@ -1238,9 +1122,6 @@ function WatchBoxOutcome()
         {
             user = self.iw4m_box_last_trigger;
         }
-
-        cost = 950;
-        if ( IsDefined( self.zombie_cost ) ) { cost = self.zombie_cost; }
 
         if ( IsDefined( user ) )
         {
@@ -1291,24 +1172,10 @@ function WatchTrapActivation()
             wait ( 0.2 );
         }
 
-        players = getplayers();
-        closest = undefined;
-        closestDist = 99999;
-
-        for ( i = 0; i < players.size; i++ )
+        // Set by _zm_traps.gsc right before _trap_in_use.
+        if ( IsDefined( self.activated_by_player ) && IsPlayer( self.activated_by_player ) )
         {
-            if ( !IsAlive( players[i] ) ) { continue; }
-            dist = distance( players[i].origin, self.origin );
-            if ( dist < closestDist )
-            {
-                closestDist = dist;
-                closest = players[i];
-            }
-        }
-
-        if ( IsDefined( closest ) )
-        {
-            logprint( "GSE;ZP;" + BuildPlayerInfoString( closest ) + ";trap;activate;" + trapType + ";" + cost + "\n" );
+            logprint( "GSE;ZP;" + BuildPlayerInfoString( self.activated_by_player ) + ";trap;activate;" + trapType + ";" + cost + "\n" );
         }
 
         while ( true )
@@ -1353,13 +1220,16 @@ function WatchCraftableComplete( craftableName )
 
 function WatchPowerSwitches()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     wait ( 2 );
 
     candidates = [];
-    candidates[0] = "use_power_switch";
-    candidates[1] = "power_switch_trig";
-    candidates[2] = "power_button";
+    // Stock names: most maps, Der Eisendrache and The Giant, Zetsubou No Shima.
+    candidates[0] = "use_elec_switch";
+    candidates[1] = "use_power_switch";
+    candidates[2] = "use_elec_switch_deferred";
+    candidates[3] = "power_switch_trig";
+    candidates[4] = "power_button";
 
     triggers = [];
     for ( c = 0; c < candidates.size; c++ )
@@ -1373,8 +1243,7 @@ function WatchPowerSwitches()
 
 function WatchSinglePowerSwitch()
 {
-    level endon( "end_game" );
-    self endon( "death" );
+    level endon( "intermission" );
 
     for ( ;; )
     {
@@ -1389,11 +1258,14 @@ function WatchSinglePowerSwitch()
 
 function WatchPowerStateChanges()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     while ( true )
     {
         level flag::wait_till( "power_on" );
+        // Several maps set the flag in the same frame as the press; let WatchSinglePowerSwitch
+        // record who pressed first.
+        wait ( 0.05 );
         EmitPowerOn();
 
         while ( level flag::get( "power_on" ) )
@@ -1409,7 +1281,7 @@ function EmitPowerOn()
     activator = undefined;
     if ( IsDefined( level._iw4m_power_activator ) && IsDefined( level._iw4m_power_activator_time ) )
     {
-        if ( gettime() - level._iw4m_power_activator_time < 5000 )
+        if ( gettime() - level._iw4m_power_activator_time < 30000 )
         {
             activator = level._iw4m_power_activator;
         }
@@ -1436,7 +1308,7 @@ function EmitPowerOff()
 
 function WatchZombiesRemaining()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     last_remaining = -1;
     last_alive = -1;
 
@@ -1476,7 +1348,7 @@ function WatchZombiesRemaining()
 // derivation when logged.
 function WaitForEasterEggComplete()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     if ( !IsDefined( level.script ) )
     {
@@ -1507,7 +1379,7 @@ function WaitForEasterEggComplete()
 
 function WaitForT7EasterEggSteps()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     if ( !IsDefined( level.script ) )
     {
@@ -1977,7 +1849,7 @@ function WaitForT7EasterEggSteps()
 // until the flag is created, then wait_till as normal.
 function WatchT7FlagStep( flagName, stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     WaitForT7FlagInit( flagName );
     level flag::wait_till( flagName );
     EmitEeStep( stepKey );
@@ -1985,7 +1857,7 @@ function WatchT7FlagStep( flagName, stepKey )
 
 function WaitForT7FlagInit( flagName )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     while ( !( level flag::exists( flagName ) ) )
     {
         wait ( 0.5 );
@@ -1998,7 +1870,7 @@ function WaitForT7FlagInit( flagName )
 // (_zm_audio.gsc:1342 — sets m.currentstate to the requested state).
 function WatchT7MusicStateStep( stateName, stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     for ( ;; )
     {
         if ( IsDefined( level.musicsystem )
@@ -2023,7 +1895,7 @@ function WatchT7MusicStateStep( stateName, stepKey )
 //   - SoE Shield + Bouncing Betty upgrades
 function WatchWeaponSubstringUpgrade( weaponSubstr, stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     for ( ;; )
     {
         players = getplayers();
@@ -2064,7 +1936,7 @@ function PlayerHasWeaponSubstr( player, weaponSubstr )
 // Add a case to GetLevelCounterT7 if you add a new counter field.
 function WatchT7CounterStep( counterField, stepKeyPrefix, counterMax )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     last = 0;
     for ( ;; )
     {
@@ -2124,7 +1996,7 @@ function GetLevelCounterT7( fname )
 
 function WatchT7SongScriptOriginAtStruct( structTargetname, stepKeyPrefix, expectedCount )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     // Poll for struct array to populate. Different maps spawn their song
     // structs at different times — some at level load, some after round 1
@@ -2160,7 +2032,7 @@ function WatchT7SongScriptOriginAtStruct( structTargetname, stepKeyPrefix, expec
 // and 300s give visibility without aborting.
 function HookScriptOriginAtStruct( pos, stepKey, radius )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     elapsed = 0;
     warned_60 = false;
     warned_300 = false;
@@ -2235,7 +2107,7 @@ function WaitForStructArrayPopulated( structTargetname, minCount, timeoutSec )
 
 function WatchT7SongEntityActivated( entityTargetname, stepKeyPrefix, expectedCount )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     entities = WaitForEntArrayPopulated( entityTargetname, expectedCount, 60 );
     if ( !IsDefined( entities ) )
@@ -2283,7 +2155,7 @@ function WatchT7SongEntityActivated( entityTargetname, stepKeyPrefix, expectedCo
 // raced the clear; notify is set-once, fires regardless).
 function WatchT7EntArrayNotifyAll( noteworthy, notifyName, stepKey, expectedCount )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     ents = WaitForEntArrayByNoteworthy( noteworthy, expectedCount, 60 );
     if ( !IsDefined( ents ) )
@@ -2318,7 +2190,7 @@ function WatchT7EntArrayNotifyAll( noteworthy, notifyName, stepKey, expectedCoun
 
 function WaitForEntNotifyThenCount( notifyName, stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     self waittill( notifyName );
     level.zm_ee_lit_count[ stepKey ]++;
 }
@@ -2333,7 +2205,7 @@ function WaitForEntNotifyThenCount( notifyName, stepKey )
 // (was 4) silently never completes if the real count differs.
 function WatchT7EntArrayFlagAll( noteworthy, flagName, stepKey, gateFlag )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     if ( IsDefined( gateFlag ) )
     {
@@ -2375,7 +2247,7 @@ function WatchT7EntArrayFlagAll( noteworthy, flagName, stepKey, gateFlag )
 
 function WaitForEntFlagThenCount( flagName, stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     self flag::wait_till( flagName );
     level.zm_ee_lit_count[ stepKey ]++;
 }
@@ -2385,7 +2257,7 @@ function WaitForEntFlagThenCount( flagName, stepKey )
 // elemental_bow weapon (zm_castle_weap_quest_upgrade.gsc function_51a90202).
 function WatchT7BowHitStep( targetname, stepKey, gateFlag )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     WaitForT7FlagInit( gateFlag );
     level flag::wait_till( gateFlag );
@@ -2419,7 +2291,7 @@ function WatchT7BowHitStep( targetname, stepKey, gateFlag )
 // flag — without it, any phantom early ally would mis-fire.
 function WatchT7WolfSkullPlaced( stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     level flag::wait_till( "wolf_howl_paintings" );
     for ( ;; )
     {
@@ -2495,7 +2367,7 @@ function WaitForEntArrayPopulated( targetname, minCount, timeoutSec )
 
 function WatchT7SongStructActivated( structTargetname, stepKeyPrefix, expectedCount )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     structs = WaitForStructArrayPopulated( structTargetname, expectedCount, 60 );
     if ( !IsDefined( structs ) )
@@ -2517,7 +2389,7 @@ function WatchT7SongStructActivated( structTargetname, stepKeyPrefix, expectedCo
 // field is plain-string-named.
 function WatchT7SongStructBroken( structTargetname, stepKeyPrefix, expectedCount )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     structs = WaitForStructArrayPopulated( structTargetname, expectedCount, 60 );
     if ( !IsDefined( structs ) )
@@ -2535,7 +2407,7 @@ function WatchT7SongStructBroken( structTargetname, stepKeyPrefix, expectedCount
 
 function WaitForBrokenThenEmit( stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     while ( !( IsDefined( self.broken ) && self.broken == 1 ) )
     {
         wait ( 0.25 );
@@ -2545,7 +2417,7 @@ function WaitForBrokenThenEmit( stepKey )
 
 function WatchT7SongStructNotify( structTargetname, notifyName, stepKeyPrefix, expectedCount )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     structs = WaitForStructArrayPopulated( structTargetname, expectedCount, 60 );
     if ( !IsDefined( structs ) )
@@ -2609,7 +2481,7 @@ function FindNearestScriptOrigin( pos, radius )
 // deletes the entity in the same frame. Those use WatchT7NotifyCounter.
 function WaitForBActivatedThenEmit( stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     for ( ;; )
     {
@@ -2632,7 +2504,7 @@ function WaitForBActivatedThenEmit( stepKey )
 
 function WaitForStructNotifyThenEmit( notifyName, stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     self waittill( notifyName );
     EmitEeStep( stepKey );
 }
@@ -2650,45 +2522,12 @@ function WaitForStructNotifyThenEmit( notifyName, stepKey )
 //   iw4m_agiaomq = 0x21edb6b6  zm_zod_ee_side.gsc, upgraded Li'l Arnies
 function WatchT7NotifyCounter( notifyName, stepKeyPrefix, maxFires )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     for ( i = 1; i <= maxFires; i++ )
     {
         level waittill( notifyName );
         EmitEeStep( stepKeyPrefix + "_" + i );
-    }
-}
-
-// Split a music-state-driven song EE into per-trigger sub-steps. At the
-// terminal music state (level.musicsystem.currentstate == songState), emits
-// stepKeyPrefix_1 .. _<triggerCount> in one go.
-//
-// Detection uses the same state-poll pattern as WatchT7MusicStateStep —
-// most T7 songs route through zm_audio::sndmusicsystem_eesetup which
-// increments level.sndeecount per trigger and transitions the music state
-// when count reaches max. We hook the post-terminal state to know which
-// song just played; the live counter approach is unreliable for multi-song
-// maps because level.sndeecount is global (next song's eesetup resets it).
-//
-// Per-trigger TIMESTAMPS are collapsed to terminal time (all N steps log
-// when the song plays). Per-trigger COUNT is preserved so the UI renders
-// the song as a multi-step quest matching the player's actual interactions.
-function WatchT7SongCounterStep( songState, stepKeyPrefix, triggerCount )
-{
-    level endon( "end_game" );
-    for ( ;; )
-    {
-        if ( IsDefined( level.musicsystem )
-          && IsDefined( level.musicsystem.currentstate )
-          && level.musicsystem.currentstate == songState )
-        {
-            for ( i = 1; i <= triggerCount; i++ )
-            {
-                EmitEeStep( stepKeyPrefix + "_" + i );
-            }
-            return;
-        }
-        wait ( 0.5 );
     }
 }
 
@@ -2699,7 +2538,7 @@ function WatchT7SongCounterStep( songState, stepKeyPrefix, triggerCount )
 // capped at maxFires.
 function WatchT7NotifyCounterStep( notifyName, stepKeyPrefix, maxFires )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     for ( i = 1; i <= maxFires; i++ )
     {
         level waittill( notifyName );
@@ -2714,7 +2553,7 @@ function WatchT7NotifyCounterStep( notifyName, stepKeyPrefix, maxFires )
 // from function_a21082e5() which runs after the Mother Dragon is killed.
 function WatchGorodKroviComplete()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     level waittill( "iw4m_174b_ei" ); // 0x6460283a, see WatchT7NotifyCounter
     EmitEeStep( "t7_gk_complete" );
 }
@@ -2726,7 +2565,7 @@ function WatchGorodKroviComplete()
 // this EE's terminal; the hashed notify is the only deterministic signal.
 function WatchSoEArnieUpgrade()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     level waittill( "iw4m_agiaomq" ); // 0x21edb6b6, see WatchT7NotifyCounter
     EmitEeStep( "t7_soe_arnie_upgrade" );
 }
@@ -2740,7 +2579,7 @@ function WatchSoEArnieUpgrade()
 // poll the counter and emit step transitions.
 function WatchFactoryMusic()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     while ( !IsDefined( level.sndeemax ) || level.sndeemax == 0 )
     {
@@ -2772,7 +2611,7 @@ function WatchFactoryMusic()
 // References: zm_factory.gsc:1316 ("flytrap" flag), :1321-1323 (target flags).
 function WatchFactoryFlytrap()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     level thread WatchT7FlagStep( "flytrap", "t7_fa_flytrap_panel" );
 
@@ -2784,7 +2623,7 @@ function WatchFactoryFlytrap()
 
 function WatchFactoryFlytrapTarget( flagName )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     WaitForT7FlagInit( flagName );
     level flag::wait_till( flagName );
     // GSC cooperative scheduling means inc+read is atomic between waits — no
@@ -2798,7 +2637,7 @@ function WatchFactoryFlytrapTarget( flagName )
 // :2700 (snow_ee_completed).
 function WatchFactorySecretPerk()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     level.iw4m_perk_pad_idx = 0;
     level thread WatchFactorySecretPerkPad( "console_one_completed" );
@@ -2809,7 +2648,7 @@ function WatchFactorySecretPerk()
 
 function WatchFactorySecretPerkPad( flagName )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     WaitForT7FlagInit( flagName );
     level flag::wait_till( flagName );
     level.iw4m_perk_pad_idx = level.iw4m_perk_pad_idx + 1;

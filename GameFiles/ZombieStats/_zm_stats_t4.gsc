@@ -63,6 +63,10 @@ Init()
     thread WatchdogCallbacks();
 }
 
+// Long-running watchers end on "intermission", not "end_game". Stock also notifies "end_game"
+// when the last connected client leaves before a game has started (checkForAllDead), and then
+// plays the next game on the same map load, so an "end_game" endon silently killed the
+// watchers for that whole match.
 SetupCallbacks()
 {
     waittillframeend;
@@ -146,7 +150,7 @@ WaitForPlayerConnect()
     for ( ;; )
     {
         level waittill( "connecting", player );     
-        
+
         // the PlayerRevived callback is not setup to allow overriding
         // so we need to wait for the hard-coded player notify
         player thread WaitForPlayerRevive();
@@ -235,7 +239,7 @@ IsPlayerInMatch( player )
 WaitForPlayerRevive()
 {
     self endon ( "disconnect" );
-    
+
     for ( ;; )
     {
         self waittill( "player_revived", reviver );
@@ -264,7 +268,7 @@ WaitForPlayerRevive()
                 }
             }
         }
-        
+
         LogPrint( "GSE;ZP;" + BuildPlayerInfoString( self ) + ";revive;" + BuildPlayerInfoString( reviver ) + "\n" );
     }
 }
@@ -329,40 +333,21 @@ WaitForPlayerWeaponSwitch()
 /////////////////////////////////////////////////////////
 WaitForPowerupSpawned()
 {
-    powerupEntCount = 0;
-
     for ( ;; )
     {
-        // the powerup ent is not named and there are 
-        // no events to tell us when one is spawned
-        // so we need to periodically check for changes 
-        // and wait for a player to get in range
-        // additionally, overriding the level.zombie_powerup_grab_func 
-        // prevents original powerup code from running
+        // The power-up entity is unnamed and nothing announces it, so look for new ones.
+        // Overriding level.zombie_powerup_grab_func would stop the power-up's effect.
         models = GetEntArray( "script_model", "classname" );
-        powerupEnts = [];
 
         for ( i = 0; i < models.size; i++ )
         {
-            if( IsDefined( models[i].powerup_name ) && !IsDefined( models[i].isWaiting ) )
+            if ( IsDefined( models[i].powerup_name ) && !IsDefined( models[i].isWaiting ) )
             {
-                powerupEnts[powerupEnts.size] = models[i];
+                models[i] thread WaitForPowerupGrab();
             }
         }
 
-        if ( powerupEnts.size != 0 && powerupEnts.size != powerupEntCount )
-        {
-            // we only want to start a new thread if the size increases
-            // if it's decreased that means a powerup despawned
-            if ( powerupEnts.size >= powerupEntCount )
-            {
-                array_thread( powerupEnts, ::WaitForPowerupGrab );
-            }
-        }
-
-        powerupEntCount = powerupEnts.size;
-    
-        wait ( 0.05 );
+        wait ( 0.1 );
     }
 }
 
@@ -422,7 +407,7 @@ WaitForRoundChange()
         /#
         PrintLn( "WaitForRoundStart TRIGGERED" );
         #/
-        
+
         isGameOver = IsDefined( result ) && result == "intermission";
 
         players = get_players();
@@ -715,7 +700,7 @@ WaitForWeaponPurchases()
 // purchase from an ammo refill.
 TrackPlayerWeaponSnapshots()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     for ( ;; )
     {
@@ -817,6 +802,9 @@ WatchWeaponPurchase()
         }
 
         LogPrint( "GSE;ZP;" + BuildPlayerInfoString( player ) + ";weapon;buy;" + weaponName + ";" + cost + "\n" );
+
+        // Another press before the next snapshot must not count as a second purchase.
+        player.iw4m_weapons_snapshot = player GetWeaponsList();
     }
 }
 
@@ -1461,7 +1449,19 @@ WatchTrapActivation()
             stateOwner thread ClearTrapCreditWhenIdle();
         }
 
-        LogPrint( "GSE;ZP;" + BuildPlayerInfoString( player ) + ";trap;activate;electric;" + cost + "\n" );
+        trapType = "electric";
+        if ( IsDefined( self.targetname ) && self.targetname == "pendulum_buy_trigger" )
+        {
+            trapType = "pendulum";
+        }
+
+        // The pendulum gets its price only once its area is open.
+        if ( IsDefined( self.zombie_cost ) )
+        {
+            cost = self.zombie_cost;
+        }
+
+        LogPrint( "GSE;ZP;" + BuildPlayerInfoString( player ) + ";trap;activate;" + trapType + ";" + cost + "\n" );
     }
 }
 
@@ -1504,6 +1504,12 @@ ClearTrapCreditWhenIdle()
 // inside a player's name would shift every field after it. Replace it.
 SanitizeLogField( value )
 {
+    // Runs for every hit; almost no name contains one.
+    if ( !IsSubStr( value, ";" ) )
+    {
+        return value;
+    }
+
     result = "";
     for ( i = 0; i < value.size; i++ )
     {
@@ -1570,7 +1576,7 @@ BuildPlayerInfoString( entity )
 /////////////////////////////////////////////////////////
 WaitForEasterEggComplete()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     if ( level.script != "nazi_zombie_factory" )
     {
@@ -1635,7 +1641,7 @@ WaitForEasterEggComplete()
 // hooking the entity directly since the panel target ent isn't named consistently.
 WatchDerRieseFlytrapPanel()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     // Poll until flag_init has run. Stock flytrap() calls flag_init("hide_and_seek")
     // partway through level setup — calling flag_wait before that point would do
@@ -1683,7 +1689,7 @@ WatchDerRieseFlytrapPanel()
 /////////////////////////////////////////////////////////
 WaitForEasterEggSteps()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     // Pluto T4 dedi: level-time only ticks with players connected. Block until
     // the first one shows up so subsequent waits / getent calls behave normally.
@@ -1709,7 +1715,7 @@ WaitForEasterEggSteps()
 // level.eggs is map-agnostic and survives any GSC trigger-sequence quirks.
 HookEggsFlagSong( stepKey )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     logprint( "[ZM-EE] Step watcher armed: " + stepKey + " (polling level.eggs)\n" );
 
@@ -1730,7 +1736,7 @@ HookEggsFlagSong( stepKey )
 // "trigger" exactly once when used.
 HookDerRieseMeteors()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     targetNames = [];
     targetNames[0] = "meteor_one";
@@ -1747,7 +1753,7 @@ HookDerRieseMeteors()
 
 HookOneDerRieseMeteor( targetName, oneBasedIndex )
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     trig = undefined;
     for ( attempt = 0; attempt < 30; attempt++ )
@@ -1800,14 +1806,16 @@ HookOneDerRieseMeteor( targetName, oneBasedIndex )
 
 WatchPowerSwitches()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
     wait ( 2 );
 
     candidates = [];
+    // Stock names: Der Riese, Verruckt.
     candidates[0] = "use_power_switch";
-    candidates[1] = "power_switch_trig";
-    candidates[2] = "power_button";
+    candidates[1] = "use_master_switch";
+    candidates[2] = "power_switch_trig";
+    candidates[3] = "power_button";
 
     triggers = [];
     for ( c = 0; c < candidates.size; c++ )
@@ -1827,8 +1835,7 @@ WatchPowerSwitches()
 
 WatchSinglePowerSwitch()
 {
-    level endon( "end_game" );
-    self endon( "death" );
+    level endon( "intermission" );
 
     for ( ;; )
     {
@@ -1843,12 +1850,28 @@ WatchSinglePowerSwitch()
 
 WatchPowerStateChanges()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
 
-    // Wait for the canonical T4 power-on signal — fires on every map that
-    // has a power switch + perk machines (Verrückt, Shi No Numa, Der Riese).
-    // Nacht has no perks → notify never fires → no event ever emitted.
-    level waittill( "specialty_quickrevive_power_on" );
+    // Shi No Numa has no power: there the notify only means that the randomly placed Quick
+    // Revive machine was revealed.
+    if ( IsDefined( level.script ) && level.script == "nazi_zombie_sumpf" )
+    {
+        return;
+    }
+
+    if ( IsDefined( level.flag ) && IsDefined( level.flag[ "electricity_on" ] ) )
+    {
+        // Der Riese sets this on the press; its perk notifies follow later.
+        flag_wait( "electricity_on" );
+    }
+    else
+    {
+        // Verruckt. Nacht has no power and never notifies this.
+        level waittill( "specialty_quickrevive_power_on" );
+    }
+
+    // Let WatchSinglePowerSwitch record who pressed first.
+    wait ( 0.05 );
 
     if ( IsDefined( level._iw4m_power_emitted ) && level._iw4m_power_emitted )
     {
@@ -1859,7 +1882,7 @@ WatchPowerStateChanges()
     activator = undefined;
     if ( IsDefined( level._iw4m_power_activator ) && IsDefined( level._iw4m_power_activator_time ) )
     {
-        if ( gettime() - level._iw4m_power_activator_time < 5000 )
+        if ( gettime() - level._iw4m_power_activator_time < 30000 )
         {
             activator = level._iw4m_power_activator;
         }
@@ -1888,7 +1911,7 @@ WatchPowerStateChanges()
 // intermission.
 WatchZombiesRemaining()
 {
-    level endon( "end_game" );
+    level endon( "intermission" );
     last_remaining = -1;
     last_alive = -1;
     while ( true )

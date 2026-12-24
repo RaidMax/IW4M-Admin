@@ -7,6 +7,7 @@ using IW4MAdmin.Application.RConParsers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
+using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Interfaces;
 using Xunit;
@@ -58,6 +59,28 @@ public class StatusPresenceTests
         Assert.Empty(Kept([Player(-250, 6)]));
     }
 
+    /// <summary>Some games announce their bots in the game log, so they showed until the next status check.</summary>
+    [Theory]
+    [InlineData(-250, true, false)]
+    [InlineData(-250, false, true)]
+    [InlineData(100, true, true)]
+    public async Task A_bot_the_game_log_announces_is_not_let_in_while_bots_are_ignored(long id, bool ignoreBots, bool letIn)
+    {
+        var manager = DispatchProxy.Create<IManager, SettingsOnlyManager>();
+        ((SettingsOnlyManager)(object)manager).Settings.IgnoreBots = ignoreBots;
+        typeof(Server).GetProperty("Manager")!.SetValue(_server, manager);
+        typeof(Server).GetProperty("ChatHistory")!.SetValue(_server, new List<SharedLibraryCore.Dtos.ChatInfo>());
+        typeof(IW4MAdmin.IW4MServer).GetField("_stateChecker", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(_server, DispatchProxy.Create<IServerStateChecker, SettingsHandler>());
+        _server.Clients.Add(Player(200, 0)); // a taken slot ends the join before it needs a database
+        var joining = Player(id, 0);
+
+        await (Task<bool>)typeof(IW4MAdmin.IW4MServer).GetMethod("ProcessEvent", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(_server, [new GameEvent { Type = GameEvent.EventType.PreConnect, Origin = joining, Owner = _server }])!;
+
+        Assert.Equal(letIn, joining.CurrentServer is not null);
+    }
+
     [Theory]
     [InlineData("870776", true)]
     [InlineData("999", false)]
@@ -107,6 +130,26 @@ public class StatusPresenceTests
         typeof(Server).GetProperty("Hostname")!.SetValue(_server, "^1[HGM] Zombies | Der Riese");
         Assert.Equal("[T5] [HGM] Zombies | Der Riese", typeof(ApplicationManager)
             .GetMethod("MonitoringName", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [_server]));
+    }
+
+    public class SettingsOnlyManager : DispatchProxy
+    {
+        public ApplicationConfiguration Settings { get; } = new();
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method!.Name != nameof(IManager.GetApplicationSettings)) return null;
+            var handler = Create<IConfigurationHandler<ApplicationConfiguration>, SettingsHandler>();
+            ((SettingsHandler)(object)handler).Settings = Settings;
+            return handler;
+        }
+    }
+
+    public class SettingsHandler : DispatchProxy
+    {
+        public ApplicationConfiguration Settings { get; set; } = new();
+        protected override object? Invoke(MethodInfo? method, object?[]? args) =>
+            method!.Name == "Configuration" ? Settings : method.ReturnType == typeof(bool) ? false : null;
     }
 
     private sealed class WarningLog : ILogger<BaseRConParser>

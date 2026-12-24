@@ -489,7 +489,7 @@ namespace IW4MAdmin
                 {
                     ServerLogger.LogInformation("Detected PreConnect for {client} from {source}", E.Origin.ToString(), E.Source);
                     // we don't want to track bots in the database at all if ignore bots is requested
-                    if (E.Origin.IsBot && Manager.GetApplicationSettings().Configuration().IgnoreBots)
+                    if ((E.Origin.IsBot || IsNumberedBot(E.Origin.NetworkId)) && Manager.GetApplicationSettings().Configuration().IgnoreBots)
                     {
                         return false;
                     }

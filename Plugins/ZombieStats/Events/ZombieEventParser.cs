@@ -633,6 +633,7 @@ public class ZombieEventParser(ILogger<ZombieEventParser> logger)
         var victim = ParseVictimClient(scriptEvent, data);
 
         var attackerGuid = data[4].ConvertGuidToLong(scriptEvent.Owner.EventParser.Configuration.GuidNumberStyle);
+        scriptEvent.Owner.NoteSeenInGameLog(attackerGuid);
         var attacker = new EFClient
         {
             NetworkId = attackerGuid,
@@ -647,6 +648,8 @@ public class ZombieEventParser(ILogger<ZombieEventParser> logger)
     private static EFClient ParseVictimClient(GameScriptEvent scriptEvent, string[] data)
     {
         var victimGuid = data[0].ConvertGuidToLong(scriptEvent.Owner.EventParser.Configuration.GuidNumberStyle);
+        // zombies come through here too, but their ids never match a player's
+        scriptEvent.Owner.NoteSeenInGameLog(victimGuid);
 
         return new EFClient
         {

@@ -4,6 +4,7 @@ using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Interfaces;
 using SharedLibraryCore.RCon;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -426,6 +427,11 @@ namespace IW4MAdmin.Application.RConParsers
 
                     StatusPlayers.Add(client);
                 }
+
+                else if (parsedHeader && responseLine.Length > 0 && char.IsAsciiDigit(responseLine[0]))
+                {
+                    LogUnreadablePlayer(responseLine);
+                }
             }
 
             // this can happen if status is requested while map is rotating and we get a log dump back
@@ -435,6 +441,18 @@ namespace IW4MAdmin.Application.RConParsers
             }
 
             return StatusPlayers;
+        }
+
+        // a player who can't be read is missing from the client list, so say so, but only once for each
+        private readonly ConcurrentDictionary<string, byte> _unreadablePlayers = new();
+
+        private void LogUnreadablePlayer(string statusLine)
+        {
+            var columns = statusLine.Split(' ', 5, StringSplitOptions.RemoveEmptyEntries);
+            if (_unreadablePlayers.Count < 100 && _unreadablePlayers.TryAdd(columns.ElementAtOrDefault(3) ?? statusLine, 0))
+            {
+                _logger.LogWarning("Could not read a player from the status reply: {StatusLine}", statusLine);
+            }
         }
 
         private void SetNumericStatusProperty(EFClient client, string[] matchValues, ParserRegex.GroupType groupType,

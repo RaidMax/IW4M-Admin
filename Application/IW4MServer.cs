@@ -178,6 +178,7 @@ namespace IW4MAdmin
 #endif
                 ServerLogger.LogDebug("Client {@client} disconnecting...", new { client=client.ToString(), client.State });
                 Clients[client.ClientNumber] = null;
+                ForgetSeenInGameLog(client.NetworkId);
                 
                 await client.OnDisconnect();
 
@@ -523,6 +524,13 @@ namespace IW4MAdmin
                             E.Origin.ToString(), E.Origin.ClientNumber, existingClient.ClientNumber);
                         // we need to remove them so the client spots can swap
                         await OnClientDisconnected(Clients[existingClient.ClientNumber]);
+                    }
+
+                    // a player status never listed can leave without a trace, so a new one takes their slot
+                    if (Clients[E.Origin.ClientNumber] is { } previous && !previous.Equals(E.Origin) &&
+                        previous.GetAdditionalProperty<bool>(KeptWithoutStatus))
+                    {
+                        await OnClientDisconnected(previous);
                     }
 
                     if (Clients[E.Origin.ClientNumber] == null)
@@ -1087,7 +1095,9 @@ namespace IW4MAdmin
             {
                 polledClients = polledClients.Where(c => !c.IsBot);
             }
-            var disconnectingClients = currentClients.Except(polledClients);
+            polledClients = polledClients.ToList();
+            var disconnectingClients = currentClients.Except(polledClients)
+                .Except(KeepClientsMissingFromStatus(currentClients, (List<EFClient>)polledClients)).ToList();
             var connectingClients = polledClients.Except(currentClients);
             var updatedClients = polledClients.Except(connectingClients).Except(disconnectingClients);
 
@@ -1108,6 +1118,39 @@ namespace IW4MAdmin
         }
 
         
+        private const string ListedByStatus = "ListedByStatus";
+        private const string KeptWithoutStatus = "KeptWithoutStatus";
+        private static readonly TimeSpan GameLogPresenceWindow = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// Picks out players the status reply doesn't list although the game log shows them playing. Some games
+        /// leave a player out for a whole match (seen on T4 and T5), and removing them lost everything they did.
+        /// Once status has listed a player it decides when they left, so this never delays a normal disconnect.
+        /// </summary>
+        private List<EFClient> KeepClientsMissingFromStatus(List<EFClient> currentClients, List<EFClient> polledClients)
+        {
+            foreach (var client in polledClients)
+            {
+                client.SetAdditionalProperty(ListedByStatus, true);
+                currentClients.Find(current => current.Equals(client))?.SetAdditionalProperty(ListedByStatus, true);
+            }
+
+            var kept = currentClients.Where(client => !client.IsBot && !polledClients.Contains(client)
+                && !client.GetAdditionalProperty<bool>(ListedByStatus)
+                && SeenInGameLog(client.NetworkId, GameLogPresenceWindow)
+                && polledClients.All(polled => polled.ClientNumber != client.ClientNumber)).ToList();
+
+            foreach (var client in kept.Where(client => !client.GetAdditionalProperty<bool>(KeptWithoutStatus)))
+            {
+                client.SetAdditionalProperty(KeptWithoutStatus, true);
+                ServerLogger.LogWarning(
+                    "Status doesn't list {Client}, but the game log shows them playing, so we are keeping them",
+                    client.ToString());
+            }
+
+            return kept;
+        }
+
         public override async Task<long> GetIdForServer(Server server = null)
         {
             server ??= this;

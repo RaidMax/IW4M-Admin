@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -92,6 +93,22 @@ namespace SharedLibraryCore
             InitializeTokens();
             InitializeAutoMessages();
         }
+
+        // When the game log last mentioned each player. See SeenInGameLog.
+        private readonly ConcurrentDictionary<long, DateTime> _seenInGameLog = new();
+
+        /// <summary>
+        /// Notes that the game log just showed this player on the server. Some games leave a player out of the
+        /// status reply for a whole match, and this is what keeps them on the client list. Plugins that read their
+        /// own log lines should call it for the players in them.
+        /// </summary>
+        public void NoteSeenInGameLog(long networkId) => _seenInGameLog[networkId] = DateTime.UtcNow;
+
+        /// <summary>Whether the game log mentioned this player within <paramref name="window"/>.</summary>
+        protected bool SeenInGameLog(long networkId, TimeSpan window) =>
+            _seenInGameLog.TryGetValue(networkId, out var seen) && DateTime.UtcNow - seen < window;
+
+        protected void ForgetSeenInGameLog(long networkId) => _seenInGameLog.TryRemove(networkId, out _);
 
         public long EndPoint => IPAddress.TryParse(ListenAddress, out _)
             ? Convert.ToInt64($"{ListenAddress!.Replace(".", "")}{ListenPort}")

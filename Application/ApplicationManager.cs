@@ -701,6 +701,9 @@ namespace IW4MAdmin.Application
             IsInitialized = true;
         }
 
+        /// <summary>Servers of different games often share a name, so the start-up list names the game too.</summary>
+        internal static string MonitoringName(Server server) => $"[{server.GameName}] {server.Hostname.StripColors()}";
+
         private async Task InitializeServers()
         {
             // Handle case where no servers are configured - create dummy server
@@ -731,7 +734,7 @@ namespace IW4MAdmin.Application
                         await serverInstance.Initialize();
 
                         _servers[serverInstance.Id] = serverInstance;
-                        Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["MANAGER_MONITORING_TEXT"].FormatExt(serverInstance.Hostname.StripColors()));
+                        Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["MANAGER_MONITORING_TEXT"].FormatExt(MonitoringName(serverInstance)));
                         _logger.LogInformation("Finishing initialization and now monitoring [{Server}]", serverInstance.Hostname);
                     }
 
@@ -874,7 +877,7 @@ namespace IW4MAdmin.Application
             _serverCancellationTokens[server.Id] = serverTokenSource;
 
             Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["MANAGER_MONITORING_TEXT"]
-                .FormatExt(server.Hostname.StripColors()));
+                .FormatExt(MonitoringName(server)));
             _logger.LogInformation("Finishing initialization and now monitoring [{Server}]", server.Hostname);
 
             // Queue events for the new server

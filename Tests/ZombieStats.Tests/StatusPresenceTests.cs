@@ -52,12 +52,43 @@ public class StatusPresenceTests
     }
 
     [Fact]
-    public void An_unreadable_status_line_is_logged_once()
+    public void Bots_are_never_kept()
     {
-        using var services = new ServiceCollection().AddTransient<IParserPatternMatcher, IW4MAdmin.Application.EventParsers.ParserPatternMatcher>().BuildServiceProvider();
-        var log = new WarningLog();
+        _server.NoteSeenInGameLog(-250);
+        Assert.Empty(Kept([Player(-250, 6)]));
+    }
+
+    [Theory]
+    [InlineData("870776", true)]
+    [InlineData("999", false)]
+    [InlineData("bot1", false)]
+    [InlineData("0", false)]
+    public void A_player_status_mistakes_for_a_bot_stays_but_a_real_bot_takes_the_slot(string listedId, bool kept)
+    {
+        var parser = Parser(new WarningLog());
+        typeof(Server).GetProperty("RconParser")!.SetValue(_server, parser);
+        _server.NoteSeenInGameLog(870776);
+        // what the parser makes of a line without an address and with a ping of 999
+        var bot = Player("P870776".GenerateGuidFromString(), 1);
+        bot.CurrentAlias.Name = "P870776";
+        bot.SetAdditionalProperty("BotGuid", listedId);
+        Assert.True(bot.IsBot);
+        Assert.Equal(kept ? [870776] : [], Kept([Player(870776, 1)], bot));
+    }
+
+    private static BaseRConParser Parser(WarningLog log)
+    {
+        var services = new ServiceCollection().AddTransient<IParserPatternMatcher, IW4MAdmin.Application.EventParsers.ParserPatternMatcher>().BuildServiceProvider();
         var parser = new BaseRConParser(log, new ParserRegexFactory(services));
         parser.Configuration.GuidNumberStyle = NumberStyles.Integer;
+        return parser;
+    }
+
+    [Fact]
+    public void An_unreadable_status_line_is_logged_once()
+    {
+        var log = new WarningLog();
+        var parser = Parser(log);
         string[] status =
         [
             "num score ping guid   name            lastmsg address               qport rate",

@@ -1090,14 +1090,14 @@ namespace IW4MAdmin
             }
 
             var polledClients = statusResponse.Clients.AsEnumerable();
+            // needs the bots too: someone we'd otherwise keep may only be missing because bots are ignored
+            var keptClients = KeepClientsMissingFromStatus(currentClients, statusResponse.Clients.ToList());
 
             if (Manager.GetApplicationSettings().Configuration().IgnoreBots)
             {
                 polledClients = polledClients.Where(c => !c.IsBot);
             }
-            polledClients = polledClients.ToList();
-            var disconnectingClients = currentClients.Except(polledClients)
-                .Except(KeepClientsMissingFromStatus(currentClients, (List<EFClient>)polledClients)).ToList();
+            var disconnectingClients = currentClients.Except(polledClients).Except(keptClients);
             var connectingClients = polledClients.Except(currentClients);
             var updatedClients = polledClients.Except(connectingClients).Except(disconnectingClients);
 
@@ -1129,26 +1129,53 @@ namespace IW4MAdmin
         /// </summary>
         private List<EFClient> KeepClientsMissingFromStatus(List<EFClient> currentClients, List<EFClient> polledClients)
         {
-            foreach (var client in polledClients)
+            foreach (var client in polledClients.Where(client => !client.IsBot))
             {
                 client.SetAdditionalProperty(ListedByStatus, true);
                 currentClients.Find(current => current.Equals(client))?.SetAdditionalProperty(ListedByStatus, true);
             }
 
-            var kept = currentClients.Where(client => !client.IsBot && !polledClients.Contains(client)
+            var kept = currentClients.Where(client => !client.IsBot && !IsNumberedBot(client.NetworkId)
+                && !polledClients.Contains(client)
                 && !client.GetAdditionalProperty<bool>(ListedByStatus)
                 && SeenInGameLog(client.NetworkId, GameLogPresenceWindow)
-                && polledClients.All(polled => polled.ClientNumber != client.ClientNumber)).ToList();
+                && polledClients.All(polled => polled.ClientNumber != client.ClientNumber || IsMistakenForBot(client, polled))).ToList();
 
             foreach (var client in kept.Where(client => !client.GetAdditionalProperty<bool>(KeptWithoutStatus)))
             {
                 client.SetAdditionalProperty(KeptWithoutStatus, true);
+                var mistaken = polledClients.Find(polled => IsMistakenForBot(client, polled));
                 ServerLogger.LogWarning(
-                    "Status doesn't list {Client}, but the game log shows them playing, so we are keeping them",
-                    client.ToString());
+                    "Status {Problem} {Client}, but the game log shows them playing, so we are keeping them",
+                    mistaken is null ? "doesn't list" : $"makes a bot (no address, ping {mistaken.Ping}) of", client.ToString());
             }
 
             return kept;
+        }
+
+        // some games log bots under -256 plus their slot, which nothing else marks as a bot
+        private static bool IsNumberedBot(long networkId) => networkId is < 0 and >= -256;
+
+        /// <summary>
+        /// A player without a readable address and with a ping of 0 or 999 is taken for a bot and given an id made
+        /// from their name. The id status really listed tells them apart from someone else in the slot.
+        /// </summary>
+        private bool IsMistakenForBot(EFClient client, EFClient polled)
+        {
+            var listedId = polled.GetAdditionalProperty<string>("BotGuid");
+            if (!polled.IsBot || string.IsNullOrEmpty(listedId) || listedId.IsBotGuid())
+            {
+                return false;
+            }
+
+            try
+            {
+                return listedId.ConvertGuidToLong(RconParser.Configuration.GuidNumberStyle) == client.NetworkId;
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
         }
 
         public override async Task<long> GetIdForServer(Server server = null)

@@ -334,21 +334,39 @@ WaitForPlayerWeaponSwitch()
 /////////////////////////////////////////////////////////
 WaitForPowerupSpawned()
 {
+    lastDropCount = -1;
+    ticks = 0;
+
     for ( ;; )
     {
-        // The power-up entity is unnamed and nothing announces it, so look for new ones.
+        // The power-up entity is unnamed and nothing announces it, but the game counts its drops.
+        // Listing every model on the map is costly, so only do that when the count moves. Drops it
+        // doesn't count (the Der Riese teleporter) are picked up by a scan every half second.
         // Overriding level.zombie_powerup_grab_func would stop the power-up's effect.
-        models = GetEntArray( "script_model", "classname" );
+        dropCount = 0;
 
-        for ( i = 0; i < models.size; i++ )
+        if ( IsDefined( level.powerup_drop_count ) )
         {
-            if ( IsDefined( models[i].powerup_name ) && !IsDefined( models[i].isWaiting ) )
+            dropCount = level.powerup_drop_count;
+        }
+
+        if ( dropCount != lastDropCount || ticks >= 10 )
+        {
+            lastDropCount = dropCount;
+            ticks = 0;
+            models = GetEntArray( "script_model", "classname" );
+
+            for ( i = 0; i < models.size; i++ )
             {
-                models[i] thread WaitForPowerupGrab();
+                if ( IsDefined( models[i].powerup_name ) && !IsDefined( models[i].isWaiting ) )
+                {
+                    models[i] thread WaitForPowerupGrab();
+                }
             }
         }
 
-        wait ( 0.1 );
+        ticks++;
+        wait ( 0.05 );
     }
 }
 

@@ -14,50 +14,13 @@ using Xunit;
 
 namespace ZombieStats.Tests;
 
-/// <summary>Players the status reply leaves out although they are playing.</summary>
+/// <summary>Who the status reply says is playing, and who is a bot.</summary>
 public class StatusPresenceTests
 {
     private readonly IW4MAdmin.IW4MServer _server = Check.Server(new EFServer { ServerId = 1, Port = 28960 }, gametype: "zclassic");
 
     private static EFClient Player(long id, int slot) => new()
     { NetworkId = id, ClientNumber = slot, CurrentAlias = new Data.Models.EFAlias { Name = "P" + id } };
-
-    private long[] Kept(List<EFClient> current, params EFClient[] polled) =>
-        ((List<EFClient>)typeof(IW4MAdmin.IW4MServer)
-            .GetMethod("KeepClientsMissingFromStatus", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(_server, [current, polled.ToList()])!).Select(c => c.NetworkId).ToArray();
-
-    [Fact]
-    public void A_player_status_never_listed_stays_while_the_game_log_shows_them()
-    {
-        var player = Player(100, 1);
-        Assert.Empty(Kept([player]));
-        _server.NoteSeenInGameLog(100);
-        Assert.Equal([100], Kept([player]));
-    }
-
-    [Fact]
-    public void Once_listed_status_decides_when_they_leave()
-    {
-        var player = Player(100, 1);
-        _server.NoteSeenInGameLog(100);
-        Assert.Empty(Kept([player], Player(100, 1)));
-        Assert.Empty(Kept([player]));
-    }
-
-    [Fact]
-    public void Someone_else_in_their_slot_means_they_left()
-    {
-        _server.NoteSeenInGameLog(100);
-        Assert.Empty(Kept([Player(100, 1)], Player(200, 1)));
-    }
-
-    [Fact]
-    public void Bots_are_never_kept()
-    {
-        _server.NoteSeenInGameLog(-250);
-        Assert.Empty(Kept([Player(-250, 6)]));
-    }
 
     /// <summary>Some games announce their bots in the game log, so they showed until the next status check.</summary>
     [Theory]
@@ -81,23 +44,64 @@ public class StatusPresenceTests
         Assert.Equal(letIn, joining.CurrentServer is not null);
     }
 
+    /// <summary>
+    /// A player keeps their own id however status lists the rest of their line. Taking them for a bot dropped them
+    /// for their whole game when bots are ignored. The bot lines are how T4, T5 and T7 servers list theirs.
+    /// </summary>
     [Theory]
-    [InlineData("870776", true)]
-    [InlineData("999", false)]
-    [InlineData("bot1", false)]
-    [InlineData("0", false)]
-    public void A_player_status_mistakes_for_a_bot_stays_but_a_real_bot_takes_the_slot(string listedId, bool kept)
+    [InlineData("48", "870776", "10.0.0.1:28960", false)]
+    [InlineData("48", "870776", "00000000.000000000000:-28415", false)]
+    [InlineData("0", "870776", "00000000.000000000000:-28415", false)]
+    [InlineData("0", "870776", "unknown", false)]
+    [InlineData("999", "870776", "unknown", false)]
+    [InlineData("0", "870776", "loopback", false)]
+    [InlineData("CNCT", "870776", "0.0.0.0:0", false)]
+    [InlineData("999", "0", "00000000.000000000000:-28415", true)]
+    [InlineData("0", "0", "unknown", true)]
+    [InlineData("999", "bot125", "00000000.000000000000:32000", true)]
+    public void Only_the_listed_id_makes_someone_a_bot(string ping, string id, string address, bool isBot)
     {
-        var parser = Parser(new WarningLog());
-        typeof(Server).GetProperty("RconParser")!.SetValue(_server, parser);
-        _server.NoteSeenInGameLog(870776);
-        // what the parser makes of a line without an address and with a ping of 999
-        var bot = Player("P870776".GenerateGuidFromString(), 1);
-        bot.CurrentAlias.Name = "P870776";
-        bot.SetAdditionalProperty("BotGuid", listedId);
-        Assert.True(bot.IsBot);
-        Assert.Equal(kept ? [870776] : [], Kept([Player(870776, 1)], bot));
+        string[] status =
+        [
+            "num score ping guid   name            lastmsg address               qport rate",
+            "--- ----- ---- ------ --------------- ------- --------------------- ----- -----",
+            $"  1   500 {ping,4} {id} Reader          0 {address} 123 25000"
+        ];
+        var client = Assert.Single(Read(Parser(new WarningLog()), status));
+        Assert.Equal(isBot, client.IsBot);
+        Assert.Equal(isBot, client.NetworkId != 870776);
     }
+
+    [Theory]
+    [InlineData(-257, false)]
+    [InlineData(-256, true)]
+    [InlineData(-245, true)]
+    [InlineData(Utilities.WORLD_ID, false)]
+    [InlineData(870776, false)]
+    public void Bots_numbered_by_slot_are_bots(long id, bool isBot) => Assert.Equal(isBot, Player(id, 1).IsBot);
+
+    /// <summary>Without the reply there is no telling why a player who is still playing was removed.</summary>
+    [Theory]
+    [InlineData(1, null, "  1   500  999 0 Someone 0 unknown 123 25000", "1   500  999 0 Someone 0 unknown 123 25000")]
+    [InlineData(1, null, " 10   500   48 870777 Other 0 10.0.0.1:28960 123 25000", "nothing")]
+    [InlineData(1, 167772161, "", null)]
+    public void Removing_a_player_status_never_recognised_logs_their_slot(int slot, int? address, string line, string? logged)
+    {
+        var log = new WarningLog();
+        typeof(Server).GetField("ServerLogger", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(_server, log);
+        var client = Player(870776, slot);
+        client.CurrentAlias.IPAddress = address;
+
+        typeof(IW4MAdmin.IW4MServer).GetMethod("LogPlayersNeverListed", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(_server, [new[] { client, Player(-250, slot) }, new[] { line }]);
+
+        if (logged is null) Assert.Empty(log.Warnings);
+        else Assert.EndsWith("slot: " + logged, Assert.Single(log.Warnings));
+    }
+
+    private static List<EFClient> Read(BaseRConParser parser, string[] status) =>
+        (List<EFClient>)typeof(BaseRConParser).GetMethod("ClientsFromStatus", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(parser, [status])!;
 
     private static BaseRConParser Parser(WarningLog log)
     {
@@ -119,8 +123,7 @@ public class StatusPresenceTests
             "  0   500   48 870776 Reader                0 10.0.0.1:28960           123 25000",
             "  1   500   48 870777 Lost                  0 [::1]:28960              123 25000"
         ];
-        var read = typeof(BaseRConParser).GetMethod("ClientsFromStatus", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        for (var i = 0; i < 2; i++) Assert.Equal([870776], ((List<EFClient>)read.Invoke(parser, [status])!).Select(c => c.NetworkId));
+        for (var i = 0; i < 2; i++) Assert.Equal([870776], Read(parser, status).Select(c => c.NetworkId));
         Assert.Contains("870777", Assert.Single(log.Warnings));
     }
 

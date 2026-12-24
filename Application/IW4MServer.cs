@@ -178,7 +178,6 @@ namespace IW4MAdmin
 #endif
                 ServerLogger.LogDebug("Client {@client} disconnecting...", new { client=client.ToString(), client.State });
                 Clients[client.ClientNumber] = null;
-                ForgetSeenInGameLog(client.NetworkId);
                 
                 await client.OnDisconnect();
 
@@ -489,7 +488,7 @@ namespace IW4MAdmin
                 {
                     ServerLogger.LogInformation("Detected PreConnect for {client} from {source}", E.Origin.ToString(), E.Source);
                     // we don't want to track bots in the database at all if ignore bots is requested
-                    if ((E.Origin.IsBot || IsNumberedBot(E.Origin.NetworkId)) && Manager.GetApplicationSettings().Configuration().IgnoreBots)
+                    if (E.Origin.IsBot && Manager.GetApplicationSettings().Configuration().IgnoreBots)
                     {
                         return false;
                     }
@@ -524,13 +523,6 @@ namespace IW4MAdmin
                             E.Origin.ToString(), E.Origin.ClientNumber, existingClient.ClientNumber);
                         // we need to remove them so the client spots can swap
                         await OnClientDisconnected(Clients[existingClient.ClientNumber]);
-                    }
-
-                    // a player status never listed can leave without a trace, so a new one takes their slot
-                    if (Clients[E.Origin.ClientNumber] is { } previous && !previous.Equals(E.Origin) &&
-                        previous.GetAdditionalProperty<bool>(KeptWithoutStatus))
-                    {
-                        await OnClientDisconnected(previous);
                     }
 
                     if (Clients[E.Origin.ClientNumber] == null)
@@ -1090,14 +1082,13 @@ namespace IW4MAdmin
             }
 
             var polledClients = statusResponse.Clients.AsEnumerable();
-            // needs the bots too: someone we'd otherwise keep may only be missing because bots are ignored
-            var keptClients = KeepClientsMissingFromStatus(currentClients, statusResponse.Clients.ToList());
 
             if (Manager.GetApplicationSettings().Configuration().IgnoreBots)
             {
                 polledClients = polledClients.Where(c => !c.IsBot);
             }
-            var disconnectingClients = currentClients.Except(polledClients).Except(keptClients);
+            var disconnectingClients = currentClients.Except(polledClients);
+            LogPlayersNeverListed(disconnectingClients, statusResponse.RawResponse);
             var connectingClients = polledClients.Except(currentClients);
             var updatedClients = polledClients.Except(connectingClients).Except(disconnectingClients);
 
@@ -1118,63 +1109,19 @@ namespace IW4MAdmin
         }
 
         
-        private const string ListedByStatus = "ListedByStatus";
-        private const string KeptWithoutStatus = "KeptWithoutStatus";
-        private static readonly TimeSpan GameLogPresenceWindow = TimeSpan.FromMinutes(5);
-
         /// <summary>
-        /// Picks out players the status reply doesn't list although the game log shows them playing. Some games
-        /// leave a player out for a whole match (seen on T4 and T5), and removing them lost everything they did.
-        /// Once status has listed a player it decides when they left, so this never delays a normal disconnect.
+        /// A player the game log let in, but who is removed before status ever gave their address, may still be
+        /// playing. Only the reply itself can tell why, so log what it has in their slot.
         /// </summary>
-        private List<EFClient> KeepClientsMissingFromStatus(List<EFClient> currentClients, List<EFClient> polledClients)
+        private void LogPlayersNeverListed(IEnumerable<EFClient> disconnectingClients, string[] statusLines)
         {
-            foreach (var client in polledClients.Where(client => !client.IsBot))
+            foreach (var client in disconnectingClients.Where(client => !client.IsBot && client.IPAddress is null))
             {
-                client.SetAdditionalProperty(ListedByStatus, true);
-                currentClients.Find(current => current.Equals(client))?.SetAdditionalProperty(ListedByStatus, true);
-            }
-
-            var kept = currentClients.Where(client => !client.IsBot && !IsNumberedBot(client.NetworkId)
-                && !polledClients.Contains(client)
-                && !client.GetAdditionalProperty<bool>(ListedByStatus)
-                && SeenInGameLog(client.NetworkId, GameLogPresenceWindow)
-                && polledClients.All(polled => polled.ClientNumber != client.ClientNumber || IsMistakenForBot(client, polled))).ToList();
-
-            foreach (var client in kept.Where(client => !client.GetAdditionalProperty<bool>(KeptWithoutStatus)))
-            {
-                client.SetAdditionalProperty(KeptWithoutStatus, true);
-                var mistaken = polledClients.Find(polled => IsMistakenForBot(client, polled));
-                ServerLogger.LogWarning(
-                    "Status {Problem} {Client}, but the game log shows them playing, so we are keeping them",
-                    mistaken is null ? "doesn't list" : $"makes a bot (no address, ping {mistaken.Ping}) of", client.ToString());
-            }
-
-            return kept;
-        }
-
-        // some games log bots under -256 plus their slot, which nothing else marks as a bot
-        private static bool IsNumberedBot(long networkId) => networkId is < 0 and >= -256;
-
-        /// <summary>
-        /// A player without a readable address and with a ping of 0 or 999 is taken for a bot and given an id made
-        /// from their name. The id status really listed tells them apart from someone else in the slot.
-        /// </summary>
-        private bool IsMistakenForBot(EFClient client, EFClient polled)
-        {
-            var listedId = polled.GetAdditionalProperty<string>("BotGuid");
-            if (!polled.IsBot || string.IsNullOrEmpty(listedId) || listedId.IsBotGuid())
-            {
-                return false;
-            }
-
-            try
-            {
-                return listedId.ConvertGuidToLong(RconParser.Configuration.GuidNumberStyle) == client.NetworkId;
-            }
-            catch (FormatException)
-            {
-                return false;
+                var slot = client.ClientNumber.ToString();
+                var listed = (statusLines ?? []).Select(line => line.Trim())
+                    .Where(line => line.Split(' ', 2)[0] == slot).ToList();
+                ServerLogger.LogWarning("Removing {Client}, who status never recognised. It has this in their slot: {StatusLine}",
+                    client.ToString(), listed.Count > 0 ? string.Join(" | ", listed) : "nothing");
             }
         }
 

@@ -92,11 +92,6 @@ namespace IW4MAdmin.Application.IO
                 {
                     gameEvent.Owner = _server;
 
-                    if (gameEvent.Origin is not null && gameEvent.Type is not GameEvent.EventType.PreDisconnect)
-                    {
-                        _server.NoteSeenInGameLog(gameEvent.Origin.NetworkId);
-                    }
-
                     // we don't want to add the event if ignoreBots is on and the event comes from a bot
                     if (!_ignoreBots || (_ignoreBots &&
                                          !((gameEvent.Origin?.IsBot ?? false) || (gameEvent.Target?.IsBot ?? false))))

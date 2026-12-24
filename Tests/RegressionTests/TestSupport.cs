@@ -34,8 +34,6 @@ internal static class Check
             .SetValue(server, new SharedLibraryCore.Configuration.ServerConfiguration());
         typeof(IW4MAdmin.IW4MServer).GetField("_cachedDatabaseServer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .SetValue(server, metadata);
-        type.GetField("_seenInGameLog", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
-            .SetValue(server, new System.Collections.Concurrent.ConcurrentDictionary<long, DateTime>());
         type.GetField("ServerLogger", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)!
             .SetValue(server, Microsoft.Extensions.Logging.Abstractions.NullLogger<SharedLibraryCore.Server>.Instance);
         return server;

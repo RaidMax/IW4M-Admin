@@ -372,19 +372,21 @@ namespace IW4MAdmin.Application.RConParsers
                     
                     var ip = match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConIpAddress]].Split(':')[0].ConvertToIP();
 
-                    if (match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConIpAddress]]
-                        .Contains(_botIpIndicator))
-                    {
-                        ip = System.Net.IPAddress.Broadcast.ToString().ConvertToIP();
-                    }
-
                     try
                     {
                         networkIdString = match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConNetworkId]];
 
-                        networkId = networkIdString.IsBotGuid() || (ip == null && ping is 999 or 0) ?
-                            name.GenerateGuidFromString() :
-                            networkIdString.ConvertGuidToLong(Configuration.GuidNumberStyle);
+                        // only the id says who is a bot: a player can be listed without an address or with a ping of 0 or 999 too
+                        var isBot = networkIdString.IsBotGuid();
+                        networkId = isBot
+                            ? name.GenerateGuidFromString()
+                            : networkIdString.ConvertGuidToLong(Configuration.GuidNumberStyle);
+
+                        if (isBot && match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConIpAddress]]
+                                .Contains(_botIpIndicator))
+                        {
+                            ip = System.Net.IPAddress.Broadcast.ToString().ConvertToIP();
+                        }
                     }
 
                     catch (FormatException)

@@ -605,7 +605,9 @@ namespace IW4MAdmin
                             return false;
                         }
 
-                        if (E.Origin.Level > Permission.Moderator)
+                        // they are those of this server, so also of interest to someone who was moved here, if there are any
+                        if (E.Origin.Level > Permission.Moderator &&
+                            (E.Origin.Move is null || E.Owner.Reports.Count > 0))
                         {
                             E.Origin.Tell(loc["SERVER_REPORT_COUNT_V2"].FormatExt(E.Owner.Reports.Count));
                         }

@@ -85,7 +85,8 @@ public static partial class PlulocityProtocol
                         Text(item, "game"),
                         item.TryGetProperty("ids", out var ids)
                             ? ids.EnumerateArray().Select(id => id.GetString() ?? "").ToList()
-                            : []));
+                            : [],
+                        IPAddress.TryParse(Text(item, "proxy"), out var proxy) ? proxy : null));
                 }
             }
         }

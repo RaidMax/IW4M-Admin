@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace IW4MAdmin.Plugins.Plulocity;
 
 /// <summary>
@@ -65,8 +67,10 @@ public sealed record GameNetwork(string Name, bool CanMove, bool CanMessage, IRe
 /// <param name="ClientNumbers">slots of its players, the same as in the network's status</param>
 /// <param name="GameAddress">where the proxy reaches it, empty if the proxy does not say</param>
 /// <param name="ClientIds">ids of its players as in the server's own log, empty if the proxy does not say</param>
+/// <param name="ProxyAddress">the proxy's own address as this server sees it, null if the proxy does not say</param>
 public sealed record GameNetworkServer(string Name, string Map, string Gametype, int MaxClients, bool IsOnline,
-    bool IsOpen, bool IsDefault, IReadOnlyList<int> ClientNumbers, string GameAddress, IReadOnlyList<string> ClientIds);
+    bool IsOpen, bool IsDefault, IReadOnlyList<int> ClientNumbers, string GameAddress, IReadOnlyList<string> ClientIds,
+    IPAddress? ProxyAddress = null);
 
 /// <summary>Where a player is, as the network tells it</summary>
 /// <param name="IsOnNetwork">if the network knows them</param>

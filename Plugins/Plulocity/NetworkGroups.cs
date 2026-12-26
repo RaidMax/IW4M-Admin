@@ -207,10 +207,11 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
             return;
         }
 
-        foreach (var server in monitored.Values)
+        foreach (var (name, server) in monitored)
         {
             _groupedSince.TryAdd(server.Id, DateTime.UtcNow);
-            server.ProxyAddress = proxy.Address;
+            // it can reach the servers from another address than the one in the settings
+            server.ProxyAddress = network.Servers.First(item => item.Name == name).ProxyAddress ?? proxy.Address;
             // the servers themselves can only be reached through the network
             server.JoinAddress = new ServerJoinAddress(
                 network.Address ?? (proxy.Address.IsInternal() ? manager.ExternalIPAddress : proxy.Address.ToString()),

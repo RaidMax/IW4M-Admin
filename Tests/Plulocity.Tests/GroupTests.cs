@@ -41,6 +41,7 @@ public class GroupTests : IDisposable
     private string _can = "\"move\",\"say\",\"id\",\"where\"";
     private string _where = """{"ok":true,"server":"bravo"}""";
     private string[]? _games;
+    private string _seenAs = "";
     private bool _online = true, _broken;
     private int _listed = 2;
 
@@ -78,7 +79,7 @@ public class GroupTests : IDisposable
         string[] lines =
         [
             $$"""{"plulocity":1,"name":"Net","game":"t6mp","port":29850,"address":"203.0.113.5","servers":{{_listed}},"can":[{{_can}}]}""" + "\n",
-            $$"""{"server":"alpha","slots":18,"online":true,"open":true,"game":"{{games[0]}}","players":[0],"ids":["735575"]}""" + "\n",
+            $$"""{"server":"alpha","slots":18,"online":true,"open":true,"game":"{{games[0]}}"{{_seenAs}},"players":[0],"ids":["735575"]}""" + "\n",
             $$"""{"server":"bravo","slots":18,"online":{{online}},"open":true,"game":"{{games[1]}}","players":[],"ids":[]}""" + "\n",
             """{"moves":[{"id":"735575","from":"alpha","to":"bravo","seconds":2,"rescued":false}]}""" + "\n"
         ];
@@ -302,6 +303,18 @@ public class GroupTests : IDisposable
         client.IPAddress = listed.ConvertToIP();
         disregard.Invoke(Monitored("ordinary", 7), [new[] { client }, here]);
         Assert.Equal(listed.ConvertToIP(), client.IPAddress);
+    }
+
+    /// <summary>The proxy can be on another network with its servers than with IW4MAdmin.</summary>
+    [Theory]
+    [InlineData(",\"proxy\":\"10.0.0.9\"", "10.0.0.9")]
+    [InlineData(",\"proxy\":\"nonsense\"", "127.0.0.1")]
+    [InlineData("", "127.0.0.1")]
+    public async Task The_address_of_the_proxy_is_the_one_each_server_sees(string seenAs, string expected)
+    {
+        _seenAs = seenAs;
+        await Update();
+        Assert.Equal([expected, "127.0.0.1"], _servers.Select(server => server.ProxyAddress.ToString()));
     }
 
     [Fact]

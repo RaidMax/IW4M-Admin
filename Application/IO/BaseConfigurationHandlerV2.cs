@@ -93,6 +93,7 @@ public class BaseConfigurationHandlerV2<TConfigurationType> : IConfigurationHand
             if (defaultConfiguration is not null)
             {
                 await InternalSet(defaultConfiguration, false);
+                _watcher.Register(Filename, FileUpdated);
             }
         }
         catch (Exception ex)

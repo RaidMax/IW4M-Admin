@@ -16,7 +16,10 @@ namespace IW4MAdmin.Application.Factories
     /// </summary>
     internal class RConConnectionFactory : IRConConnectionFactory
     {
-        private static readonly Encoding GameEncoding = Encoding.GetEncoding("windows-1252");
+        // from the provider itself, as plugins can connect before it is registered
+        private static readonly Encoding GameEncoding =
+            CodePagesEncodingProvider.Instance.GetEncoding("windows-1252");
+
         private readonly IServiceProvider _serviceProvider;
 
         /// <summary>

@@ -46,7 +46,7 @@ namespace SharedLibraryCore
         /// </summary>
         public static string ToNormalizedBundlePath(this string path) => path.Replace('\\', '/').TrimStart('/');
 
-        public static Encoding EncodingType;
+        public static Encoding EncodingType = CodePagesEncodingProvider.Instance.GetEncoding("windows-1252");
         public static Layout CurrentLocalization = new Layout(new Dictionary<string, string>());
 
         public static TimeSpan DefaultCommandTimeout { get; set; } = new(0, 0, IsDevelopment ? 360 : 25);

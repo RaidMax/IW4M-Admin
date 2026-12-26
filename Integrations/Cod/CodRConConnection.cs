@@ -506,7 +506,7 @@ namespace Integrations.Cod
             // when there's no header it'll likely fail anyway so we'll keep the original order
             if (headerIndex == -1)
             {
-                return string.Join("", segmentStrings.Select(s => s.Replace(_config.CommandPrefixes.RConResponse, "")));
+                return string.Join("", segmentStrings.Select(s => StripResponseHeader(s)));
             }
 
             var reassembledSegments = new List<string>();
@@ -530,11 +530,11 @@ namespace Integrations.Cod
 
                     if (currentSegment.EndsWith("\n\n") && lastSegment == null)
                     {
-                        lastSegment = currentSegment.Replace(_config.CommandPrefixes.RConResponse, "");
+                        lastSegment = StripResponseHeader(currentSegment);
                     }
                     else
                     {
-                        middleSegments.Add(currentSegment.Replace(_config.CommandPrefixes.RConResponse, ""));
+                        middleSegments.Add(StripResponseHeader(currentSegment));
                     }
                 }
 
@@ -551,11 +551,17 @@ namespace Integrations.Cod
                 // other game (default) behavior
                 reassembledSegments.Add(segmentStrings[headerIndex]);
                 reassembledSegments.AddRange(segmentStrings.Where((_, i) => i != headerIndex)
-                    .Select(t => t.Replace(_config.CommandPrefixes.RConResponse, "")));
+                    .Select(t => StripResponseHeader(t)));
             }
 
             return string.Join("", reassembledSegments);
         }
+
+        /// <summary>
+        /// The header is a pattern, which for BOIII and TeknoMW3 is not the same as its text
+        /// </summary>
+        private string StripResponseHeader(string message) =>
+            Regex.Replace(message, _config.CommandPrefixes.RConResponse, "");
 
         /// <summary>
         /// Recombines multiple game messages into one
@@ -575,7 +581,7 @@ namespace Integrations.Cod
                 var message = _gameEncoding.GetString(payload[i]).TrimEnd('\n') + '\n';
                 if (i > 0)
                 {
-                    message = message.Replace(_config.CommandPrefixes.RConResponse, "");
+                    message = StripResponseHeader(message);
                 }
 
                 builder.Append(message);

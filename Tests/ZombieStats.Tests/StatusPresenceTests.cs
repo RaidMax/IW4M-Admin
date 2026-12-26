@@ -72,6 +72,31 @@ public class StatusPresenceTests
         Assert.Equal(isBot, client.NetworkId != 870776);
     }
 
+    /// <summary>
+    /// Status pads the address to 22 characters and the qport to 6, so the longest of both run together. Missing
+    /// that player dropped them seconds after joining and lost their whole game.
+    /// </summary>
+    [Theory]
+    [InlineData("170.100.100.100:-17810-22169", -22169)]
+    [InlineData("170.100.100.100:-17810 -2216", -2216)]
+    [InlineData("170.100.100.100:-17810 22169", 22169)]
+    [InlineData("170.100.100.100:28960 -22169", -22169)]
+    public void An_address_that_runs_into_the_next_column_is_still_read(string columns, int qPort)
+    {
+        var log = new WarningLog();
+        string[] status =
+        [
+            "num score ping guid   name            lastmsg address               qport rate",
+            "--- ----- ---- ------ --------------- ------- --------------------- ----- -----",
+            $"  0   500   73 871800 Reader^7                0 {columns} 25000"
+        ];
+        var client = Assert.Single(Read(Parser(log), status));
+        Assert.Empty(log.Warnings);
+        Assert.Equal(871800, client.NetworkId);
+        Assert.Equal("170.100.100.100", client.IPAddressString);
+        Assert.Equal(qPort, client.GetAdditionalProperty<int>("QPort"));
+    }
+
     [Theory]
     [InlineData(-257, false)]
     [InlineData(-256, true)]

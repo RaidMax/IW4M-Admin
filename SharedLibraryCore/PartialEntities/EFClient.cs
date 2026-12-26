@@ -625,7 +625,8 @@ namespace SharedLibraryCore.Database.Models
         {
             using (LogContext.PushProperty("Server", CurrentServer?.ToString()))
             {
-                TotalConnectionTime += ConnectionLength;
+                var sessionLength = ConnectionLength;
+                TotalConnectionTime += sessionLength;
                 LastConnection = DateTime.UtcNow;
 
                 Utilities.DefaultLogger.LogInformation("Client {client} is leaving the game", ToString());
@@ -638,6 +639,8 @@ namespace SharedLibraryCore.Database.Models
                 
                 try
                 {
+                    // before the update, which only ever raises the total to that of this session
+                    await CurrentServer.Manager.GetClientService().AddConnectionTime(ClientId, sessionLength);
                     await CurrentServer.Manager.GetClientService().Update(this);
                 }
 

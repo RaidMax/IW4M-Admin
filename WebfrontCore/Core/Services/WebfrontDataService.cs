@@ -22,6 +22,7 @@ using SharedLibraryCore.Interfaces;
 using SharedLibraryCore.QueryHelper;
 using SharedLibraryCore.Services;
 using Stats.Dtos;
+using WebCommon.Services;
 using WebfrontCore.Core.Auth;
 using System.Security.Claims;
 using SharedLibraryCore.Events.Management;
@@ -78,8 +79,10 @@ public class WebfrontDataService : IWebfrontDataService
         IEnumerable<IPlugin> v1Plugins,
         IEnumerable<IPluginV2> v2Plugins,
         IAnnouncementService announcementService,
-        ITwoFactorAuthService twoFactorService)
+        ITwoFactorAuthService twoFactorService,
+        IEnumerable<IServerGroupProvider>? serverGroupProviders = null)
     {
+        _serverGroupProviders = serverGroupProviders ?? [];
         _manager = manager;
         _serverDataViewer = serverDataViewer;
         _banQueryHelper = banQueryHelper;
@@ -193,11 +196,39 @@ public class WebfrontDataService : IWebfrontDataService
             }).ToList();
     }
 
+    private readonly IEnumerable<IServerGroupProvider> _serverGroupProviders;
+
+    private IEnumerable<ServerGroup> ServerGroups => _serverGroupProviders.SelectMany(provider => provider.GetGroups());
+
+    public async Task<List<ServerInfo>> GetServerCardsAsync(Reference.Game? game = null) =>
+        ServerGroupMerge.Cards(await GetServersAsync(game), ServerGroups, _appConfig.ServerDataCollectionInterval);
+
+    private async Task<ServerInfo?> GetServerGroup(string id)
+    {
+        if (ServerGroups.FirstOrDefault(group => group.Id == id) is not { } group)
+        {
+            return null;
+        }
+
+        var members = new List<ServerInfo>();
+        foreach (var serverId in group.ServerIds)
+        {
+            if (await GetServer(serverId) is { } member)
+            {
+                members.Add(member);
+            }
+        }
+
+        return members.Count == 0
+            ? null
+            : ServerGroupMerge.Merge(group, members, _appConfig.ServerDataCollectionInterval);
+    }
+
     public async Task<ServerInfo?> GetServer(string id)
     {
         var server = _manager.GetServers().FirstOrDefault(s => s.Id == id);
         if (server == null)
-            return null;
+            return await GetServerGroup(id);
 
         // Get complete history (saved + live data)
         var clientHistory = await GetClientHistoryAsync(id);
@@ -684,7 +715,12 @@ public class WebfrontDataService : IWebfrontDataService
         var server = _manager.GetServers()
             .FirstOrDefault(s => s.Id == serverId);
         if (server is null)
-            return Task.FromResult<ScoreboardInfo?>(null);
+        {
+            var group = ServerGroups.FirstOrDefault(group => group.Id == serverId);
+            var members = group?.ServerIds.Select(id => GetServerScoreboardAsync(id).Result).OfType<ScoreboardInfo>()
+                .ToList();
+            return Task.FromResult(members is { Count: > 0 } ? ServerGroupMerge.Merge(group!, members) : null);
+        }
 
         var canViewLevel = HasPermission(WebfrontEntity.ClientLevel, WebfrontPermission.Read);
 

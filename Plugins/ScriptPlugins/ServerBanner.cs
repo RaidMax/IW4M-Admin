@@ -314,15 +314,23 @@ public class ServerBannerPlugin : IPluginV2
 
         var head = $$"""
             <head>
+                <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
                 <link rel="stylesheet" href="https://fonts.googleapis.com/css?family={{Font}}">
                     <style>
                         * {
+                            box-sizing: border-box;
                             padding: 0;
                             margin: 0;
                         }
+                        body {
+                            line-height: 1.5;
+                        }
+                        img {
+                            display: block;
+                        }
                         .server-container {
                             font-family: '{{Font}}';
-                            background: url('images/banners/{{gameCode}}.jpg') no-repeat;
+                            background: url('/images/banners/{{gameCode}}.jpg') no-repeat;
                             align-items: center;
                         }
                         .server-container.large {
@@ -337,7 +345,7 @@ public class ServerBannerPlugin : IPluginV2
                             background-position: left center;
                         }
                         .game-icon {
-                            background: url('images/icons/{{gameCode}}.jpg') no-repeat;
+                            background: url('/images/icons/{{gameCode}}.jpg') no-repeat;
                             background-size: contain;
                         }
                         .game-icon.large {
@@ -433,6 +441,7 @@ public class ServerBannerPlugin : IPluginV2
         if (isSmall)
         {
             return $$"""
+                <!DOCTYPE html>
                 <html lang="en">
                     {{head}}
                     <body>
@@ -463,12 +472,13 @@ public class ServerBannerPlugin : IPluginV2
         }
 
         return $$"""
+            <!DOCTYPE html>
             <html lang="en">
                 {{head}}
                 <body>
                     <div class="server-container large" id="server">
                             <div class="game-icon large"
-                                style="background: url('images/icons/{{gameCode}}.jpg');">
+                                style="background: url('/images/icons/{{gameCode}}.jpg');">
                             </div>
                             <div style="flex: 1; {{colorLeft}}" class="game-info large">
                                 <div class="header" id="serverName">{{serverName}}</div>

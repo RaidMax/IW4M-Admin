@@ -12,16 +12,17 @@ public partial class PlayerServer
 
     private void OpenMove(GameNetworkServer current)
     {
-        if (Networks.FindHost(Model.ServerId) is not { } host)
+        if (Networks.Find(Model.ServerId) is not { } known)
         {
             return;
         }
 
-        var name = host.GetClientsAsList().FirstOrDefault(client => client.ClientId == Model.ClientId)?.Name;
+        var name = known.FindClient(Model.ClientId)?.Name;
         Modal.OpenForm<MoveForm>($"{Text.Loc("WEBFRONT_PLULOCITY_MOVE_NAME")}: {name?.StripColors()}",
             new Dictionary<string, object>
             {
-                [nameof(MoveForm.Host)] = host,
+                [nameof(MoveForm.Host)] = known.Host,
+                [nameof(MoveForm.NetworkId)] = known.Id,
                 [nameof(MoveForm.ClientId)] = Model.ClientId,
                 [nameof(MoveForm.CurrentServer)] = current.Name
             });

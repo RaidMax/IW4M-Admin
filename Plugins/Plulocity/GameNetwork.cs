@@ -9,8 +9,10 @@ namespace IW4MAdmin.Plugins.Plulocity;
 /// <param name="Servers">the servers in the network</param>
 /// <param name="Port">where players connect, or null if the proxy is too old to say</param>
 /// <param name="Address">where players connect, or null if any address of the proxy will do</param>
+/// <param name="KnowsIds">if players can be named by their id, and not only by their slot</param>
+/// <param name="KnowsMoves">if it can say where a player is and was</param>
 public sealed record GameNetwork(string Name, bool CanMove, bool CanMessage, IReadOnlyList<GameNetworkServer> Servers,
-    int? Port = null, string? Address = null)
+    int? Port = null, string? Address = null, bool KnowsIds = false, bool KnowsMoves = false)
 {
     /// <summary>The server the player in this slot is on, if known</summary>
     public GameNetworkServer? ServerOf(int clientNumber) =>
@@ -57,10 +59,18 @@ public sealed record GameNetwork(string Name, bool CanMove, bool CanMessage, IRe
 /// <param name="IsOpen">if the server takes new players</param>
 /// <param name="IsDefault">if players end up here by default</param>
 /// <param name="ClientNumbers">slots of its players, the same as in the network's status</param>
+/// <param name="GameAddress">where the proxy reaches it, empty if the proxy does not say</param>
+/// <param name="ClientIds">ids of its players as in the server's own log, empty if the proxy does not say</param>
 public sealed record GameNetworkServer(string Name, string Map, string Gametype, int MaxClients, bool IsOnline,
-    bool IsOpen, bool IsDefault, IReadOnlyList<int> ClientNumbers);
+    bool IsOpen, bool IsDefault, IReadOnlyList<int> ClientNumbers, string GameAddress, IReadOnlyList<string> ClientIds);
 
 /// <summary>What came of a request to a <see cref="GameNetwork"/></summary>
 /// <param name="Success">if it was done</param>
 /// <param name="Reason">why not, in the network's own words. Empty if it did not say</param>
 public sealed record GameNetworkResult(bool Success, string Reason = "");
+
+/// <summary>Where a player is, as the network tells it</summary>
+/// <param name="IsOnNetwork">if the network knows them</param>
+/// <param name="Server">the server they are on</param>
+/// <param name="From">the server they were moved from in the last minute, empty if they were not</param>
+public sealed record GameNetworkLocation(bool IsOnNetwork, string Server, string From);

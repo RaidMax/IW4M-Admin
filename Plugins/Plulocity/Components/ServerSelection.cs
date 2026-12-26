@@ -32,7 +32,7 @@ public abstract class ServerSelection : ComponentBase
     {
         // nobody could undo a choice that is no longer there
         if (Players?.Selected is { } selected &&
-            Networks.Find(ServerId)?.Servers.Any(server => server.Name == selected) != true)
+            Networks.Find(ServerId)?.Network.Servers.Any(server => server.Name == selected) != true)
         {
             Players.Clear();
         }

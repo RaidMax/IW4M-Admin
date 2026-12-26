@@ -88,7 +88,7 @@ public class PlulocityTests
     public void Finds_a_server_by_name_or_a_clear_start_of_it(string name, string? found)
     {
         var network = new GameNetwork("N", true, true, new[] { "hub", "nuke1", "nuke10" }
-            .Select(server => new GameNetworkServer(server, "", "", 1, true, true, false, [])).ToList());
+            .Select(server => new GameNetworkServer(server, "", "", 1, true, true, false, [], "", [])).ToList());
         Assert.Equal(found, network.FindServer(name)?.Name);
     }
 
@@ -221,7 +221,7 @@ public class PlulocityTests
 
         players.Select("hub", id => _networks.ServerOf(server.Id, id)?.Name == "hub");
         Assert.True(players.Includes(1) && players.Includes(4));
-        await _networks.MoveAsync(server, server.Clients[1], Known(server)!.FindServer("bravo")!, CancellationToken.None);
+        await _networks.MoveAsync(_networks.Find(server.Id)!, server.Clients[1], Known(server)!.FindServer("bravo")!, CancellationToken.None);
         Assert.True(players.Includes(1));
         Assert.False(players.Includes(4));
 
@@ -240,7 +240,7 @@ public class PlulocityTests
         proxy.Received.Clear();
         proxy.Answer = _ => { Thread.Sleep(2000); return ["{\"ok\":true}\n"]; };
 
-        var result = await _networks.MoveAsync(server, new EFClient { ClientNumber = 3 }, Known(server)!.FindServer("bravo")!, CancellationToken.None);
+        var result = await _networks.MoveAsync(_networks.Find(server.Id)!, new EFClient { ClientNumber = 3 }, Known(server)!.FindServer("bravo")!, CancellationToken.None);
 
         Assert.True(result.Success);
         Assert.Equal("plulocity move 3 bravo", Assert.Single(proxy.Received));
@@ -319,7 +319,7 @@ public class PlulocityTests
 
     private static ITranslationLookup Keys() => DispatchProxy.Create<ITranslationLookup, KeyLookup>();
 
-    private GameNetwork? Known(Server server) => _networks.Find(server.Id);
+    private GameNetwork? Known(Server server) => _networks.Find(server.Id)?.Network;
 
     private Task Refresh(Server server, bool isNetwork) => _networks.OnStatusReceived(new ServerStatusReceiveEvent
     {
@@ -327,7 +327,7 @@ public class PlulocityTests
         Response = new StatusResponse { RawResponse = isNetwork ? ["map: network", "plulocity: 1"] : ["map: network"] }
     }, CancellationToken.None);
 
-    private static IW4MAdmin.IW4MServer Server(Proxy proxy, string header = "ÿÿÿÿprint\n")
+    internal static IW4MAdmin.IW4MServer Server(Proxy proxy, string header = "ÿÿÿÿprint\n")
     {
         Utilities.EncodingType ??= Encoding.Latin1; // set at start-up otherwise
         var services = new ServiceCollection()
@@ -350,7 +350,7 @@ public class PlulocityTests
     }
 
     /// <summary>Answers RCON as the proxy does, and remembers what it was asked.</summary>
-    private sealed class Proxy : IDisposable
+    internal sealed class Proxy : IDisposable
     {
         private readonly UdpClient _udp = new(new IPEndPoint(IPAddress.Loopback, 0));
         public Func<string, string[]> Answer { get; set; }

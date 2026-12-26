@@ -33,7 +33,7 @@ public class MovePlayerCommand : Command
     {
         var host = gameEvent.Target.CurrentServer ?? gameEvent.Owner;
 
-        if (_networks.Find(host.Id) is not { CanMove: true } network)
+        if (_networks.FindFor(host) is not { Network: { CanMove: true } network } known)
         {
             gameEvent.Fail(_translationLookup["PLUGINS_PLULOCITY_UNAVAILABLE"]);
             return;
@@ -53,7 +53,7 @@ public class MovePlayerCommand : Command
             return;
         }
 
-        var result = await _networks.MoveAsync(host, target, destination, host.Manager.CancellationToken);
+        var result = await _networks.MoveAsync(known, target, destination, host.Manager.CancellationToken);
         if (result.Success)
         {
             gameEvent.Origin.Tell(_translationLookup["PLUGINS_PLULOCITY_MOVE_SUCCESS"]

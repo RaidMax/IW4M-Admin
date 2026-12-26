@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using SharedLibraryCore;
+using SharedLibraryCore.Dtos;
 using WebCommon.Services;
 
 namespace IW4MAdmin.Plugins.Plulocity.Components;
@@ -19,10 +20,26 @@ public partial class NetworkServers
         _ => null
     };
 
-    private void OpenMessage(Server host, GameNetworkServer server) => Modal.OpenForm<MessageForm>(
+    private const string ButtonClass = "flex items-center justify-center w-6 h-6 rounded shrink-0 text-muted " +
+        "hover:bg-surface-hover hover:text-foreground disabled:opacity-40 transition-colors";
+
+    private static ServerCardParams CardOf(Server server) => new()
+    {
+        Server = new ServerInfo
+        {
+            Id = server.Id,
+            Name = server.Hostname,
+            Map = server.CurrentMap?.Alias,
+            Game = server.GameCode,
+            IsZombieServer = server.IsZombieServer(),
+            ZombieRoundNumber = server.ZombieRoundNumber
+        }
+    };
+
+    private void OpenMessage(KnownNetwork known, GameNetworkServer server) => Modal.OpenForm<MessageForm>(
         $"{Text.Loc("WEBFRONT_ACTION_LABEL_SUBMIT_MESSAGE")}: {server.Name}", new Dictionary<string, object>
         {
-            [nameof(MessageForm.Host)] = host,
+            [nameof(MessageForm.Host)] = known.MonitoredAs(server) ?? known.Host,
             [nameof(MessageForm.ServerName)] = server.Name
         });
 }

@@ -16,15 +16,22 @@ public class Plugin : IPluginV2
     public string Version => Utilities.GetVersionAsString();
     public string Author => "Amos";
 
-    public Plugin(NetworkService networks)
+    public Plugin(NetworkService networks, NetworkGroups groups)
     {
+        IManagementEventSubscriptions.Load += groups.OnLoad;
+        IManagementEventSubscriptions.Unload += groups.OnUnload;
+        IManagementEventSubscriptions.ClientStateDisposed += groups.OnClientLeft;
         IGameServerEventSubscriptions.ServerStatusReceived += networks.OnStatusReceived;
         IGameServerEventSubscriptions.MonitoringStopped += networks.OnMonitoringStopped;
     }
 
     public static void RegisterDependencies(IServiceCollection serviceCollection)
     {
+        serviceCollection.AddConfiguration("PlulocityPluginSettings", new PlulocityConfiguration());
         serviceCollection.AddSingleton<NetworkService>();
+        serviceCollection.AddSingleton<NetworkGroups>();
+        serviceCollection.AddSingleton<IServerGroupProvider>(services => services.GetRequiredService<NetworkGroups>());
+        serviceCollection.AddSingleton<IClientMoveDetector>(services => services.GetRequiredService<NetworkGroups>());
         serviceCollection.AddSingleton<IRenderSlotProvider>(
             new SlotProvider(RenderSlots.ServerCardDetails.Name, typeof(NetworkServers)));
         serviceCollection.AddSingleton<IRenderSlotProvider>(

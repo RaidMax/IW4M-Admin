@@ -31,7 +31,7 @@ public class SayServerCommand : Command
 
     public override async Task ExecuteAsync(GameEvent gameEvent)
     {
-        if (_networks.Find(gameEvent.Owner.Id) is not { CanMessage: true } network)
+        if (_networks.FindFor(gameEvent.Owner) is not { Network: { CanMessage: true } network } known)
         {
             gameEvent.Fail(_translationLookup["PLUGINS_PLULOCITY_UNAVAILABLE"]);
             return;
@@ -46,7 +46,7 @@ public class SayServerCommand : Command
         }
 
         var message = _translationLookup["COMMANDS_SAY_FORMAT"].FormatExt(gameEvent.Origin.Name, words[1].Trim());
-        var result = await _networks.SayAsync(gameEvent.Owner, destination, message,
+        var result = await _networks.SayAsync(known, destination, message,
             gameEvent.Owner.Manager.CancellationToken);
         if (result.Success)
         {

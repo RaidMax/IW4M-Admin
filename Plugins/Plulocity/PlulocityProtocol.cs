@@ -20,6 +20,13 @@ public static partial class PlulocityProtocol
     public static string MoveCommand(int clientNumber, string serverName) =>
         $"{ListCommand} move {clientNumber} {serverName}";
 
+    /// <param name="id">as in the log of the server they are on</param>
+    /// <param name="serverName">where to</param>
+    public static string MoveCommand(string id, string serverName) => $"{ListCommand} move id:{id} {serverName}";
+
+    /// <param name="id">as in the log of the server they are on</param>
+    public static string WhereCommand(string id) => $"{ListCommand} where {id}";
+
     public static string SayCommand(string serverName, string message) =>
         $"{ListCommand} say {serverName} {message}";
 
@@ -65,6 +72,10 @@ public static partial class PlulocityProtocol
                         Flag(item, "online"), Flag(item, "open"), Flag(item, "default"),
                         item.TryGetProperty("players", out var players)
                             ? players.EnumerateArray().Select(player => player.GetInt32()).ToList()
+                            : [],
+                        Text(item, "game"),
+                        item.TryGetProperty("ids", out var ids)
+                            ? ids.EnumerateArray().Select(id => id.GetString() ?? "").ToList()
                             : []));
                 }
             }
@@ -75,7 +86,8 @@ public static partial class PlulocityProtocol
         }
 
         return isNetwork && (expected is null || expected == servers.Count)
-            ? new GameNetwork(name, can.Contains("move"), can.Contains("say"), servers, port, address)
+            ? new GameNetwork(name, can.Contains("move"), can.Contains("say"), servers, port, address,
+                can.Contains("id"), can.Contains("where"))
             : null;
     }
 
@@ -84,7 +96,16 @@ public static partial class PlulocityProtocol
         address.Length == 0 || IPAddress.TryParse(address, out var ip) && ip.IsInternal() ? null : address;
 
     /// <summary>Reads the reply to a move or a message</summary>
-    public static GameNetworkResult ReadResult(IEnumerable<string> response)
+    public static GameNetworkResult ReadResult(IEnumerable<string> response) =>
+        ReadAnswer(response, item => new GameNetworkResult(Flag(item, "ok"), Text(item, "reason"))) ??
+        new GameNetworkResult(false);
+
+    /// <summary>Reads the reply to <see cref="WhereCommand"/>. Null if there is none</summary>
+    public static GameNetworkLocation? ReadLocation(IEnumerable<string> response) => ReadAnswer(response,
+        item => new GameNetworkLocation(Flag(item, "ok"), Text(item, "server"), Text(item, "from")));
+
+    private static TAnswer? ReadAnswer<TAnswer>(IEnumerable<string> response, Func<JsonElement, TAnswer> read)
+        where TAnswer : class
     {
         try
         {
@@ -93,7 +114,7 @@ public static partial class PlulocityProtocol
                 using var document = JsonDocument.Parse(line);
                 if (document.RootElement.TryGetProperty("ok", out _))
                 {
-                    return new GameNetworkResult(Flag(document.RootElement, "ok"), Text(document.RootElement, "reason"));
+                    return read(document.RootElement);
                 }
             }
         }
@@ -102,7 +123,7 @@ public static partial class PlulocityProtocol
             // as good as no answer
         }
 
-        return new GameNetworkResult(false);
+        return null;
     }
 
     private static IEnumerable<string> Objects(IEnumerable<string> response) =>

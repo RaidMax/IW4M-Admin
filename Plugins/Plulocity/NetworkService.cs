@@ -2,52 +2,50 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using IW4MAdmin.Plugins.Plulocity.Components;
 using SharedLibraryCore;
+using SharedLibraryCore.Alerts;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Events.Server;
 using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Helpers;
+using SharedLibraryCore.Interfaces;
 using SharedLibraryCore.RCon;
 
 namespace IW4MAdmin.Plugins.Plulocity;
 
 /// <summary>
-/// Knows which of the monitored servers are networks, and what is behind them
+/// Knows the networks and what is behind them, and asks them for things. Recognises those among the monitored
+/// servers by itself. Those that only group servers come from <see cref="NetworkGroups"/>.
 /// </summary>
 public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defaultSettings)
 {
     // a move can take a few seconds to be answered
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan ListTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan LocationTimeout = TimeSpan.FromSeconds(2);
 
     private readonly ConcurrentDictionary<string, KnownNetwork> _networks = new();
     private readonly ConcurrentDictionary<string, bool> _updating = new();
+    private readonly ConcurrentDictionary<string, bool> _warnings = new();
 
     // the line that marks a network can be lost with its packet, so it has to be missing more than once
     private const int MissesAllowed = 2;
     private readonly ConcurrentDictionary<string, int> _misses = new();
     private readonly ConcurrentDictionary<string, Server> _marked = new();
 
-    private sealed record KnownNetwork(Server Server, GameNetwork Network);
+    /// <summary>The network that this server or group stands for, or null if it is an ordinary server</summary>
+    public KnownNetwork? Find(string? id) => id is null ? null : _networks.GetValueOrDefault(id);
 
-    /// <summary>The network that passes for this server, or null if it is an ordinary one</summary>
-    public GameNetwork? Find(string? serverId) =>
-        serverId is not null && _networks.TryGetValue(serverId, out var known) ? known.Network : null;
+    /// <summary>The network that a server is, or that it is part of</summary>
+    public KnownNetwork? FindFor(Server server) => Find(server.Id) ??
+        _networks.Values.FirstOrDefault(known => known.Monitored?.Values.Any(member => member.Id == server.Id) ?? false);
 
-    /// <summary>The server that stands for a network</summary>
-    public Server? FindHost(string serverId) => _networks.TryGetValue(serverId, out var known) ? known.Server : null;
+    /// <summary>All networks of which the real servers are monitored</summary>
+    public IEnumerable<KnownNetwork> Groups => _networks.Values.Where(known => known.Monitored is not null);
 
     /// <summary>Which server of the network a player is on, if known</summary>
-    public GameNetworkServer? ServerOf(string serverId, int clientId)
-    {
-        if (!_networks.TryGetValue(serverId, out var known))
-        {
-            return null;
-        }
-
-        var client = known.Server.GetClientsAsList().FirstOrDefault(client => client.ClientId == clientId);
-        return client is null ? null : known.Network.ServerOf(client.ClientNumber);
-    }
+    public GameNetworkServer? ServerOf(string id, int clientId) =>
+        Find(id) is { } known && known.FindClient(clientId) is { } client ? known.ServerOf(client) : null;
 
     /// <summary>Map and gametype of a server as players know them</summary>
     public string Describe(Server host, GameNetworkServer server)
@@ -56,6 +54,24 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
         var gametype = defaultSettings.Gametypes?.FirstOrDefault(game => game.Game == host.GameName)?.Gametypes
             ?.FirstOrDefault(gametype => gametype.Name == server.Gametype)?.Alias ?? server.Gametype;
         return string.Join(" \u2022 ", new[] { map, gametype }.Where(text => !string.IsNullOrEmpty(text)));
+    }
+
+    /// <summary>What to show where an ordinary server has its map and gametype</summary>
+    public string? Summarize(Server host, GameNetwork network)
+    {
+        var online = network.Servers.Count(server => server.IsOnline);
+
+        if (online < network.Servers.Count)
+        {
+            return Text.Loc("WEBFRONT_PLULOCITY_SERVERS_ONLINE").FormatExt(online, network.Servers.Count);
+        }
+
+        return network.Servers.Count switch
+        {
+            0 => null,
+            1 => Describe(host, network.Servers[0]) is { Length: > 0 } description ? description : null,
+            _ => Text.Loc("WEBFRONT_PLULOCITY_SERVERS").FormatExt(network.Servers.Count)
+        };
     }
 
     /// <summary>
@@ -95,18 +111,21 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
 
         try
         {
-            var network = PlulocityProtocol.ReadNetwork(
-                await QueryAsync(server, PlulocityProtocol.ListCommand, ListTimeout, token));
-
-            if (network is null)
+            if (await ListAsync(server.RemoteConnection, token) is not { } network)
             {
                 logger.LogDebug("The reply about the servers of {Server} was incomplete", server.Id);
                 return;
             }
 
-            _networks[server.Id] = new KnownNetwork(server, network);
+            _networks[server.Id] = new KnownNetwork(server.Id, network, server, server.RemoteConnection);
             server.DisplayMap = Summarize(server, network);
             server.JoinAddress = new ServerJoinAddress(network.Address, network.Port);
+
+            if (network.Servers.Any(item => server.Manager.GetServers()?.Any(other => other.Id != server.Id &&
+                    KnownNetwork.IsGameAddress(other, item.GameAddress, server.ResolvedIpEndPoint?.Address)) ?? false))
+            {
+                WarnCountedTwice(server.Manager, network.Name);
+            }
         }
         catch (Exception ex)
         {
@@ -120,9 +139,16 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
 
     public Task OnMonitoringStopped(MonitorStopEvent stopEvent, CancellationToken token)
     {
-        if (stopEvent.Server is not null)
+        if (stopEvent.Server is Server server)
         {
-            Forget(stopEvent.Server.Id);
+            Forget(server.Id);
+
+            if (FindFor(server) is { } group)
+            {
+                RemoveGroup(group.Id); // its other servers are grouped again when the network is next asked
+            }
+
+            server.JoinAddress = null;
         }
 
         return Task.CompletedTask;
@@ -130,62 +156,102 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
 
     private void Forget(string serverId)
     {
+        if (!_marked.TryRemove(serverId, out var server))
+        {
+            return;
+        }
+
         _misses.TryRemove(serverId, out _);
         _networks.TryRemove(serverId, out _);
-
-        if (_marked.TryRemove(serverId, out var server))
-        {
-            server.DisplayMap = null;
-            server.JoinAddress = null;
-        }
+        server.DisplayMap = null;
+        server.JoinAddress = null;
     }
 
-    /// <summary>What to show where an ordinary server has its map and gametype</summary>
-    private string? Summarize(Server host, GameNetwork network)
+    public void SetGroup(KnownNetwork known) => _networks[known.Id] = known;
+
+    public void RemoveGroup(string id) => _networks.TryRemove(id, out _);
+
+    public void WarnCountedTwice(IManager manager, string network) =>
+        Warn(manager, Text.Loc("PLUGINS_PLULOCITY_WARN_TWICE").FormatExt(network));
+
+    /// <summary>Tells the owners once, in the log and the web front</summary>
+    public void Warn(IManager manager, string message)
     {
-        var online = network.Servers.Count(server => server.IsOnline);
-
-        if (online < network.Servers.Count)
+        if (!_warnings.TryAdd(message, true))
         {
-            return Text.Loc("WEBFRONT_PLULOCITY_SERVERS_ONLINE").FormatExt(online, network.Servers.Count);
+            return;
         }
 
-        return network.Servers.Count switch
+        logger.LogWarning("{Message}", message);
+        manager.AlertManager?.AddAlert(new Alert.AlertState
         {
-            0 => null,
-            1 => Describe(host, network.Servers[0]) is { Length: > 0 } description ? description : null,
-            _ => Text.Loc("WEBFRONT_PLULOCITY_SERVERS").FormatExt(network.Servers.Count)
-        };
+            Category = Alert.AlertCategory.Warning,
+            Message = message,
+            Source = "Plulocity",
+            MinimumPermission = Data.Models.Client.EFClient.Permission.Owner
+        });
     }
 
-    public async Task<GameNetworkResult> MoveAsync(Server host, EFClient client, GameNetworkServer destination,
+    public async Task<GameNetworkResult> MoveAsync(KnownNetwork known, EFClient client, GameNetworkServer destination,
         CancellationToken token)
     {
-        var result = await RequestAsync(host, PlulocityProtocol.MoveCommand(client.ClientNumber, destination.Name), token);
+        if (known.Monitored is not null)
+        {
+            // slots are those of the view, which are not those of the real servers
+            return known.Network.KnowsIds
+                ? await RequestAsync(known, PlulocityProtocol.MoveCommand(known.IdOf(client), destination.Name), token)
+                : new GameNetworkResult(false);
+        }
 
-        if (result.Success && _networks.TryGetValue(host.Id, out var known))
+        var result = await RequestAsync(known, PlulocityProtocol.MoveCommand(client.ClientNumber, destination.Name), token);
+
+        if (result.Success && _networks.TryGetValue(known.Id, out var current))
         {
             // shows at once, rather than when the network is next asked
-            _networks.TryUpdate(host.Id,
-                known with { Network = known.Network.WithClientOn(client.ClientNumber, destination.Name) }, known);
+            _networks.TryUpdate(known.Id,
+                current with { Network = current.Network.WithClientOn(client.ClientNumber, destination.Name) }, current);
         }
 
         return result;
     }
 
-    public Task<GameNetworkResult> SayAsync(Server host, GameNetworkServer server, string message,
-        CancellationToken token) => RequestAsync(host,
-        PlulocityProtocol.SayCommand(server.Name, message.FormatMessageForEngine(host.RconParser.Configuration)), token);
+    public Task<GameNetworkResult> SayAsync(KnownNetwork known, GameNetworkServer server, string message,
+        CancellationToken token) => RequestAsync(known, PlulocityProtocol.SayCommand(server.Name,
+        message.FormatMessageForEngine(known.Host.RconParser.Configuration)), token);
 
-    private async Task<GameNetworkResult> RequestAsync(Server host, string command, CancellationToken token)
+    /// <summary>What is behind a network. Null if the answer is incomplete</summary>
+    public static async Task<GameNetwork?> ListAsync(IRConConnection connection, CancellationToken token) =>
+        PlulocityProtocol.ReadNetwork(await QueryAsync(connection, PlulocityProtocol.ListCommand, ListTimeout, token));
+
+    /// <summary>Where a player is and was. Null if the network cannot say</summary>
+    public async Task<GameNetworkLocation?> LocateAsync(KnownNetwork known, EFClient client, CancellationToken token)
+    {
+        if (!known.Network.KnowsMoves)
+        {
+            return null;
+        }
+
+        try
+        {
+            return PlulocityProtocol.ReadLocation(await QueryAsync(known.Connection,
+                PlulocityProtocol.WhereCommand(known.IdOf(client)), LocationTimeout, token));
+        }
+        catch (Exception ex) when (ex is RConException or NetworkException or ServerException)
+        {
+            logger.LogDebug(ex, "{Network} did not say where {Client} is", known.Network.Name, client.ToString());
+            return null;
+        }
+    }
+
+    private async Task<GameNetworkResult> RequestAsync(KnownNetwork known, string command, CancellationToken token)
     {
         try
         {
-            var response = await QueryAsync(host, command, RequestTimeout, token);
-            host.Manager.QueueEvent(new ServerCommandExecuteEvent
+            var response = await QueryAsync(known.Connection, command, RequestTimeout, token);
+            known.Host.Manager.QueueEvent(new ServerCommandExecuteEvent
             {
-                Server = host,
-                Source = host,
+                Server = known.Host,
+                Source = known.Host,
                 Command = command,
                 Output = response
             });
@@ -193,15 +259,16 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
         }
         catch (Exception ex) when (ex is RConException or NetworkException or ServerException)
         {
-            logger.LogWarning(ex, "{Server} did not answer {Command}", host.Id, command);
+            logger.LogWarning(ex, "{Network} did not answer {Command}", known.Network.Name, command);
             return new GameNetworkResult(false);
         }
     }
 
-    private static async Task<string[]> QueryAsync(Server host, string command, TimeSpan patience, CancellationToken token)
+    private static async Task<string[]> QueryAsync(IRConConnection connection, string command, TimeSpan patience,
+        CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(patience);
-        return await host.RemoteConnection.SendQueryAsync(StaticHelpers.QueryType.COMMAND_RESPONSE, command, timeout.Token);
+        return await connection.SendQueryAsync(StaticHelpers.QueryType.COMMAND_RESPONSE, command, timeout.Token);
     }
 }

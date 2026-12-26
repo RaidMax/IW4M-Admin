@@ -322,6 +322,9 @@ public class ServerBannerPlugin : IPluginV2
                             padding: 0;
                             margin: 0;
                         }
+                        html, body {
+                            overflow: hidden;
+                        }
                         body {
                             line-height: 1.5;
                         }

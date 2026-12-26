@@ -19,6 +19,8 @@ public partial class ServerCard : IAsyncDisposable
     [Parameter, EditorRequired] public ServerInfo Model { get; set; } = default!;
     [Parameter] public EventCallback<string> OnChat { get; set; }
 
+    private PlayerFilter PlayerFilter => field ??= new PlayerFilter(StateHasChanged);
+
     private ElementReference _cardElement;
     private DotNetObjectReference<ServerCard>? _dotNetRef;
     private PeriodicTimer? _timer;
@@ -129,7 +131,7 @@ public partial class ServerCard : IAsyncDisposable
         // affordance is visible before the user actually clicks.
         if (e.CtrlKey || e.MetaKey)
         {
-            var connectCmd = $"connect {Model.ExternalIPAddress}:{Model.Port}";
+            var connectCmd = $"connect {Model.ExternalIPAddress}:{Model.ExternalPort}";
             var ok = await JS.InvokeAsync<bool>("copyToClipboard", connectCmd);
             if (ok)
             {

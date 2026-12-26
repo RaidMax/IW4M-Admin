@@ -633,7 +633,7 @@ window.initServerChart = function (elementId, playerHistory, maxClients, strings
                             let label;
 
                             if (datasetIndex !== 1) {
-                                label = `${value} ${strings.players} • ${playerHistory[dataIndex].ma}`;
+                                label = [`${value} ${strings.players}`, playerHistory[dataIndex].ma].filter(text => text !== '').join(' • ');
                             } else {
                                 label = value === 0 ? '' : strings.unreachable;
                             }

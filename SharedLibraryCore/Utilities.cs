@@ -898,6 +898,8 @@ namespace SharedLibraryCore
                 
                 server.Manager.QueueEvent(new ServerStatusReceiveEvent
                 {
+                    Server = server,
+                    Source = server,
                     Response = response
                 });
                 

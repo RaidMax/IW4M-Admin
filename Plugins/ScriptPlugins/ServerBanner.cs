@@ -296,14 +296,16 @@ public class ServerBannerPlugin : IPluginV2
             colorRight = ov.Right ?? colorRight;
         }
 
-        var displayIp = server.ResolvedIpEndPoint.Address.IsInternal()
+        var displayIp = server.JoinAddress?.Address ?? (server.ResolvedIpEndPoint.Address.IsInternal()
             ? _manager.ExternalIPAddress
-            : server.ResolvedIpEndPoint.Address.ToString();
+            : server.ResolvedIpEndPoint.Address.ToString());
+        var displayAddress = server.JoinPort is { } joinPort ? $"{displayIp}:{joinPort}" : string.Empty;
 
         var location = _serverLocationCache.GetValueOrDefault(server.ListenAddress);
         var locationLower = location?.ToLowerInvariant() ?? string.Empty;
         var serverName = server.ServerName.StripColors();
-        var mapAlias = server.Map?.Alias ?? string.Empty;
+        var mapAlias = server.DisplayMap ?? server.Map?.Alias ?? string.Empty;
+        var gametype = server.DisplayMap is null ? server.GametypeName : string.Empty;
         var players = server.Throttled ? "-" : server.ClientNum.ToString();
 
         var status = server.Throttled
@@ -424,7 +426,7 @@ public class ServerBannerPlugin : IPluginV2
                             line-height: 2rem;
                         }
                     </style>
-                    <title>{{displayIp}}:{{server.ListenPort}}</title>
+                    <title>{{displayAddress}}</title>
             </head>
             """;
 
@@ -441,7 +443,7 @@ public class ServerBannerPlugin : IPluginV2
                             </div>
                             <div class="third-line game-info small">
                                 {{status}}
-                                <div style="{{colorLeft}}; margin-left: 20px;">{{displayIp}}:{{server.ListenPort}}</div>
+                                <div style="{{colorLeft}}; margin-left: 20px;">{{displayAddress}}</div>
                             </div>
                             <div class="second-line small">
                                 <img src="https://flagcdn.com/w40/{{locationLower}}.png"
@@ -450,8 +452,8 @@ public class ServerBannerPlugin : IPluginV2
                                     <span>{{players}}/{{server.MaxClients}}</span>
                                     &bullet;
                                     <span>{{mapAlias}}</span>
-                                    &bullet;
-                                    <span>{{server.GametypeName}}</span>
+                                    {{(gametype.Length > 0 ? "&bullet;" : "")}}
+                                    <span>{{gametype}}</span>
                                 </div>
                             </div>
                         </div>
@@ -470,7 +472,7 @@ public class ServerBannerPlugin : IPluginV2
                             </div>
                             <div style="flex: 1; {{colorLeft}}" class="game-info large">
                                 <div class="header" id="serverName">{{serverName}}</div>
-                                <div class="text-weight-lighter subtitle">{{displayIp}}:{{server.ListenPort}}</div>
+                                <div class="text-weight-lighter subtitle">{{displayAddress}}</div>
                                 <div class="players-flag-section">
                                     <div class="subtitle">{{players}}/{{server.MaxClients}} Players</div>
                                     <img src="https://flagcdn.com/h20/{{locationLower}}.png"
@@ -479,7 +481,7 @@ public class ServerBannerPlugin : IPluginV2
                             </div>
                             <div style="{{colorRight}}; text-align: right;" class="game-info">
                                 <div class="header">{{mapAlias}}</div>
-                                <div class="text-weight-lighter subtitle">{{server.GametypeName}}</div>
+                                <div class="text-weight-lighter subtitle">{{gametype}}</div>
                                 {{status}}
                             </div>
                     </div>

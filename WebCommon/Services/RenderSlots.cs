@@ -37,6 +37,21 @@ public static class RenderSlots
     /// mobile detail panel (distinguished by <see cref="ServerCardParams.Variant"/>).
     /// </summary>
     public static readonly RenderSlot<ServerCardParams> ServerCardZombie = new("server-card-zombie");
+
+    /// <summary>
+    /// Server card, a full-width section between its header and its players.
+    /// </summary>
+    public static readonly RenderSlot<ServerCardParams> ServerCardDetails = new("server-card-details");
+
+    /// <summary>
+    /// Scoreboard, between its title and its players.
+    /// </summary>
+    public static readonly RenderSlot<ScoreboardParams> ScoreboardDetails = new("scoreboard-details");
+
+    /// <summary>
+    /// Beside the name of a player who is on a server, on the server card and the scoreboard. Keep it small.
+    /// </summary>
+    public static readonly RenderSlot<ServerPlayerParams> ServerPlayer = new("server-player");
 }
 
 /// <summary>Parameter contract for the <see cref="RenderSlots.ClientAdvancedStats"/> slot.</summary>
@@ -67,4 +82,27 @@ public sealed record ServerCardParams
 
     /// <summary>Where in the card this instance renders.</summary>
     public ServerCardVariant Variant { get; init; } = ServerCardVariant.Desktop;
+
+    /// <summary>Chooses who the card's player list shows. Only given to <see cref="RenderSlots.ServerCardDetails"/>.</summary>
+    public PlayerFilter? Players { get; init; }
+}
+
+/// <summary>Parameter contract for the <see cref="RenderSlots.ServerPlayer"/> slot.</summary>
+public sealed record ServerPlayerParams
+{
+    /// <summary>The server the player is on.</summary>
+    public required string ServerId { get; init; }
+
+    /// <summary>The player's client id.</summary>
+    public required int ClientId { get; init; }
+}
+
+/// <summary>Parameter contract for the <see cref="RenderSlots.ScoreboardDetails"/> slot.</summary>
+public sealed record ScoreboardParams
+{
+    /// <summary>The server the scoreboard is of.</summary>
+    public required string ServerId { get; init; }
+
+    /// <summary>Chooses who the scoreboard shows.</summary>
+    public required PlayerFilter Players { get; init; }
 }

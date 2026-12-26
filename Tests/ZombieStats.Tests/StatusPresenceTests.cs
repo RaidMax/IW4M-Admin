@@ -97,6 +97,17 @@ public class StatusPresenceTests
         Assert.Equal(qPort, client.GetAdditionalProperty<int>("QPort"));
     }
 
+    /// <summary>T6 lists someone who has just left without a name. Any other line that cannot be read is worth a warning.</summary>
+    [Theory]
+    [InlineData("  1     0   0 ZMBI 990938 1850 10.0.0.1:50104 29368 25000", 0)]
+    [InlineData("  1     0   0   48 990938 1850 10.0.0.1:50104 29368 25000 ZMBI ?", 1)]
+    public void Someone_who_has_left_is_no_unreadable_player(string line, int warnings)
+    {
+        var log = new WarningLog();
+        Read(Parser(log), ["num score ping guid   name            lastmsg address               qport rate", line]);
+        Assert.Equal(warnings, log.Warnings.Count);
+    }
+
     [Theory]
     [InlineData(-257, false)]
     [InlineData(-256, true)]

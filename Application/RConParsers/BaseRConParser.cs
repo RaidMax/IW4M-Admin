@@ -452,6 +452,13 @@ namespace IW4MAdmin.Application.RConParsers
         private void LogUnreadablePlayer(string statusLine)
         {
             var columns = statusLine.Split(' ', 5, StringSplitOptions.RemoveEmptyEntries);
+
+            // they have left, and some games no longer list their name. Their state is where the ping is otherwise
+            if (columns.Take(4).Contains("ZMBI"))
+            {
+                return;
+            }
+
             if (_unreadablePlayers.Count < 100 && _unreadablePlayers.TryAdd(columns.ElementAtOrDefault(3) ?? statusLine, 0))
             {
                 _logger.LogWarning("Could not read a player from the status reply: {StatusLine}", statusLine);

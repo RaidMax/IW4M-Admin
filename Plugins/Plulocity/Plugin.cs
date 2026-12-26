@@ -29,9 +29,10 @@ public class Plugin : IPluginV2
     {
         serviceCollection.AddConfiguration("PlulocityPluginSettings", new PlulocityConfiguration());
         serviceCollection.AddSingleton<NetworkService>();
+        serviceCollection.AddSingleton<ManagedServers>();
         serviceCollection.AddSingleton<NetworkGroups>();
-        serviceCollection.AddSingleton<IServerGroupProvider>(services => services.GetRequiredService<NetworkGroups>());
-        serviceCollection.AddSingleton<IClientMoveDetector>(services => services.GetRequiredService<NetworkGroups>());
+        serviceCollection.AddSingleton<IServerSource>(services => services.GetRequiredService<NetworkGroups>());
+        serviceCollection.AddSingleton<IServerNetworkProvider>(services => services.GetRequiredService<NetworkGroups>());
         serviceCollection.AddSingleton<IRenderSlotProvider>(
             new SlotProvider(RenderSlots.ServerCardDetails.Name, typeof(NetworkServers)));
         serviceCollection.AddSingleton<IRenderSlotProvider>(

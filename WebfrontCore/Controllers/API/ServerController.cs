@@ -174,10 +174,12 @@ namespace WebfrontCore.Controllers.API
         /// <response code="204">Server removed.</response>
         /// <response code="403">Caller is not the Owner.</response>
         /// <response code="404">No server with that id is currently monitored.</response>
+        /// <response code="409">The server comes from a plugin, and has to be removed in its settings.</response>
         /// <response code="500">Unexpected server error.</response>
         [HttpDelete("{id}")]
         [Authorize(Roles = nameof(EFClient.Permission.Owner))]
         [ProducesResponseType(StatusCodes.Status204NoContent)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
         [ProducesResponseType(StatusCodes.Status403Forbidden)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(StatusCodes.Status500InternalServerError)]
@@ -196,6 +198,10 @@ namespace WebfrontCore.Controllers.API
                 }
 
                 return NoContent();
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(ex.Message);
             }
             catch (Exception ex)
             {

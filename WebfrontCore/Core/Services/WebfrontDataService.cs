@@ -22,7 +22,6 @@ using SharedLibraryCore.Interfaces;
 using SharedLibraryCore.QueryHelper;
 using SharedLibraryCore.Services;
 using Stats.Dtos;
-using WebCommon.Services;
 using WebfrontCore.Core.Auth;
 using System.Security.Claims;
 using SharedLibraryCore.Events.Management;
@@ -80,9 +79,9 @@ public class WebfrontDataService : IWebfrontDataService
         IEnumerable<IPluginV2> v2Plugins,
         IAnnouncementService announcementService,
         ITwoFactorAuthService twoFactorService,
-        IEnumerable<IServerGroupProvider>? serverGroupProviders = null)
+        IServerNetworks? serverNetworks = null)
     {
-        _serverGroupProviders = serverGroupProviders ?? [];
+        _serverNetworks = serverNetworks;
         _manager = manager;
         _serverDataViewer = serverDataViewer;
         _banQueryHelper = banQueryHelper;
@@ -196,22 +195,22 @@ public class WebfrontDataService : IWebfrontDataService
             }).ToList();
     }
 
-    private readonly IEnumerable<IServerGroupProvider> _serverGroupProviders;
+    private readonly IServerNetworks? _serverNetworks;
 
-    private IEnumerable<ServerGroup> ServerGroups => _serverGroupProviders.SelectMany(provider => provider.GetGroups());
+    private IReadOnlyList<ServerNetwork> ServerNetworks => _serverNetworks?.GetAll() ?? [];
 
     public async Task<List<ServerInfo>> GetServerCardsAsync(Reference.Game? game = null) =>
-        ServerGroupMerge.Cards(await GetServersAsync(game), ServerGroups, _appConfig.ServerDataCollectionInterval);
+        ServerNetworkMerge.Cards(await GetServersAsync(game), ServerNetworks, _appConfig.ServerDataCollectionInterval);
 
-    private async Task<ServerInfo?> GetServerGroup(string id)
+    private async Task<ServerInfo?> GetServerNetwork(string id)
     {
-        if (ServerGroups.FirstOrDefault(group => group.Id == id) is not { } group)
+        if (ServerNetworks.FirstOrDefault(network => network.Id == id) is not { } network)
         {
             return null;
         }
 
         var members = new List<ServerInfo>();
-        foreach (var serverId in group.ServerIds)
+        foreach (var serverId in ServerNetworkMerge.MonitoredIds(network))
         {
             if (await GetServer(serverId) is { } member)
             {
@@ -221,14 +220,14 @@ public class WebfrontDataService : IWebfrontDataService
 
         return members.Count == 0
             ? null
-            : ServerGroupMerge.Merge(group, members, _appConfig.ServerDataCollectionInterval);
+            : ServerNetworkMerge.Merge(network, members, _appConfig.ServerDataCollectionInterval);
     }
 
     public async Task<ServerInfo?> GetServer(string id)
     {
         var server = _manager.GetServers().FirstOrDefault(s => s.Id == id);
         if (server == null)
-            return await GetServerGroup(id);
+            return await GetServerNetwork(id);
 
         // Get complete history (saved + live data)
         var clientHistory = await GetClientHistoryAsync(id);
@@ -716,10 +715,10 @@ public class WebfrontDataService : IWebfrontDataService
             .FirstOrDefault(s => s.Id == serverId);
         if (server is null)
         {
-            var group = ServerGroups.FirstOrDefault(group => group.Id == serverId);
-            var members = group?.ServerIds.Select(id => GetServerScoreboardAsync(id).Result).OfType<ScoreboardInfo>()
-                .ToList();
-            return Task.FromResult(members is { Count: > 0 } ? ServerGroupMerge.Merge(group!, members) : null);
+            var network = ServerNetworks.FirstOrDefault(network => network.Id == serverId);
+            var members = network is null ? [] : ServerNetworkMerge.MonitoredIds(network)
+                .Select(id => GetServerScoreboardAsync(id).Result).OfType<ScoreboardInfo>().ToList();
+            return Task.FromResult(members.Count > 0 ? ServerNetworkMerge.Merge(network!, members) : null);
         }
 
         var canViewLevel = HasPermission(WebfrontEntity.ClientLevel, WebfrontPermission.Read);
@@ -1261,7 +1260,14 @@ public class WebfrontDataService : IWebfrontDataService
                 Port = server.Port,
                 Rules = config.Rules
             };
-        }).ToList();
+        }).Concat(_manager.GetServers().Where(server => server.ServerConfig?.ManagedBy is not null).Select(server =>
+            new ServerRulesInfo
+            {
+                ServerName = server.ServerName,
+                IPAddress = server.ListenAddress,
+                Port = server.Port,
+                Rules = server.ServerConfig.Rules
+            })).ToList();
 
         var about = new AboutInfo
         {
@@ -1799,6 +1805,11 @@ public class WebfrontDataService : IWebfrontDataService
     
     public async Task<bool> RemoveServerAsync(string serverId, bool persist = false, CancellationToken token = default)
     {
+        if (_manager.GetServers().FirstOrDefault(server => server.Id == serverId)?.ServerConfig?.ManagedBy is { } plugin)
+        {
+            throw new InvalidOperationException($"Server {serverId} comes from {plugin}, so it has to be removed there");
+        }
+
         return await _manager.RemoveServerAsync(serverId, persist, token);
     }
     

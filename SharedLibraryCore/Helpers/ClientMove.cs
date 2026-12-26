@@ -1,10 +1,23 @@
+#nullable enable
 using SharedLibraryCore.Database.Models;
 
 namespace SharedLibraryCore.Helpers;
 
 /// <summary>
-/// How a player came to a server without connecting anew
+/// How a player came from one server of a network to another without connecting anew
 /// </summary>
-/// <param name="From">what the server they were on is called</param>
-/// <param name="PreviousClient">the same player on that server, or null if it was not monitored</param>
-public sealed record ClientMove(string From, EFClient PreviousClient);
+public sealed record ClientMove
+{
+    public required ServerNetwork Network { get; init; }
+    public required NetworkServer From { get; init; }
+    public required NetworkServer To { get; init; }
+
+    /// <summary>If the network moved them because the server they were on went away</summary>
+    public bool IsRescue { get; init; }
+
+    /// <summary>
+    /// The same player on the server they were on, to carry over what was known of them there. Null if IW4MAdmin did
+    /// not see them there, or if the network is monitored as one server, where they stay the same client.
+    /// </summary>
+    public EFClient? PreviousClient { get; init; }
+}

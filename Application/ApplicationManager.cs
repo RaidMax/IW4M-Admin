@@ -449,6 +449,11 @@ namespace IW4MAdmin.Application
             #region CONFIG
             // copy over default config if it doesn't exist
             // Only run setup wizard if this is a fresh config (no Id set), not when servers are intentionally empty
+            if (_appConfig.Servers is null && _serviceProvider.GetServices<IServerSource>().Any(source => source.HasServers))
+            {
+                _appConfig.Servers = [];
+            }
+
             var isFirstRun = string.IsNullOrEmpty(_appConfig.Id);
             if (isFirstRun && _appConfig.Servers is null)
             {
@@ -706,8 +711,37 @@ namespace IW4MAdmin.Application
 
         private async Task InitializeServers()
         {
+            var configurations = (_appConfig.Servers ?? []).ToList();
+            var failedSources = 0;
+            var successServers = 0;
+            Exception lastException = null;
+
+            var sources = _serviceProvider.GetServices<IServerSource>().Where(source => source.HasServers)
+                .SelectMany(source => source.GetServersAsync(this, CancellationToken)).ToList();
+
+            foreach (var source in sources)
+            {
+                try
+                {
+                    var known = configurations.Select(server => $"{server.IPAddress}:{server.Port}").ToHashSet();
+                    configurations.AddRange((await source)
+                        .Where(server => known.Add($"{server.IPAddress}:{server.Port}")));
+                }
+                catch (Exception ex) when (!_isRunningTokenSource.IsCancellationRequested)
+                {
+                    Console.WriteLine(ex.Message);
+                    _logger.LogError(ex, "Could not find out about servers that are not in the settings");
+
+                    if (!AllowOfflineServers)
+                    {
+                        failedSources++;
+                        lastException = ex as ServerException ?? new ServerException(ex.Message);
+                    }
+                }
+            }
+
             // Handle case where no servers are configured - create dummy server
-            if (_appConfig.Servers == null || _appConfig.Servers.Length == 0)
+            if (configurations.Count == 0 && lastException is null)
             {
                 var dummyServer = _serverInstanceFactory.CreateDummyServer(this) as DummyServer;
                 await dummyServer!.Initialize();
@@ -717,9 +751,6 @@ namespace IW4MAdmin.Application
                 _logger.LogInformation("No servers configured. Running with dummy server");
                 return;
             }
-
-            var successServers = 0;
-            Exception lastException = null;
 
             async Task InitializeEachServer(ServerConfiguration configuration)
             {
@@ -768,7 +799,7 @@ namespace IW4MAdmin.Application
                 }
             }
 
-            await Task.WhenAll(_appConfig.Servers.Select(InitializeEachServer).ToArray());
+            await Task.WhenAll(configurations.Select(InitializeEachServer).ToArray());
 
             if (AllowOfflineServers)
             {
@@ -788,7 +819,7 @@ namespace IW4MAdmin.Application
                 throw lastException;
             }
 
-            if (successServers != _appConfig.Servers.Length && !AppContext.TryGetSwitch("NoConfirmPrompt", out _))
+            if (successServers != configurations.Count + failedSources && !AppContext.TryGetSwitch("NoConfirmPrompt", out _))
             {
                 if (!Utilities.CurrentLocalization.LocalizationIndex["MANAGER_START_WITH_ERRORS"].PromptBool())
                 {
@@ -812,6 +843,9 @@ namespace IW4MAdmin.Application
         /// log are only learned from the server's first answers.
         /// </summary>
         private readonly ConcurrentDictionary<string, IW4MServer> _offlineServers = new();
+
+        /// <summary>Servers added before this would be polled twice</summary>
+        private readonly TaskCompletionSource _isPolling = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private async Task MonitorWhenOnline(string serverKey, IW4MServer server)
         {
@@ -915,6 +949,7 @@ namespace IW4MAdmin.Application
             try
             {
                 var updates = UpdateServerStates();
+                _isPolling.TrySetResult();
 
                 foreach (var (serverKey, server) in _offlineServers)
                 {
@@ -1127,7 +1162,8 @@ namespace IW4MAdmin.Application
         public async Task<Server> AddServerAsync(ServerConfiguration config, bool persistConfig = true, CancellationToken token = default)
         {
             var serverKey = $"{config.IPAddress}:{config.Port}";
-            
+            await _isPolling.Task.WaitAsync(token);
+
             // Check if server already exists
             if (_servers.ContainsKey(serverKey))
             {
@@ -1141,6 +1177,8 @@ namespace IW4MAdmin.Application
                 return null;
             }
             
+            IW4MServer serverInstance = null;
+
             try
             {
                 // Configure parsers for the server
@@ -1154,7 +1192,7 @@ namespace IW4MAdmin.Application
                     config.AddEventParser(parser);
                 }
 
-                var serverInstance = _serverInstanceFactory.CreateServer(config, this) as IW4MServer;
+                serverInstance = _serverInstanceFactory.CreateServer(config, this) as IW4MServer;
                 
                 using (LogContext.PushProperty("Server", serverInstance!.ToString()))
                 {
@@ -1174,6 +1212,20 @@ namespace IW4MAdmin.Application
                 }
                 
                 return serverInstance;
+            }
+            // tried again by itself, rather than by the plugin with a new instance each time
+            catch (Exception ex) when (config.ManagedBy is not null && serverInstance is not null &&
+                                       !_isRunningTokenSource.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Server {ServerKey} of {Plugin} cannot be monitored yet, waiting for it",
+                    serverKey, config.ManagedBy);
+
+                if (_offlineServers.TryAdd(serverKey, serverInstance))
+                {
+                    _ = Task.Run(() => MonitorWhenOnline(serverKey, serverInstance));
+                }
+
+                return null;
             }
             catch (Exception ex)
             {
@@ -1201,6 +1253,12 @@ namespace IW4MAdmin.Application
                 break;
             }
             
+            if (serverToRemove == null && _offlineServers.TryRemove(serverId, out _))
+            {
+                _logger.LogInformation("No longer waiting for server {ServerId} to come online", serverId);
+                return true;
+            }
+
             if (serverToRemove == null)
             {
                 _logger.LogWarning("Server {ServerId} not found for removal", serverId);
@@ -1371,10 +1429,12 @@ namespace IW4MAdmin.Application
                 .ToHashSet();
 
             // Find servers to remove (in current but not in config)
-            var serversToRemove = currentServerIds.Except(configuredServerIds).ToList();
+            var serversToRemove = currentServerIds.Except(configuredServerIds)
+                .Where(id => !_servers.TryGetValue(id, out var server) || server.ServerConfig?.ManagedBy is null).ToList();
 
             // Stop waiting for offline servers that are no longer in config
-            foreach (var serverKey in _offlineServers.Keys.Where(key => !configuredServerIds.Contains(key)))
+            foreach (var serverKey in _offlineServers.Where(server => !configuredServerIds.Contains(server.Key) &&
+                         server.Value.ServerConfig?.ManagedBy is null).Select(server => server.Key))
             {
                 _offlineServers.TryRemove(serverKey, out _);
             }

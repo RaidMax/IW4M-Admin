@@ -843,6 +843,8 @@ namespace IW4MAdmin.Application
 #pragma warning restore CS0618
                 .AddSingleton<IInteractionRegistration, InteractionRegistration>()
                 .AddSingleton<IRemoteCommandService, RemoteCommandService>()
+                .AddSingleton<ServerNetworks>()
+                .AddSingleton<IServerNetworks>(services => services.GetRequiredService<ServerNetworks>())
                 .AddSingleton(new ConfigurationWatcher())
                 .AddSingleton(typeof(IConfigurationHandlerV2<>), typeof(BaseConfigurationHandlerV2<>))
                 .AddSingleton(typeof(IPluginDataStore<>), typeof(PluginDataStore<>))

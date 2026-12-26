@@ -109,6 +109,8 @@ namespace SharedLibraryCore.Database.Models
         /// </summary>
         [NotMapped] public ClientMove Move { get; set; }
 
+        [NotMapped] private bool _isMoveAnnounced;
+
         [NotMapped] public int Score { get; set; }
 
         /// <summary>Some games number their bots from -256 up, one for each slot. -1 is the world, not a bot.</summary>
@@ -705,6 +707,17 @@ namespace SharedLibraryCore.Database.Models
                             Source = CurrentServer,
                             Client = this
                         });
+
+                        if (Move is not null && !_isMoveAnnounced)
+                        {
+                            _isMoveAnnounced = true;
+                            CurrentServer.Manager.QueueEvent(new ClientMoveEvent
+                            {
+                                Source = CurrentServer,
+                                Client = this,
+                                Move = Move
+                            });
+                        }
                     }
                 }
 

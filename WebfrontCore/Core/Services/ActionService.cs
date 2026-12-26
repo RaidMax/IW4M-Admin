@@ -36,7 +36,7 @@ public class ActionService : IActionService
     private readonly IRemoteCommandService _remoteCommandService;
     private readonly IInteractionRegistration _interactionRegistration;
     private readonly ILogger<ActionService> _logger;
-    private readonly IEnumerable<IServerGroupProvider> _serverGroupProviders;
+    private readonly IServerNetworks _serverNetworks;
 
     public event Action<string, int?, string, string?> OnOpenAction = delegate { };
 
@@ -69,9 +69,9 @@ public class ActionService : IActionService
         IMetaServiceV2 metaService, IRemoteCommandService remoteCommandService,
         IEnumerable<IManagerCommand> registeredCommands,
         IInteractionRegistration interactionRegistration, ILogger<ActionService> logger,
-        IEnumerable<IServerGroupProvider> serverGroupProviders)
+        IServerNetworks serverNetworks)
     {
-        _serverGroupProviders = serverGroupProviders;
+        _serverNetworks = serverNetworks;
         _manager = manager;
         _appConfig = appConfig;
         _localization = localization;
@@ -728,9 +728,9 @@ public class ActionService : IActionService
             return (false, "Server ID is required");
         }
 
-        // a message to a group goes to each of its servers
-        var serverIds = _serverGroupProviders.SelectMany(provider => provider.GetGroups())
-            .FirstOrDefault(group => group.Id == serverId)?.ServerIds ?? [serverId];
+        // a message to a network goes to each of its servers, unless it is monitored as one
+        var serverIds = _serverNetworks.GetAll().Where(network => network.Id == serverId)
+            .SelectMany(ServerNetworkMerge.MonitoredIds).DefaultIfEmpty(serverId).ToList();
         var servers = _manager.Servers.Where(s => serverIds.Contains($"{s.ListenAddress}:{s.ListenPort}")).ToList();
         if (servers.Count == 0)
         {
@@ -788,6 +788,8 @@ public class ActionService : IActionService
             .Concat(_appConfig.GlobalRules ?? [])
             .Concat(_appConfig.Servers?.SelectMany(server => server.Rules ?? []) ??
                     [])
+            .Concat(_manager.GetServers().Where(server => server.ServerConfig?.ManagedBy is not null)
+                .SelectMany(server => server.ServerConfig.Rules ?? []))
             .Distinct()
             .Where(r => !string.IsNullOrEmpty(r))
             .ToDictionary(k => k, k => k);

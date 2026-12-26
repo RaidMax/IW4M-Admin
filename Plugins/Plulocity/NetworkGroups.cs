@@ -8,43 +8,44 @@ using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Events.Management;
+using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
-using WebCommon.Services;
 
 namespace IW4MAdmin.Plugins.Plulocity;
 
 /// <summary>
 /// The networks of the plugin's own settings, whose real servers are monitored. All statistics come from those. The
 /// network itself is never a server to IW4MAdmin, so that nothing can count it, and only says what belongs together.
+/// Also tells the rest of IW4MAdmin of all networks, these and those that are monitored as one server.
 /// </summary>
 public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration configuration,
-    IRConConnectionFactory connectionFactory, NetworkService networks, ApplicationConfiguration appConfig)
-    : IServerGroupProvider, IClientMoveDetector
+    IRConConnectionFactory connectionFactory, NetworkService networks, ApplicationConfiguration appConfig,
+    ManagedServers servers) : IServerNetworkProvider, IServerSource
 {
     private static readonly TimeSpan MoveMemory = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan QuickMove = TimeSpan.FromSeconds(10);
 
-    /// <summary>How long servers may take to be monitored after the start, before anyone is told that they are not</summary>
+    /// <summary>How long a server may take to be monitored before anyone is told that it is not</summary>
     public TimeSpan WarningDelay { get; set; } = TimeSpan.FromMinutes(1);
 
-    private readonly ConcurrentDictionary<NetworkConfiguration, IRConConnection> _connections = new();
+    private readonly ConcurrentDictionary<(string Address, string Password, string Parser), IRConConnection> _connections = new();
     private readonly ConcurrentDictionary<(long NetworkId, Reference.Game Game), (EFClient Client, DateTime At)> _left = new();
     private readonly ConcurrentDictionary<string, DateTime> _groupedSince = new();
-    private readonly DateTime _startedAt = DateTime.UtcNow;
+    private readonly ConcurrentDictionary<(string NetworkId, string Server), DateTime> _missingSince = new();
+    private readonly ConcurrentDictionary<string, string> _problems = new();
     private CancellationTokenSource? _running;
+    private bool _isStarted;
 
     public static string IdOf(NetworkConfiguration network) => $"network:{network.Address}";
 
     public Task OnLoad(IManager manager, CancellationToken token)
     {
+        logger.LogInformation("{Count} networks are set up in the plugin's own settings, to group their servers",
+            configuration.Networks?.Length ?? 0);
         _running = CancellationTokenSource.CreateLinkedTokenSource(manager.CancellationToken);
 
-        foreach (var network in configuration.Networks)
-        {
-            _ = Task.Run(() => KeepAskingAsync(manager, network, _running.Token), CancellationToken.None);
-        }
-
+        _ = Task.Run(() => KeepAskingAsync(manager, _running.Token), CancellationToken.None);
         return Task.CompletedTask;
     }
 
@@ -54,23 +55,17 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
         return Task.CompletedTask;
     }
 
-    private async Task KeepAskingAsync(IManager manager, NetworkConfiguration network, CancellationToken token)
+    private async Task KeepAskingAsync(IManager manager, CancellationToken token)
     {
-        var lastProblem = "";
-
         while (!token.IsCancellationRequested)
         {
             try
             {
-                await UpdateAsync(manager, network, token);
-                lastProblem = "";
+                await UpdateAllAsync(manager, token);
             }
             catch (Exception ex) when (!token.IsCancellationRequested)
             {
-                // what was last known stays, and the servers go on as they are
-                logger.Log(ex.Message == lastProblem ? LogLevel.Debug : LogLevel.Warning, ex,
-                    "Could not ask the network at {Address} about its servers", network.Address);
-                lastProblem = ex.Message;
+                logger.LogWarning(ex, "Could not update the networks");
             }
             catch (Exception)
             {
@@ -82,12 +77,93 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
         }
     }
 
-    /// <summary>Asks a network about its servers, and groups those that are monitored</summary>
+    /// <summary>
+    /// Asks all networks that are in the settings now, which can change while running, and lets go of those that no
+    /// longer are
+    /// </summary>
+    public async Task UpdateAllAsync(IManager manager, CancellationToken token)
+    {
+        // nothing to group yet, and parsers may still be loading
+        if (!_isStarted && !manager.GetServers().Any())
+        {
+            return;
+        }
+
+        var settings = (configuration.Networks ?? []).DistinctBy(network => network.Address).ToList();
+
+        foreach (var gone in networks.All.Where(known => known.Monitored is not null)
+                     .ExceptBy(settings.Select(IdOf), known => known.Id).ToList())
+        {
+            networks.RemoveGroup(gone.Id);
+        }
+
+        await servers.KeepOnlyAsync(manager, settings.Select(IdOf).ToList(), token);
+        await Task.WhenAll(settings.Select(async network =>
+        {
+            try
+            {
+                await UpdateAsync(manager, network, token);
+                _problems.TryRemove(network.Address, out _);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                // what was last known stays, and the servers go on as they are
+                var isKnown = _problems.TryGetValue(network.Address, out var last) && last == ex.Message;
+                logger.Log(isKnown ? LogLevel.Debug : LogLevel.Warning, ex,
+                    "Could not ask the network at {Address} about its servers", network.Address);
+                _problems[network.Address] = ex.Message;
+            }
+        }));
+    }
+
+    public bool HasServers => configuration.Networks?.Any(network => network.AddsServers) ?? false;
+
+    public IEnumerable<Task<IReadOnlyList<ServerConfiguration>>> GetServersAsync(IManager manager, CancellationToken token)
+    {
+        _isStarted = true;
+        return (configuration.Networks ?? []).Where(network => network.AddsServers).DistinctBy(network => network.Address)
+            .Select(network => AskAtStartAsync(manager, network, token));
+    }
+
+    private async Task<IReadOnlyList<ServerConfiguration>> AskAtStartAsync(IManager manager, NetworkConfiguration settings,
+        CancellationToken token)
+    {
+        const int attempts = 3;
+
+        for (var attempt = 1;; attempt++)
+        {
+            try
+            {
+                var connection = await GetConnectionAsync(manager, settings, token);
+                var network = await NetworkService.ListAsync(connection, token) ??
+                              throw new InvalidOperationException("The answer was incomplete");
+                return await servers.StartWithAsync(manager, IdOf(settings), settings, network,
+                    await ResolveAsync(settings.Address, token));
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                if (attempt == attempts)
+                {
+                    logger.LogError(ex, "Could not ask the network at {Address} about its servers", settings.Address);
+                    throw new ServerException(Text.Loc("PLUGINS_PLULOCITY_NO_ANSWER").FormatExt(settings.Address, ex.Message));
+                }
+            }
+        }
+    }
+
+    private async Task<IRConConnection> GetConnectionAsync(IManager manager, NetworkConfiguration settings,
+        CancellationToken token)
+    {
+        var access = (settings.Address, settings.Password, settings.Parser);
+        return _connections.TryGetValue(access, out var existing)
+            ? existing
+            : _connections[access] = await ConnectAsync(manager, settings, token);
+    }
+
+    /// <summary>Asks a network about its servers, has them monitored if that is wanted, and groups those that are</summary>
     public async Task UpdateAsync(IManager manager, NetworkConfiguration settings, CancellationToken token)
     {
-        var connection = _connections.TryGetValue(settings, out var existing)
-            ? existing
-            : _connections[settings] = await ConnectAsync(manager, settings, token);
+        var connection = await GetConnectionAsync(manager, settings, token);
 
         if (await NetworkService.ListAsync(connection, token) is not { } network)
         {
@@ -96,12 +172,18 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
 
         var id = IdOf(settings);
         var proxy = await ResolveAsync(settings.Address, token);
-        var servers = manager.GetServers().ToList();
+        var running = manager.GetServers().ToList();
         var monitored = new Dictionary<string, Server>();
+
+        foreach (var serverId in _groupedSince.Keys.Except(running.Select(server => server.Id)))
+        {
+            _groupedSince.TryRemove(serverId, out _);
+        }
 
         foreach (var item in network.Servers)
         {
-            var match = servers.FirstOrDefault(server => settings.Servers.TryGetValue(item.Name, out var address)
+            var match = running.FirstOrDefault(server =>
+                settings.Servers?.GetValueOrDefault(item.Name)?.Address is { Length: > 0 } address
                 ? KnownNetwork.IsAt(server, address)
                 : KnownNetwork.IsGameAddress(server, item.GameAddress, proxy.Address));
 
@@ -111,11 +193,12 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
             }
         }
 
-        Warn(manager, settings, network, servers, monitored, proxy);
+        var handled = await servers.UpdateAsync(manager, id, settings, network, proxy, monitored.Keys, token);
+        Warn(manager, settings, network, running, monitored, handled, proxy);
 
         foreach (var server in networks.Find(id)?.Monitored?.Values.Except(monitored.Values) ?? [])
         {
-            server.JoinAddress = null;
+            NetworkService.Release(server);
         }
 
         if (monitored.Count == 0)
@@ -127,17 +210,25 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
         foreach (var server in monitored.Values)
         {
             _groupedSince.TryAdd(server.Id, DateTime.UtcNow);
+            server.ProxyAddress = proxy.Address;
             // the servers themselves can only be reached through the network
             server.JoinAddress = new ServerJoinAddress(
                 network.Address ?? (proxy.Address.IsInternal() ? manager.ExternalIPAddress : proxy.Address.ToString()),
                 network.Port);
         }
 
-        networks.SetGroup(new KnownNetwork(id, network, monitored.Values.First(), connection, monitored));
+        if (networks.Find(id)?.Monitored?.Keys.ToHashSet().SetEquals(monitored.Keys) is not true)
+        {
+            logger.LogInformation("The network {Network} groups {Servers}", network.Name,
+                string.Join(", ", monitored.Select(item => $"{item.Key} ({item.Value.Id})")));
+        }
+
+        // slots are those of the view, so without ids nobody can be named to it
+        networks.SetGroup(new KnownNetwork(id, network with { CanMove = network.CanMove && network.KnowsIds }, monitored.Values.First(), connection, monitored));
     }
 
     private void Warn(IManager manager, NetworkConfiguration settings, GameNetwork network, List<Server> servers,
-        Dictionary<string, Server> monitored, IPEndPoint proxy)
+        Dictionary<string, Server> monitored, IReadOnlySet<string> handled, IPEndPoint proxy)
     {
         if (servers.Any(server => KnownNetwork.IsAt(server, settings.Address) ||
                                   KnownNetwork.IsAt(server, proxy.ToString())))
@@ -145,12 +236,16 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
             networks.WarnCountedTwice(manager, network.Name);
         }
 
-        if (DateTime.UtcNow - _startedAt < WarningDelay)
+        var id = IdOf(settings);
+
+        foreach (var name in monitored.Keys)
         {
-            return;
+            _missingSince.TryRemove((id, name), out _);
         }
 
-        var missing = network.Servers.Where(server => !monitored.ContainsKey(server.Name)).ToList();
+        var now = DateTime.UtcNow;
+        var missing = network.Servers.Where(server => !monitored.ContainsKey(server.Name) &&
+            !handled.Contains(server.Name) && now - _missingSince.GetOrAdd((id, server.Name), now) >= WarningDelay).ToList();
         if (missing.Count == 0)
         {
             return;
@@ -174,13 +269,24 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
     private async Task<IRConConnection> ConnectAsync(IManager manager, NetworkConfiguration settings,
         CancellationToken token)
     {
-        var parser = manager.AdditionalRConParsers.FirstOrDefault(parser =>
-                         parser.Name == settings.Parser || parser.Version == settings.Parser) ??
-                     throw new InvalidOperationException($"There is no parser called \"{settings.Parser}\"");
+        var parser = string.IsNullOrEmpty(settings.Parser)
+            ? CreateParser(manager)
+            : manager.AdditionalRConParsers.FirstOrDefault(parser =>
+                  parser.Name == settings.Parser || parser.Version == settings.Parser) ??
+              throw new InvalidOperationException($"There is no parser called \"{settings.Parser}\"");
         var connection = connectionFactory.CreateConnection(await ResolveAsync(settings.Address, token),
             settings.Password, parser.RConEngine);
         connection.SetConfiguration(parser);
         return connection;
+    }
+
+    /// <summary>To ask the network before its game is known, so it takes the answers of all games</summary>
+    private static IRConParser CreateParser(IManager manager)
+    {
+        var parser = manager.GenerateDynamicRConParser("Plulocity");
+        parser.Configuration.CommandPrefixes.RConResponse = "\u00ff\u00ff\u00ff\u00ff(\u0001|print)[ \\n]?";
+        parser.GameName = Server.Game.T6; // waits for answers in several packets
+        return parser;
     }
 
     private static async Task<IPEndPoint> ResolveAsync(string address, CancellationToken token)
@@ -194,13 +300,28 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
         return new IPEndPoint(addresses.First(), number);
     }
 
-    public IEnumerable<ServerGroup> GetGroups() => networks.Groups.Select(known => new ServerGroup
-    {
-        Id = known.Id,
-        Name = known.Network.Name,
-        ServerIds = known.Network.Servers.Select(known.MonitoredAs).OfType<Server>().Select(server => server.Id).ToList(),
-        DisplayMap = networks.Summarize(known.Host, known.Network)
-    });
+    public IReadOnlyList<ServerNetwork> GetNetworks() => networks.All.Select(networks.Export).ToList();
+
+    public NetworkServer? Locate(EFClient client) => client.CurrentServer is { } current &&
+        networks.FindFor(current) is { } known && known.ServerOf(client) is { } server
+            ? networks.Export(known).Servers.First(item => item.Name == server.Name)
+            : null;
+
+    public Task<ServerNetworkResult> MoveAsync(EFClient client, NetworkServer destination, CancellationToken token) =>
+        Find(destination) is var (known, server) && client.CurrentServer is { } current && networks.FindFor(current)?.Id == known.Id
+            ? networks.MoveAsync(known, client, server, token)
+            : Task.FromResult(new ServerNetworkResult(false));
+
+    public Task<ServerNetworkResult> SayAsync(NetworkServer server, string message, CancellationToken token) =>
+        Find(server) is var (known, item)
+            ? networks.SayAsync(known, item, message, token)
+            : Task.FromResult(new ServerNetworkResult(false));
+
+    private (KnownNetwork, GameNetworkServer)? Find(NetworkServer server) =>
+        networks.Find(server.ServerNetworkId) is { } known &&
+        known.Network.Servers.FirstOrDefault(item => item.Name == server.Name) is { } found
+            ? (known, found)
+            : null;
 
     public Task OnClientLeft(ClientStateDisposeEvent clientEvent, CancellationToken token)
     {
@@ -247,20 +368,27 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
             return null;
         }
 
+        string? from;
+        var isRescue = false;
+
         if (await networks.LocateAsync(known, client, token) is { } location)
         {
-            // where they came from has to be monitored, or nobody here has welcomed them yet
-            return location.From.Length > 0 && (previous is not null || monitored.ContainsKey(location.From))
-                ? new ClientMove(location.From, previous)
+            from = location.From;
+            isRescue = location.IsRescue;
+        }
+        else
+        {
+            from = isStillThere || DateTime.UtcNow - leftAt <= QuickMove
+                ? monitored.FirstOrDefault(item => item.Value.Id == previous?.CurrentServer?.Id).Key
                 : null;
         }
 
-        if (previous?.CurrentServer is not { } from || from.Id == server.Id ||
-            !isStillThere && DateTime.UtcNow - leftAt > QuickMove)
-        {
-            return null;
-        }
-
-        return new ClientMove(monitored.FirstOrDefault(item => item.Value.Id == from.Id).Key ?? from.ServerName, previous);
+        var network = networks.Export(known);
+        var to = network.Servers.FirstOrDefault(item => item.Monitored?.Id == server.Id);
+        // it has to be monitored where they came from, or nobody here has welcomed them yet
+        return to is not null && network.Servers.FirstOrDefault(item => item.Name == from) is { Monitored: not null } origin &&
+               origin.Name != to.Name
+            ? new ClientMove { Network = network, From = origin, To = to, IsRescue = isRescue, PreviousClient = previous }
+            : null;
     }
 }

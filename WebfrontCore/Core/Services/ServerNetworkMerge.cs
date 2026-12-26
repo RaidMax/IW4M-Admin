@@ -1,39 +1,49 @@
 using SharedLibraryCore.Dtos;
 using SharedLibraryCore.Helpers;
-using WebCommon.Services;
 using WebfrontCore.Components.Features.Servers.Models;
 
 namespace WebfrontCore.Core.Services;
 
 /// <summary>
-/// Makes one server of those in a <see cref="ServerGroup"/>, to show them on one card
+/// Makes one server of the monitored ones in a <see cref="ServerNetwork"/>, to show them on one card
 /// </summary>
-public static class ServerGroupMerge
+public static class ServerNetworkMerge
 {
     private const int ChatMessages = 32;
 
-    /// <summary>Puts each group where the first of its servers was, and takes its servers out</summary>
-    public static List<ServerInfo> Cards(IReadOnlyList<ServerInfo> servers, IEnumerable<ServerGroup> groups,
+    /// <summary>The servers to show together. None if the network itself is monitored as a server</summary>
+    public static List<string> MonitoredIds(ServerNetwork network) =>
+        network.Servers.Select(server => server.Monitored?.Id).OfType<string>().ToList();
+
+    /// <summary>Puts each network where the first of its servers was, and takes its servers out</summary>
+    public static List<ServerInfo> Cards(IReadOnlyList<ServerInfo> servers, IEnumerable<ServerNetwork> networks,
         TimeSpan historyInterval)
     {
         var cards = servers.ToList();
 
-        foreach (var group in groups)
+        foreach (var network in networks)
         {
-            var members = cards.Where(server => group.ServerIds.Contains(server.Id)).ToList();
+            // one server is best shown as what it is
+            if (network.Servers.Count == 1)
+            {
+                continue;
+            }
+
+            var ids = MonitoredIds(network);
+            var members = cards.Where(server => ids.Contains(server.Id)).ToList();
             if (members.Count == 0)
             {
                 continue;
             }
 
-            cards[cards.IndexOf(members[0])] = Merge(group, members, historyInterval);
+            cards[cards.IndexOf(members[0])] = Merge(network, members, historyInterval);
             cards.RemoveAll(members.Contains);
         }
 
         return cards;
     }
 
-    public static ServerInfo Merge(ServerGroup group, IReadOnlyList<ServerInfo> members, TimeSpan historyInterval)
+    public static ServerInfo Merge(ServerNetwork network, IReadOnlyList<ServerInfo> members, TimeSpan historyInterval)
     {
         var first = members[0];
         var players = members.SelectMany(server => server.Players ?? []).ToList();
@@ -42,11 +52,11 @@ public static class ServerGroupMerge
 
         return new ServerInfo
         {
-            Id = group.Id,
-            Name = group.Name,
+            Id = network.Id,
+            Name = network.Name,
             Game = first.Game,
             Map = first.Map,
-            DisplayMap = group.DisplayMap ?? string.Empty,
+            DisplayMap = network.DisplayMap ?? string.Empty,
             ClientCount = Math.Max(0, members.Sum(server => server.ClientCount) - (players.Count - once.Count)),
             MaxClients = members.Sum(server => server.MaxClients),
             PrivateClientSlots = members.Sum(server => server.PrivateClientSlots),
@@ -69,12 +79,12 @@ public static class ServerGroupMerge
         };
     }
 
-    public static ScoreboardInfo Merge(ServerGroup group, IReadOnlyList<ScoreboardInfo> members) => new()
+    public static ScoreboardInfo Merge(ServerNetwork network, IReadOnlyList<ScoreboardInfo> members) => new()
     {
-        ServerId = group.Id,
-        ServerName = group.Name,
+        ServerId = network.Id,
+        ServerName = network.Name,
         GameCode = members[0].GameCode,
-        MapName = group.DisplayMap ?? string.Empty,
+        MapName = network.DisplayMap ?? string.Empty,
         OrderByKey = members[0].OrderByKey,
         ShouldOrderDescending = members[0].ShouldOrderDescending,
         ClientInfo = members.SelectMany(member => member.ClientInfo).DistinctBy(client => client.ClientId).ToList()

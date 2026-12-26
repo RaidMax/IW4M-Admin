@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using SharedLibraryCore;
+using SharedLibraryCore.Helpers;
 
 namespace IW4MAdmin.Plugins.Plulocity;
 
@@ -37,12 +38,14 @@ public static partial class PlulocityProtocol
     public static GameNetwork? ReadNetwork(IEnumerable<string> response)
     {
         var name = "";
+        var game = "";
         int? expected = null;
         string?[] can = [];
         int? port = null;
         string? address = null;
         var isNetwork = false;
         var servers = new List<GameNetworkServer>();
+        List<string> rescued = [];
 
         try
         {
@@ -55,6 +58,7 @@ public static partial class PlulocityProtocol
                 {
                     isNetwork = true;
                     name = Text(item, "name");
+                    game = Text(item, "game");
                     port = item.TryGetProperty("port", out var number) && number.GetInt32() is > 0 and <= 65535 and var valid
                         ? valid
                         : null;
@@ -64,6 +68,11 @@ public static partial class PlulocityProtocol
                         ? abilities.EnumerateArray().Where(ability => ability.ValueKind == JsonValueKind.String)
                             .Select(ability => ability.GetString()).ToArray()
                         : [];
+                }
+                else if (item.TryGetProperty("moves", out var moves))
+                {
+                    rescued = moves.EnumerateArray().Where(move => Flag(move, "rescued"))
+                        .Select(move => Text(move, "id")).ToList();
                 }
                 else if (item.TryGetProperty("server", out var server))
                 {
@@ -87,7 +96,7 @@ public static partial class PlulocityProtocol
 
         return isNetwork && (expected is null || expected == servers.Count)
             ? new GameNetwork(name, can.Contains("move"), can.Contains("say"), servers, port, address,
-                can.Contains("id"), can.Contains("where"))
+                can.Contains("id"), can.Contains("where"), rescued, game, can.Contains("log"))
             : null;
     }
 
@@ -96,13 +105,13 @@ public static partial class PlulocityProtocol
         address.Length == 0 || IPAddress.TryParse(address, out var ip) && ip.IsInternal() ? null : address;
 
     /// <summary>Reads the reply to a move or a message</summary>
-    public static GameNetworkResult ReadResult(IEnumerable<string> response) =>
-        ReadAnswer(response, item => new GameNetworkResult(Flag(item, "ok"), Text(item, "reason"))) ??
-        new GameNetworkResult(false);
+    public static ServerNetworkResult ReadResult(IEnumerable<string> response) =>
+        ReadAnswer(response, item => new ServerNetworkResult(Flag(item, "ok"), Text(item, "reason"))) ??
+        new ServerNetworkResult(false);
 
     /// <summary>Reads the reply to <see cref="WhereCommand"/>. Null if there is none</summary>
     public static GameNetworkLocation? ReadLocation(IEnumerable<string> response) => ReadAnswer(response,
-        item => new GameNetworkLocation(Flag(item, "ok"), Text(item, "server"), Text(item, "from")));
+        item => new GameNetworkLocation(Flag(item, "ok"), Text(item, "server"), Text(item, "from"), Flag(item, "rescued")));
 
     private static TAnswer? ReadAnswer<TAnswer>(IEnumerable<string> response, Func<JsonElement, TAnswer> read)
         where TAnswer : class

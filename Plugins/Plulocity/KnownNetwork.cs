@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using SharedLibraryCore;
 using SharedLibraryCore.Database.Models;
+using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
 
 namespace IW4MAdmin.Plugins.Plulocity;
@@ -45,6 +46,41 @@ public sealed record KnownNetwork(string Id, GameNetwork Network, Server Host, I
         return Network.Servers.FirstOrDefault(server => server.Name == name);
     }
 
+    /// <summary>This network as the rest of IW4MAdmin knows it</summary>
+    /// <param name="displayMap">what to show in place of its map</param>
+    public ServerNetwork Describe(string? displayMap) => new()
+    {
+        Id = Id,
+        Name = Network.Name,
+        CanMove = Network.CanMove,
+        CanMessage = Network.CanMessage,
+        Monitored = Monitored is null ? Host : null,
+        DisplayMap = displayMap,
+        Servers = Network.Servers.Select(server =>
+        {
+            var (clients, maxClients) = CountOn(server);
+            return new NetworkServer
+            {
+                ServerNetworkId = Id,
+                Name = server.Name,
+                Map = server.Map,
+                Gametype = server.Gametype,
+                ClientCount = clients,
+                MaxClients = maxClients,
+                IsOnline = server.IsOnline,
+                IsOpen = server.IsOpen,
+                Monitored = MonitoredAs(server)
+            };
+        }).ToList()
+    };
+
+    /// <summary>If the network means this player with one of these ids</summary>
+    public bool IsAmong(IReadOnlyList<string> ids, EFClient client)
+    {
+        var style = (client.CurrentServer ?? Host).EventParser.Configuration.GuidNumberStyle;
+        return ids.Any(id => id.Length > 0 && id.ConvertGuidToLong(style) == client.NetworkId);
+    }
+
     /// <summary>A player's id as the network knows it, which is that of their server's log</summary>
     public string IdOf(EFClient client)
     {
@@ -63,12 +99,17 @@ public sealed record KnownNetwork(string Id, GameNetwork Network, Server Host, I
         (string.Equals(server.Id, address, StringComparison.OrdinalIgnoreCase) ||
          server.ResolvedIpEndPoint?.ToString() == address);
 
-    /// <summary>
-    /// If a server is monitored where the proxy says that it reaches it. A loopback address says nothing, unless the
-    /// proxy is on this machine too.
-    /// </summary>
+    /// <summary>If a server is monitored where the proxy says that it reaches it</summary>
     public static bool IsGameAddress(Server server, string address, IPAddress? proxy) =>
-        IPEndPoint.TryParse(address, out var endPoint) &&
-        (!IPAddress.IsLoopback(endPoint.Address) || proxy is not null && IPAddress.IsLoopback(proxy)) &&
-        IsAt(server, address);
+        GameEndPoint(address, proxy) is { } endPoint && IsAt(server, endPoint.ToString());
+
+    /// <summary>
+    /// Where a server is that the proxy reaches at this address. What is on the proxy's own machine to the proxy is
+    /// on that machine from here.
+    /// </summary>
+    public static IPEndPoint? GameEndPoint(string address, IPAddress? proxy) =>
+        !IPEndPoint.TryParse(address, out var endPoint) || endPoint.Port == 0 ? null
+        : !IPAddress.IsLoopback(endPoint.Address) ? endPoint
+        : proxy is null ? null
+        : new IPEndPoint(proxy, endPoint.Port);
 }

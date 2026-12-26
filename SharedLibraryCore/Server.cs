@@ -151,6 +151,12 @@ namespace SharedLibraryCore
         public ServerJoinAddress JoinAddress { get; set; }
 
         /// <summary>
+        /// Address of the proxy that players come through, if there is one. Set by plugins. The game can list a player
+        /// with it for a moment, before it is told their own, and it must not be taken for theirs: a ban would hit everyone.
+        /// </summary>
+        public System.Net.IPAddress ProxyAddress { get; set; }
+
+        /// <summary>
         /// Port players connect to, or null if it is not known
         /// </summary>
         public int? JoinPort => JoinAddress is null ? ListenPort : JoinAddress.Port;

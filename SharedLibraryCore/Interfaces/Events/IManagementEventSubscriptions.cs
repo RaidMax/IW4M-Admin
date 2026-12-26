@@ -83,6 +83,14 @@ public interface IManagementEventSubscriptions
     /// </summary>
     static event Func<ClientPersistentIdReceiveEvent, CancellationToken, Task> ClientPersistentIdReceived;
 
+    /// <summary>
+    /// Raised once when a player has arrived on another server of their network (see <see cref="IServerNetworks"/>).
+    /// If both servers are monitored, their events for leaving and joining are raised as well, in any order.
+    /// Coming from or going to a server that is not monitored is only a join or a leave.
+    /// <value><see cref="ClientMoveEvent"/></value>
+    /// </summary>
+    static event Func<ClientMoveEvent, CancellationToken, Task> ClientMoved;
+
     static Task InvokeEventAsync(CoreEvent coreEvent, CancellationToken token)
     {
         return coreEvent switch
@@ -93,6 +101,7 @@ public interface IManagementEventSubscriptions
                 clientStateDisposedEvent, token) ?? Task.CompletedTask,
             ClientStateAuthorizeEvent clientStateAuthorizeEvent => ClientStateAuthorized?.InvokeAsync(
                 clientStateAuthorizeEvent, token) ?? Task.CompletedTask,
+            ClientMoveEvent clientMoveEvent => ClientMoved?.InvokeAsync(clientMoveEvent, token) ?? Task.CompletedTask,
             ClientPenaltyRevokeEvent clientPenaltyRevokeEvent => ClientPenaltyRevoked?.InvokeAsync(
                 clientPenaltyRevokeEvent, token) ?? Task.CompletedTask,
             ClientPenaltyEvent clientPenaltyEvent =>
@@ -126,5 +135,6 @@ public interface IManagementEventSubscriptions
         ClientLoggedIn = null;
         ClientLoggedOut = null;
         ClientPersistentIdReceived = null;
+        ClientMoved = null;
     }
 }

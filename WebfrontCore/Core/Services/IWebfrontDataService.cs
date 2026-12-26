@@ -18,10 +18,10 @@ public interface IWebfrontDataService
 {
     Task<List<ServerInfo>> GetServersAsync(Reference.Game? game = null);
 
-    /// <summary>The servers as the server list shows them, where those of a group are one</summary>
+    /// <summary>The servers as the server list shows them, where those of a network are one</summary>
     Task<List<ServerInfo>> GetServerCardsAsync(Reference.Game? game = null);
 
-    /// <param name="id">of a server, or of a group</param>
+    /// <param name="id">of a server, or of a network whose servers are monitored</param>
     Task<ServerInfo?> GetServer(string id);
     Task<IW4MAdminInfo> GetStatusAsync(Reference.Game? game = null);
     Task<NavigationInfo> GetNavigationDataAsync();

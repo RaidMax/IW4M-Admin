@@ -5,6 +5,7 @@ using SharedLibraryCore;
 using SharedLibraryCore.Alerts;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Database.Models;
+using SharedLibraryCore.Events.Management;
 using SharedLibraryCore.Events.Server;
 using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Helpers;
@@ -27,6 +28,7 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
     private readonly ConcurrentDictionary<string, KnownNetwork> _networks = new();
     private readonly ConcurrentDictionary<string, bool> _updating = new();
     private readonly ConcurrentDictionary<string, bool> _warnings = new();
+    private readonly ConcurrentDictionary<string, Dictionary<EFClient, string>> _places = new();
 
     // the line that marks a network can be lost with its packet, so it has to be missing more than once
     private const int MissesAllowed = 2;
@@ -40,8 +42,10 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
     public KnownNetwork? FindFor(Server server) => Find(server.Id) ??
         _networks.Values.FirstOrDefault(known => known.Monitored?.Values.Any(member => member.Id == server.Id) ?? false);
 
-    /// <summary>All networks of which the real servers are monitored</summary>
-    public IEnumerable<KnownNetwork> Groups => _networks.Values.Where(known => known.Monitored is not null);
+    public IEnumerable<KnownNetwork> All => _networks.Values;
+
+    /// <summary>A network as the rest of IW4MAdmin knows it</summary>
+    public ServerNetwork Export(KnownNetwork known) => known.Describe(Summarize(known.Host, known.Network));
 
     /// <summary>Which server of the network a player is on, if known</summary>
     public GameNetworkServer? ServerOf(string id, int clientId) =>
@@ -117,7 +121,9 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
                 return;
             }
 
-            _networks[server.Id] = new KnownNetwork(server.Id, network, server, server.RemoteConnection);
+            var known = new KnownNetwork(server.Id, network, server, server.RemoteConnection);
+            _networks[server.Id] = known;
+            AnnounceMoves(known);
             server.DisplayMap = Summarize(server, network);
             server.JoinAddress = new ServerJoinAddress(network.Address, network.Port);
 
@@ -137,6 +143,55 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
         }
     }
 
+    /// <summary>
+    /// Nobody joins or leaves when they move behind a network that is monitored as one server, so it is noticed by
+    /// where they were when it was last asked.
+    /// </summary>
+    private void AnnounceMoves(KnownNetwork known)
+    {
+        var before = _places.GetValueOrDefault(known.Id);
+        // by the object, as someone who came back is a new one
+        var now = new Dictionary<EFClient, string>(ReferenceEqualityComparer.Instance);
+        ServerNetwork? exported = null;
+
+        foreach (var client in known.Host.GetClientsAsList())
+        {
+            // their slot can have been taken by someone else already
+            if (client.IsBot || known.ServerOf(client) is not { } server ||
+                known.Network.KnowsIds && !known.IsAmong(server.ClientIds, client))
+            {
+                continue;
+            }
+
+            now[client] = server.Name;
+
+            if (before is null || !before.TryGetValue(client, out var last) || last == server.Name)
+            {
+                continue;
+            }
+
+            exported ??= Export(known);
+
+            if (exported.Servers.FirstOrDefault(item => item.Name == last) is { } from)
+            {
+                known.Host.Manager.QueueEvent(new ClientMoveEvent
+                {
+                    Source = known.Host,
+                    Client = client,
+                    Move = new ClientMove
+                    {
+                        Network = exported,
+                        From = from,
+                        To = exported.Servers.First(item => item.Name == server.Name),
+                        IsRescue = known.IsAmong(known.Network.RescuedIds ?? [], client)
+                    }
+                });
+            }
+        }
+
+        _places[known.Id] = now;
+    }
+
     public Task OnMonitoringStopped(MonitorStopEvent stopEvent, CancellationToken token)
     {
         if (stopEvent.Server is Server server)
@@ -145,10 +200,10 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
 
             if (FindFor(server) is { } group)
             {
-                RemoveGroup(group.Id); // its other servers are grouped again when the network is next asked
+                RemoveFrom(group, server);
             }
 
-            server.JoinAddress = null;
+            Release(server);
         }
 
         return Task.CompletedTask;
@@ -163,13 +218,46 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
 
         _misses.TryRemove(serverId, out _);
         _networks.TryRemove(serverId, out _);
+        _places.TryRemove(serverId, out _);
         server.DisplayMap = null;
         server.JoinAddress = null;
     }
 
     public void SetGroup(KnownNetwork known) => _networks[known.Id] = known;
 
-    public void RemoveGroup(string id) => _networks.TryRemove(id, out _);
+    public void RemoveGroup(string id)
+    {
+        if (!_networks.TryRemove(id, out var group))
+        {
+            return;
+        }
+
+        foreach (var server in group.Monitored?.Values ?? [])
+        {
+            Release(server);
+        }
+    }
+
+    /// <summary>Makes it an ordinary server again</summary>
+    public static void Release(Server server)
+    {
+        server.JoinAddress = null;
+        server.ProxyAddress = null;
+    }
+
+    /// <summary>The rest stays together</summary>
+    private void RemoveFrom(KnownNetwork group, Server server)
+    {
+        var others = group.Monitored?.Where(item => item.Value.Id != server.Id).ToDictionary() ?? [];
+
+        if (others.Count == 0)
+        {
+            RemoveGroup(group.Id);
+            return;
+        }
+
+        _networks.TryUpdate(group.Id, group with { Monitored = others, Host = others.Values.First() }, group);
+    }
 
     public void WarnCountedTwice(IManager manager, string network) =>
         Warn(manager, Text.Loc("PLUGINS_PLULOCITY_WARN_TWICE").FormatExt(network));
@@ -192,15 +280,13 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
         });
     }
 
-    public async Task<GameNetworkResult> MoveAsync(KnownNetwork known, EFClient client, GameNetworkServer destination,
+    public async Task<ServerNetworkResult> MoveAsync(KnownNetwork known, EFClient client, GameNetworkServer destination,
         CancellationToken token)
     {
         if (known.Monitored is not null)
         {
             // slots are those of the view, which are not those of the real servers
-            return known.Network.KnowsIds
-                ? await RequestAsync(known, PlulocityProtocol.MoveCommand(known.IdOf(client), destination.Name), token)
-                : new GameNetworkResult(false);
+            return await RequestAsync(known, PlulocityProtocol.MoveCommand(known.IdOf(client), destination.Name), token);
         }
 
         var result = await RequestAsync(known, PlulocityProtocol.MoveCommand(client.ClientNumber, destination.Name), token);
@@ -215,7 +301,7 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
         return result;
     }
 
-    public Task<GameNetworkResult> SayAsync(KnownNetwork known, GameNetworkServer server, string message,
+    public Task<ServerNetworkResult> SayAsync(KnownNetwork known, GameNetworkServer server, string message,
         CancellationToken token) => RequestAsync(known, PlulocityProtocol.SayCommand(server.Name,
         message.FormatMessageForEngine(known.Host.RconParser.Configuration)), token);
 
@@ -243,7 +329,7 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
         }
     }
 
-    private async Task<GameNetworkResult> RequestAsync(KnownNetwork known, string command, CancellationToken token)
+    private async Task<ServerNetworkResult> RequestAsync(KnownNetwork known, string command, CancellationToken token)
     {
         try
         {
@@ -260,7 +346,7 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
         catch (Exception ex) when (ex is RConException or NetworkException or ServerException)
         {
             logger.LogWarning(ex, "{Network} did not answer {Command}", known.Network.Name, command);
-            return new GameNetworkResult(false);
+            return new ServerNetworkResult(false);
         }
     }
 

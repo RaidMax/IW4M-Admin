@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Refit;
 using Serilog.Context;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
 
@@ -29,6 +30,9 @@ namespace IW4MAdmin.Application.IO
         private readonly ILogger _logger = logger;
         private readonly CancellationTokenSource _cts = new();
         private bool _disposed;
+        private string _lastError;
+        private DateTime? _unreachableSince;
+        private static readonly TimeSpan LogServerPatience = TimeSpan.FromSeconds(30);
 
         public async Task PollForChanges()
         {
@@ -42,14 +46,25 @@ namespace IW4MAdmin.Application.IO
                     try
                     {
                         await UpdateLogEvents();
+                        _lastError = null;
+                        _unreachableSince = null;
+                    }
+
+                    // a log server is back soon after a restart, so it is only worth mentioning if it is not
+                    catch (ApiRequestException) when (DateTime.UtcNow - (_unreachableSince ??= DateTime.UtcNow) < LogServerPatience)
+                    {
                     }
 
                     catch (Exception e)
                     {
                         using (LogContext.PushProperty("Server", _server.ToString()))
                         {
-                            _logger.LogError(e, "Failed to update log event for {endpoint}", _server.EndPoint);
+                            // the same reason several times a second is only worth saying once
+                            _logger.Log(e.Message == _lastError ? LogLevel.Debug : LogLevel.Error, e,
+                                "Failed to update log event for {endpoint}", _server.EndPoint);
                         }
+
+                        _lastError = e.Message;
                     }
                 }
 

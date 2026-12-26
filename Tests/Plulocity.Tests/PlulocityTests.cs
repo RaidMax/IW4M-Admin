@@ -14,12 +14,14 @@ using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Events.Server;
+using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
 using Xunit;
 
 namespace Plulocity.Tests;
 
 /// <summary>A Plulocity network, which passes for one server and tells of those behind it.</summary>
+[Collection("Shares the global translations and events")]
 public class PlulocityTests
 {
     private readonly NetworkService _networks = new(NullLogger<NetworkService>.Instance, new DefaultSettings());
@@ -72,7 +74,7 @@ public class PlulocityTests
     public void Reads_results()
     {
         Assert.True(PlulocityProtocol.ReadResult(["""{"ok":true}"""]).Success);
-        Assert.Equal(new GameNetworkResult(false, "bravo: server is full"),
+        Assert.Equal(new ServerNetworkResult(false, "bravo: server is full"),
             PlulocityProtocol.ReadResult(["""{"ok":false,"reason":"bravo: server is full"}"""]));
         Assert.False(PlulocityProtocol.ReadResult([]).Success);
         Assert.False(PlulocityProtocol.ReadResult(["Unknown command"]).Success);
@@ -329,7 +331,6 @@ public class PlulocityTests
 
     internal static IW4MAdmin.IW4MServer Server(Proxy proxy, string header = "ÿÿÿÿprint\n")
     {
-        Utilities.EncodingType ??= Encoding.Latin1; // set at start-up otherwise
         var services = new ServiceCollection()
             .AddTransient<IParserPatternMatcher, IW4MAdmin.Application.EventParsers.ParserPatternMatcher>().BuildServiceProvider();
         var parser = new BaseRConParser(NullLogger<BaseRConParser>.Instance, new ParserRegexFactory(services))

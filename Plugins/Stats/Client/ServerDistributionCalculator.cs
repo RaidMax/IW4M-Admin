@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -37,7 +38,7 @@ namespace Stats.Client
         ApplicationConfiguration appConfig)
         : IServerDistributionCalculator
     {
-        private readonly List<Tuple<long, string>> _serverIds = [];
+        private readonly ConcurrentDictionary<string, bool> _cachedMaxZScores = new();
 
         private const string DistributionCacheKey = nameof(DistributionCacheKey);
         private const string MaxZScoreCacheKey = nameof(MaxZScoreCacheKey);
@@ -53,20 +54,18 @@ namespace Stats.Client
 
         public async Task Initialize()
         {
-            await LoadServers();
-
             distributionCache.SetCacheItem(async (set, token) =>
             {
                 var distributions = new Dictionary<string, Extensions.LogParams>();
 
-                await LoadServers();
+                var servers = await LoadServers();
 
                 var iqPerformances = set
                     .Where(s => s.Skill > 0)
                     .Where(s => s.EloRating >= 0)
                     .Where(s => s.Client.Level != EFClient.Permission.Banned);
 
-                foreach (var (serverId, performanceBucket) in _serverIds)
+                foreach (var (serverId, performanceBucket) in servers)
                 { 
                     // Same lookup as the bucket-level fit below: the DB code is lower-cased while
                     // the settings may not be, so an ordinal match silently fell back to defaults.
@@ -100,9 +99,7 @@ namespace Stats.Client
                 // or were registered before the bucket column existed). Without this,
                 // a freshly-deployed bucket-aware build sees zero default-bucket data
                 // until every server is manually backfilled.
-                foreach (var performanceBucket in appConfig.Servers
-                             .Select(server => PerformanceBucketCodes.Normalize(server.PerformanceBucketCode))
-                             .Distinct())
+                foreach (var performanceBucket in BucketsOf(servers))
                 {
                     var bucketConfig = ResolveBucket(performanceBucket);
 
@@ -147,62 +144,9 @@ namespace Stats.Client
             // gives a max in the same z-space the aggregate writer produces, with no
             // dependence on the per-server ZScore column. A pathological per-server
             // fit can no longer leak into bucket math.
-            foreach (var performanceBucket in appConfig.Servers
-                         .Select(s => PerformanceBucketCodes.Normalize(s.PerformanceBucketCode))
-                         .Distinct())
+            foreach (var performanceBucket in BucketsOf(await LoadServers()))
             {
-                maxZScoreCache.SetCacheItem(async (set, ids, token) =>
-                    {
-                        var localPerformanceBucket = (string)ids.FirstOrDefault();
-                        var isDefaultBucket = PerformanceBucketCodes.IsDefault(localPerformanceBucket);
-
-                        // Resolve the same min-playtime / recency window the aggregate
-                        // writer uses — keeps the cache and the write path consistent.
-                        var bucketConfig = ResolveBucket(localPerformanceBucket);
-                        var validPlayTime = (int)bucketConfig.ClientMinPlayTime.TotalSeconds;
-                        var oldestStatWindow = bucketConfig.RankingExpiration;
-
-                        var distributions = await distributionCache.GetCacheItem(DistributionCacheKey, token);
-                        if (!distributions.TryGetValue(localPerformanceBucket, out var bucketDist) || bucketDist.Sigma == 0)
-                        {
-                            // No bucket distribution available (cold start or empty bucket).
-                            // Leave max as 0; the rating writer treats max==0 as "not ready"
-                            // and skips the aggregate insert until the next refresh. Rare
-                            // and self-healing.
-                            return 0.0;
-                        }
-
-                        var oldestUpdated = DateTime.UtcNow - oldestStatWindow;
-                        var maxWeightedPerformance = await set
-                            .Where(stat => stat.Skill > 0)
-                            .Where(stat => stat.EloRating >= 0)
-                            .Where(stat => stat.Skill < 999999)
-                            .Where(stat => stat.Client.Level != EFClient.Permission.Banned)
-                            .Where(stat => stat.TimePlayed >= validPlayTime)
-                            .Where(stat => stat.UpdatedAt >= oldestUpdated)
-                            .Where(stat => stat.Server.PerformanceBucket.Code == localPerformanceBucket
-                                           || (isDefaultBucket && stat.Server.PerformanceBucketId == null))
-                            .GroupBy(stat => stat.ClientId)
-                            // Performance is [NotMapped] so we recompute the composite inline
-                            // (same formula as the distribution fit and the aggregate writer's
-                            // ranking comparison — three call sites must agree exactly).
-                            .Select(g => g.Sum(s => (s.EloRating / 3.0 + s.Skill * 2.0 / 3.0) * s.TimePlayed)
-                                         / g.Sum(s => s.TimePlayed))
-                            .MaxAsync(p => (double?)p, token);
-
-                        if (maxWeightedPerformance is null or <= 0)
-                        {
-                            return 0.0;
-                        }
-
-                        // Single transform to z-space via the bucket distribution. Negative
-                        // z would mean every qualifying client is below the bucket mean —
-                        // floor at 0 so the rating denominator stays sane.
-                        var maxZ = (Math.Log(maxWeightedPerformance.Value) - bucketDist.Mean) / bucketDist.Sigma;
-                        return Math.Max(0.0, maxZ);
-                    }, MaxZScoreCacheKey, new[] { performanceBucket },
-                    Utilities.IsDevelopment ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(30));
-
+                CacheMaxZScore(performanceBucket);
                 await maxZScoreCache.GetCacheItem(MaxZScoreCacheKey, new[] { performanceBucket });
             }
 
@@ -233,16 +177,81 @@ namespace Stats.Client
             }*/
         }
 
-        private async Task LoadServers()
+        /// <summary>The servers are read each time, as some can be added while IW4MAdmin runs</summary>
+        private async Task<List<Tuple<long, string>>> LoadServers()
         {
-            if (_serverIds.Count == 0)
+            await using var context = contextFactory.CreateContext(false);
+            return await context.Servers
+                .Where(s => s.EndPoint != null && s.HostName != null)
+                .Select(s => new Tuple<long, string>(s.ServerId, s.PerformanceBucket == null ? null : s.PerformanceBucket.Code))
+                .ToListAsync();
+        }
+
+        /// <summary>Also those of servers that are not in the settings, as plugins can add servers themselves</summary>
+        private IEnumerable<string> BucketsOf(IEnumerable<Tuple<long, string>> servers) =>
+            (appConfig.Servers ?? []).Select(server => server.PerformanceBucketCode)
+            .Concat(servers.Select(server => server.Item2))
+            .Select(PerformanceBucketCodes.Normalize)
+            .Distinct();
+
+        private void CacheMaxZScore(string performanceBucket)
+        {
+            if (!_cachedMaxZScores.TryAdd(performanceBucket, true))
             {
-                await using var context = contextFactory.CreateContext(false);
-                _serverIds.AddRange(await context.Servers
-                    .Where(s => s.EndPoint != null && s.HostName != null)
-                    .Select(s => new Tuple<long, string>(s.ServerId, s.PerformanceBucket == null ? null : s.PerformanceBucket.Code))
-                    .ToListAsync());
+                return;
             }
+
+            maxZScoreCache.SetCacheItem(async (set, ids, token) =>
+                {
+                    var localPerformanceBucket = (string)ids.FirstOrDefault();
+                    var isDefaultBucket = PerformanceBucketCodes.IsDefault(localPerformanceBucket);
+
+                    // Resolve the same min-playtime / recency window the aggregate
+                    // writer uses — keeps the cache and the write path consistent.
+                    var bucketConfig = ResolveBucket(localPerformanceBucket);
+                    var validPlayTime = (int)bucketConfig.ClientMinPlayTime.TotalSeconds;
+                    var oldestStatWindow = bucketConfig.RankingExpiration;
+
+                    var distributions = await distributionCache.GetCacheItem(DistributionCacheKey, token);
+                    if (!distributions.TryGetValue(localPerformanceBucket, out var bucketDist) || bucketDist.Sigma == 0)
+                    {
+                        // No bucket distribution available (cold start or empty bucket).
+                        // Leave max as 0; the rating writer treats max==0 as "not ready"
+                        // and skips the aggregate insert until the next refresh. Rare
+                        // and self-healing.
+                        return 0.0;
+                    }
+
+                    var oldestUpdated = DateTime.UtcNow - oldestStatWindow;
+                    var maxWeightedPerformance = await set
+                        .Where(stat => stat.Skill > 0)
+                        .Where(stat => stat.EloRating >= 0)
+                        .Where(stat => stat.Skill < 999999)
+                        .Where(stat => stat.Client.Level != EFClient.Permission.Banned)
+                        .Where(stat => stat.TimePlayed >= validPlayTime)
+                        .Where(stat => stat.UpdatedAt >= oldestUpdated)
+                        .Where(stat => stat.Server.PerformanceBucket.Code == localPerformanceBucket
+                                       || (isDefaultBucket && stat.Server.PerformanceBucketId == null))
+                        .GroupBy(stat => stat.ClientId)
+                        // Performance is [NotMapped] so we recompute the composite inline
+                        // (same formula as the distribution fit and the aggregate writer's
+                        // ranking comparison — three call sites must agree exactly).
+                        .Select(g => g.Sum(s => (s.EloRating / 3.0 + s.Skill * 2.0 / 3.0) * s.TimePlayed)
+                                     / g.Sum(s => s.TimePlayed))
+                        .MaxAsync(p => (double?)p, token);
+
+                    if (maxWeightedPerformance is null or <= 0)
+                    {
+                        return 0.0;
+                    }
+
+                    // Single transform to z-space via the bucket distribution. Negative
+                    // z would mean every qualifying client is below the bucket mean —
+                    // floor at 0 so the rating denominator stays sane.
+                    var maxZ = (Math.Log(maxWeightedPerformance.Value) - bucketDist.Mean) / bucketDist.Sigma;
+                    return Math.Max(0.0, maxZ);
+                }, MaxZScoreCacheKey, new[] { performanceBucket },
+                Utilities.IsDevelopment ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(30));
         }
 
         /// <summary>
@@ -296,6 +305,7 @@ namespace Stats.Client
                 // for the same logical bucket meant a null caller never hit any seeded
                 // entry and the writer aborted via the null-rating branch.
                 var key = PerformanceBucketCodes.Normalize(performanceBucket);
+                CacheMaxZScore(key); // that of a server added since the start is not there yet
                 var maxZScore = await maxZScoreCache.GetCacheItem(MaxZScoreCacheKey, [key]);
                 return maxZScore == 0 ? null : value.GetRatingForZScore(maxZScore);
             }

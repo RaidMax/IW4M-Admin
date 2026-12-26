@@ -35,6 +35,7 @@ namespace Integrations.Cod
         private readonly ILogger _log;
         private readonly Encoding _gameEncoding;
         private readonly int _retryAttempts;
+        private static readonly TimeSpan SendOnceTimeout = TimeSpan.FromSeconds(10);
 
         private static readonly Server.Game[] RconDelayGames =
             [Server.Game.IW3, Server.Game.T4, Server.Game.T5, Server.Game.T6, Server.Game.S2];
@@ -151,6 +152,7 @@ namespace Integrations.Cod
 
             byte[] payload = null;
             var waitForResponse = _config.WaitForResponse;
+            var sendOnce = type == StaticHelpers.QueryType.COMMAND_RESPONSE;
 
             string ConvertEncoding(string text)
             {
@@ -175,6 +177,11 @@ namespace Integrations.Cod
                             convertedParameters);
                         break;
                     case StaticHelpers.QueryType.COMMAND:
+                        payload = BuildPayload(_config.CommandPrefixes.RConCommand, convertedRConPassword,
+                            convertedParameters);
+                        break;
+                    case StaticHelpers.QueryType.COMMAND_RESPONSE:
+                        waitForResponse = true;
                         payload = BuildPayload(_config.CommandPrefixes.RConCommand, convertedRConPassword,
                             convertedParameters);
                         break;
@@ -235,6 +242,11 @@ namespace Integrations.Cod
                         ? retryTimeout
                         : overrideTimeout.Value;
 
+                    if (sendOnce)
+                    {
+                        maxTimeout = SendOnceTimeout;
+                    }
+
                     using var internalTokenSource = new CancellationTokenSource(maxTimeout);
                     using var chainedTokenSource =
                         CancellationTokenSource.CreateLinkedTokenSource(token, internalTokenSource.Token);
@@ -290,7 +302,7 @@ namespace Integrations.Cod
                             token.IsCancellationRequested);
                     }
 
-                    if (connectionState.ConnectionAttempts < _retryAttempts)
+                    if (!sendOnce && connectionState.ConnectionAttempts < _retryAttempts)
                     {
                         goto retrySend;
                     }
@@ -309,7 +321,7 @@ namespace Integrations.Cod
                 {
                     _log.LogDebug(ex, "RCon Exception");
 
-                    if (connectionState.ConnectionAttempts < _retryAttempts)
+                    if (!sendOnce && connectionState.ConnectionAttempts < _retryAttempts)
                     {
                         goto retrySend;
                     }

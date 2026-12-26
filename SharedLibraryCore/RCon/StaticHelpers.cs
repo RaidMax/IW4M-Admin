@@ -44,7 +44,15 @@ namespace SharedLibraryCore.RCon
             ///     get the full server command information
             ///     RCon password is required
             /// </summary>
-            COMMAND_STATUS
+            COMMAND_STATUS,
+
+            /// <summary>
+            ///     execute a command and wait for what it answers, also for games that usually do not wait.
+            ///     It is only sent once, so it suits commands that must not run twice.
+            ///     How long to wait is up to the caller's cancellation token, 10 seconds at most
+            ///     RCon password is required
+            /// </summary>
+            COMMAND_RESPONSE
         }
 
         /// <summary>

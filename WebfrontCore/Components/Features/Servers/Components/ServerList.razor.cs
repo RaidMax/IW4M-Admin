@@ -19,7 +19,7 @@ public partial class ServerList
             _lastGame = Game;
             try
             {
-                _servers = await DataService.GetServersAsync(Game);
+                _servers = await DataService.GetServerCardsAsync(Game);
             }
             catch (Exception ex)
             {

@@ -55,6 +55,7 @@ namespace IW4MAdmin.Plugins.Login.Commands
             if (success)
             {
                 _loginStates.AuthorizedClients[gameEvent.Origin.ClientId] = true;
+                gameEvent.Origin.SetAdditionalProperty(LoginStates.LoginKey, true);
             }
 
             _ = success ?

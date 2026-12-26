@@ -1,0 +1,57 @@
+@inherits ServerSelection
+
+@* The servers behind a network, on its server card. Renders nothing for ordinary servers. *@
+@if (Networks.Find(ServerId) is { } known)
+{
+    <div class="border-b border-line bg-surface/30 px-2 py-2 grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
+        @foreach (var server in known.Network.Servers)
+        {
+            var (clients, maxClients) = known.CountOn(server);
+            var monitored = known.MonitoredAs(server);
+
+            <div @key="server.Name" class="flex items-center gap-1 min-w-0 text-xs">
+                <button type="button" @onclick="() => Toggle(server)"
+                        aria-pressed="@(IsSelected(server) ? "true" : "false")"
+                        title="@Text.Loc("WEBFRONT_PLULOCITY_FILTER")"
+                        class="flex items-center gap-2 flex-1 min-w-0 h-7 px-2 rounded border text-left cursor-pointer transition-colors @(IsSelected(server) ? "bg-primary/10 border-primary" : "border-transparent hover:bg-surface-hover")">
+                    <span class="size-2 rounded-full shrink-0 @StatusColor(server)"></span>
+                    <span class="font-bold shrink-0 @(server.IsOnline ? "text-foreground" : "text-muted")">@server.Name</span>
+                    <span class="text-muted truncate flex-1 min-w-0">@Networks.Describe(known.Host, server)</span>
+                    @if (Status(server) is { } status)
+                    {
+                        <span class="text-muted italic shrink-0">@status</span>
+                    }
+                    @if (!known.IsMonitored(server))
+                    {
+                        <span class="text-warning shrink-0" title="@Text.Loc("WEBFRONT_PLULOCITY_UNMONITORED_DESC")">@Text.Loc("WEBFRONT_PLULOCITY_UNMONITORED")</span>
+                    }
+                    <span class="font-mono text-subtle shrink-0">@clients/@maxClients</span>
+                </button>
+                @if (monitored is not null)
+                {
+                    @* what other plugins show for a server, such as its zombie round *@
+                    <PluginRenderSlot Slot="RenderSlots.ServerCardZombie" Params="@CardOf(monitored)"/>
+                    <a href="/scoreboard/@monitored.Id" class="@ButtonClass" title="@Text.Loc("WEBFRONT_TITLE_SCOREBOARD")"
+                       aria-label="@($"{Text.Loc("WEBFRONT_TITLE_SCOREBOARD")}: {server.Name}")">
+                        <i class="ph-bold ph-list text-xs"></i>
+                    </a>
+                    <a href="/stats/top?serverId=@monitored.Id" class="@ButtonClass" title="@Text.Loc("WEBFRONT_PLULOCITY_STATS")"
+                       aria-label="@($"{Text.Loc("WEBFRONT_PLULOCITY_STATS")}: {server.Name}")">
+                        <i class="ph-bold ph-chart-bar text-xs"></i>
+                    </a>
+                }
+                @if (known.Network.CanMessage)
+                {
+                    <AuthorizeView Policy="Permissions.ChatMessage.Write">
+                        <button type="button" @onclick="() => OpenMessage(known, server)" disabled="@(!server.IsOnline)"
+                                class="@ButtonClass"
+                                title="@Text.Loc("WEBFRONT_ACTION_LABEL_SUBMIT_MESSAGE")"
+                                aria-label="@($"{Text.Loc("WEBFRONT_ACTION_LABEL_SUBMIT_MESSAGE")}: {server.Name}")">
+                            <i class="ph-bold ph-chat-circle-text text-xs"></i>
+                        </button>
+                    </AuthorizeView>
+                }
+            </div>
+        }
+    </div>
+}

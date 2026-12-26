@@ -13,6 +13,10 @@ namespace SharedLibraryCore.Dtos
         public int Port { get; set; }
         public string Map { get; set; }
         public string GameType { get; set; }
+
+        /// <summary>Shown in place of the map and gametype, if a plugin has something more fitting</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string DisplayMap { get; set; }
         public int ClientCount { get; set; }
         public int MaxClients { get; set; }
         public int PrivateClientSlots { get; set; }
@@ -25,6 +29,12 @@ namespace SharedLibraryCore.Dtos
         public string ConnectProtocolUrl { get; set; }
         public string IPAddress { get; set; }
         public string ExternalIPAddress { get; set; }
+
+        /// <summary>
+        /// Port players connect to. Differs from <see cref="Port"/> for a server that is monitored at another one,
+        /// and is null if it is not known. There is no <see cref="ConnectProtocolUrl"/> then.
+        /// </summary>
+        public int? ExternalPort { get; set; }
         public bool IsPasswordProtected { get; set; }
         public string? ResolvedExternalIPAddress { get; set; }
         public string Endpoint => $"{IPAddress}:{Port}";

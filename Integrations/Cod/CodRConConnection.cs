@@ -35,6 +35,7 @@ namespace Integrations.Cod
         private readonly ILogger _log;
         private readonly Encoding _gameEncoding;
         private readonly int _retryAttempts;
+        private static readonly TimeSpan SendOnceTimeout = TimeSpan.FromSeconds(10);
 
         private static readonly Server.Game[] RconDelayGames =
             [Server.Game.IW3, Server.Game.T4, Server.Game.T5, Server.Game.T6, Server.Game.S2];
@@ -151,6 +152,7 @@ namespace Integrations.Cod
 
             byte[] payload = null;
             var waitForResponse = _config.WaitForResponse;
+            var sendOnce = type == StaticHelpers.QueryType.COMMAND_RESPONSE;
 
             string ConvertEncoding(string text)
             {
@@ -175,6 +177,11 @@ namespace Integrations.Cod
                             convertedParameters);
                         break;
                     case StaticHelpers.QueryType.COMMAND:
+                        payload = BuildPayload(_config.CommandPrefixes.RConCommand, convertedRConPassword,
+                            convertedParameters);
+                        break;
+                    case StaticHelpers.QueryType.COMMAND_RESPONSE:
+                        waitForResponse = true;
                         payload = BuildPayload(_config.CommandPrefixes.RConCommand, convertedRConPassword,
                             convertedParameters);
                         break;
@@ -235,6 +242,11 @@ namespace Integrations.Cod
                         ? retryTimeout
                         : overrideTimeout.Value;
 
+                    if (sendOnce)
+                    {
+                        maxTimeout = SendOnceTimeout;
+                    }
+
                     using var internalTokenSource = new CancellationTokenSource(maxTimeout);
                     using var chainedTokenSource =
                         CancellationTokenSource.CreateLinkedTokenSource(token, internalTokenSource.Token);
@@ -290,7 +302,7 @@ namespace Integrations.Cod
                             token.IsCancellationRequested);
                     }
 
-                    if (connectionState.ConnectionAttempts < _retryAttempts)
+                    if (!sendOnce && connectionState.ConnectionAttempts < _retryAttempts)
                     {
                         goto retrySend;
                     }
@@ -309,7 +321,7 @@ namespace Integrations.Cod
                 {
                     _log.LogDebug(ex, "RCon Exception");
 
-                    if (connectionState.ConnectionAttempts < _retryAttempts)
+                    if (!sendOnce && connectionState.ConnectionAttempts < _retryAttempts)
                     {
                         goto retrySend;
                     }
@@ -506,7 +518,7 @@ namespace Integrations.Cod
             // when there's no header it'll likely fail anyway so we'll keep the original order
             if (headerIndex == -1)
             {
-                return string.Join("", segmentStrings.Select(s => s.Replace(_config.CommandPrefixes.RConResponse, "")));
+                return string.Join("", segmentStrings.Select(s => StripResponseHeader(s)));
             }
 
             var reassembledSegments = new List<string>();
@@ -530,11 +542,11 @@ namespace Integrations.Cod
 
                     if (currentSegment.EndsWith("\n\n") && lastSegment == null)
                     {
-                        lastSegment = currentSegment.Replace(_config.CommandPrefixes.RConResponse, "");
+                        lastSegment = StripResponseHeader(currentSegment);
                     }
                     else
                     {
-                        middleSegments.Add(currentSegment.Replace(_config.CommandPrefixes.RConResponse, ""));
+                        middleSegments.Add(StripResponseHeader(currentSegment));
                     }
                 }
 
@@ -551,11 +563,17 @@ namespace Integrations.Cod
                 // other game (default) behavior
                 reassembledSegments.Add(segmentStrings[headerIndex]);
                 reassembledSegments.AddRange(segmentStrings.Where((_, i) => i != headerIndex)
-                    .Select(t => t.Replace(_config.CommandPrefixes.RConResponse, "")));
+                    .Select(t => StripResponseHeader(t)));
             }
 
             return string.Join("", reassembledSegments);
         }
+
+        /// <summary>
+        /// The header is a pattern, which for BOIII and TeknoMW3 is not the same as its text
+        /// </summary>
+        private string StripResponseHeader(string message) =>
+            Regex.Replace(message, _config.CommandPrefixes.RConResponse, "");
 
         /// <summary>
         /// Recombines multiple game messages into one
@@ -575,7 +593,7 @@ namespace Integrations.Cod
                 var message = _gameEncoding.GetString(payload[i]).TrimEnd('\n') + '\n';
                 if (i > 0)
                 {
-                    message = message.Replace(_config.CommandPrefixes.RConResponse, "");
+                    message = StripResponseHeader(message);
                 }
 
                 builder.Append(message);

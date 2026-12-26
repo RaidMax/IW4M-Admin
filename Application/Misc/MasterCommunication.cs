@@ -149,9 +149,9 @@ namespace IW4MAdmin.Application.Misc
                                 MaxClientNum = s.MaxClients,
                                 Id = s.EndPoint,
                                 HasValidConnection = !s.Throttled && !s.IsErrorState,
-                                Port = (short)s.ListenPort,
-                                IPAddress = s.ListenAddress,
-                                ResolvedExternalIPAddress = s.ResolvedIpEndPoint.Address.IsInternal() ? _manager.ExternalIPAddress : null
+                                Port = (short)(s.JoinPort ?? s.ListenPort),
+                                IPAddress = s.JoinAddress?.Address ?? s.ListenAddress,
+                                ResolvedExternalIPAddress = s.JoinAddress?.Address is null && s.ResolvedIpEndPoint.Address.IsInternal() ? _manager.ExternalIPAddress : null
                             }).ToList(),
                 WebfrontUrl = _appConfig.WebfrontUrl
             };

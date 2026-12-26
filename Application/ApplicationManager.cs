@@ -1038,7 +1038,8 @@ namespace IW4MAdmin.Application
         }
 
         public EFClient FindActiveClient(EFClient client) => client.ClientNumber < 0 ?
-                GetActiveClients()
+                // someone who changes servers can still be on the one they left
+                GetActiveClients().OrderByDescending(c => c.ConnectionTime)
                     .FirstOrDefault(c => c.NetworkId == client.NetworkId && c.GameName == client.GameName) ?? client :
                 client;
 

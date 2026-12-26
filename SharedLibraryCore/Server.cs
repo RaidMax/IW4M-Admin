@@ -139,6 +139,22 @@ namespace SharedLibraryCore
         /// </summary>
         public int? ZombieRoundNumber { get; set; }
 
+        /// <summary>
+        /// What to show people in place of the map and gametype, for a server where those say nothing.
+        /// Set by plugins. Null shows the map and gametype.
+        /// </summary>
+        public string DisplayMap { get; set; }
+
+        /// <summary>
+        /// Where players connect, if that is not where the server is monitored. Set by plugins. Null means it is the same.
+        /// </summary>
+        public ServerJoinAddress JoinAddress { get; set; }
+
+        /// <summary>
+        /// Port players connect to, or null if it is not known
+        /// </summary>
+        public int? JoinPort => JoinAddress is null ? ListenPort : JoinAddress.Port;
+
         public int ClientNum
         {
             get { return IsErrorState ? 0 : Clients.Count(p => p != null && (Utilities.IsDevelopment || !p.IsBot)); }

@@ -1,0 +1,44 @@
+using IW4MAdmin.Plugins.Plulocity.Components;
+using Microsoft.Extensions.DependencyInjection;
+using SharedLibraryCore;
+using SharedLibraryCore.Interfaces;
+using SharedLibraryCore.Interfaces.Events;
+using WebCommon.Services;
+
+namespace IW4MAdmin.Plugins.Plulocity;
+
+/// <summary>
+/// Shows the servers behind a Plulocity proxy, which passes for one server, and moves players between them
+/// </summary>
+public class Plugin : IPluginV2
+{
+    public string Name => "Plulocity";
+    public string Version => Utilities.GetVersionAsString();
+    public string Author => "Amos";
+
+    public Plugin(NetworkService networks, NetworkGroups groups)
+    {
+        IManagementEventSubscriptions.Load += groups.OnLoad;
+        IManagementEventSubscriptions.Unload += groups.OnUnload;
+        IManagementEventSubscriptions.ClientStateDisposed += groups.OnClientLeft;
+        IGameServerEventSubscriptions.ServerStatusReceived += networks.OnStatusReceived;
+        IGameServerEventSubscriptions.MonitoringStopped += networks.OnMonitoringStopped;
+    }
+
+    public static void RegisterDependencies(IServiceCollection serviceCollection)
+    {
+        serviceCollection.AddConfiguration("PlulocityPluginSettings", new PlulocityConfiguration());
+        serviceCollection.AddSingleton<NetworkService>();
+        serviceCollection.AddSingleton<NetworkGroups>();
+        serviceCollection.AddSingleton<IServerGroupProvider>(services => services.GetRequiredService<NetworkGroups>());
+        serviceCollection.AddSingleton<IClientMoveDetector>(services => services.GetRequiredService<NetworkGroups>());
+        serviceCollection.AddSingleton<IRenderSlotProvider>(
+            new SlotProvider(RenderSlots.ServerCardDetails.Name, typeof(NetworkServers)));
+        serviceCollection.AddSingleton<IRenderSlotProvider>(
+            new SlotProvider(RenderSlots.ScoreboardDetails.Name, typeof(ScoreboardServers)));
+        serviceCollection.AddSingleton<IRenderSlotProvider>(
+            new SlotProvider(RenderSlots.ServerPlayer.Name, typeof(PlayerServer)));
+    }
+
+    private sealed record SlotProvider(string SlotName, Type ComponentType, int Order = 0) : IRenderSlotProvider;
+}

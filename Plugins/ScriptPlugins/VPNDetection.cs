@@ -279,13 +279,20 @@ public class VpnDetectionPlugin : IPluginV2
 
     private Task OnClientAuthorized(ClientStateAuthorizeEvent clientEvent, CancellationToken token)
     {
-        if (clientEvent.Client.IsBot || !_config.Enabled)
+        if (clientEvent.Client.IsBot || !_config.Enabled || IsAlreadyChecked(clientEvent.Client))
         {
             return Task.CompletedTask;
         }
 
         return CheckForVpnAsync(clientEvent.Client, token);
     }
+
+    /// <summary>
+    /// Someone who was moved here was checked where they came from, if they were there long enough for the answer
+    /// </summary>
+    private static bool IsAlreadyChecked(EFClient client) =>
+        client.Move?.PreviousClient is { } previous && previous.IPAddress is not null &&
+        previous.IPAddress == client.IPAddress && DateTime.UtcNow - previous.ConnectionTime > TimeSpan.FromMinutes(1);
 
     private async Task CheckForVpnAsync(EFClient origin, CancellationToken token)
     {

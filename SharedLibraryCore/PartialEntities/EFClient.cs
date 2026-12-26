@@ -9,6 +9,7 @@ using Data.Models;
 using Microsoft.Extensions.Logging;
 using Serilog.Context;
 using SharedLibraryCore.Events.Management;
+using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Localization;
 
 namespace SharedLibraryCore.Database.Models
@@ -101,6 +102,12 @@ namespace SharedLibraryCore.Database.Models
                 : (int)(DateTime.UtcNow - ConnectionTime).TotalSeconds;
 
         [NotMapped] public Server CurrentServer { get; set; }
+
+        /// <summary>
+        /// Set if they were moved here from another server, which is no new visit: there is no need to welcome them,
+        /// or to check again what their last server already did. Null if they connected by themself.
+        /// </summary>
+        [NotMapped] public ClientMove Move { get; set; }
 
         [NotMapped] public int Score { get; set; }
 

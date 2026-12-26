@@ -143,6 +143,7 @@ namespace IW4MAdmin
             client.State = ClientState.Connecting;
 
             Clients[client.ClientNumber] = client;
+            client.Move = await DetectMove(client);
             
             ServerLogger.LogDebug("End PreConnect for {client}", client.ToString());
             var e = new GameEvent
@@ -159,6 +160,44 @@ namespace IW4MAdmin
                 Source = this,
             });
             return client;
+        }
+
+        private static readonly TimeSpan MoveDetectionTimeout = TimeSpan.FromSeconds(3);
+
+        private async Task<ClientMove> DetectMove(EFClient client)
+        {
+            if (client.IsBot)
+            {
+                return null;
+            }
+
+            foreach (var detector in _serviceProvider.GetServices<IClientMoveDetector>())
+            {
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Manager.CancellationToken);
+                    timeout.CancelAfter(MoveDetectionTimeout);
+
+                    if (await detector.DetectMoveAsync(client, timeout.Token) is { } move)
+                    {
+                        ServerLogger.LogInformation("{Client} was moved here from {Server}", client.ToString(), move.From);
+
+                        // enough to know that they had been moved there too, or each move would hold on to all before
+                        if (move.PreviousClient is { Move: not null } previous)
+                        {
+                            previous.Move = previous.Move with { PreviousClient = null };
+                        }
+
+                        return move;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ServerLogger.LogWarning(ex, "Could not find out if {Client} was moved here", client.ToString());
+                }
+            }
+
+            return null;
         }
 
         public override async Task OnClientDisconnected(EFClient client)
@@ -459,7 +498,11 @@ namespace IW4MAdmin
                         }
                                  
                         // before OnJoin, which saves the client
-                        E.Origin.Connections += 1;
+                        if (E.Origin.Move is null)
+                        {
+                            E.Origin.Connections += 1;
+                        }
+
                         await E.Origin.OnJoin(E.Origin.IPAddress, Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking);
                         E.Origin.State = ClientState.Connected;
 
@@ -471,7 +514,7 @@ namespace IW4MAdmin
                             var messageCount = await context.InboxMessages
                                 .CountAsync(msg => msg.DestinationClientId == E.Origin.ClientId && !msg.IsDelivered);
       
-                            if (messageCount > 0)
+                            if (messageCount > 0 && E.Origin.Move is null)
                             {
                                 E.Origin.Tell(_translationLookup["SERVER_JOIN_OFFLINE_MESSAGES"]);
                             }

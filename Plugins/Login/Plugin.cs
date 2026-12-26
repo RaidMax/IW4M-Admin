@@ -1,4 +1,5 @@
-﻿using System.Threading;
+﻿using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using IW4MAdmin.Plugins.Login.Commands;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,6 +19,7 @@ public class Plugin : IPluginV2
     public string Author => "RaidMax";
     
     private readonly LoginStates _loginStates;
+    private IManager _manager;
 
     public Plugin(LoginConfiguration configuration, LoginStates loginStates)
     {
@@ -31,7 +33,15 @@ public class Plugin : IPluginV2
         IManagementEventSubscriptions.ClientStateInitialized += OnClientStateInitialized;
         IManagementEventSubscriptions.ClientStateDisposed += (clientEvent, token) =>
         {
-            _loginStates.AuthorizedClients.TryRemove(clientEvent.Client.ClientId, out _);
+            // a move can be seen on the new server before the old one, and the login goes along
+            var isMoved = _manager?.GetActiveClients().Any(client => client.ClientId == clientEvent.Client.ClientId &&
+                !ReferenceEquals(client, clientEvent.Client) && client.Move is not null) ?? false;
+
+            if (!isMoved)
+            {
+                _loginStates.AuthorizedClients.TryRemove(clientEvent.Client.ClientId, out _);
+            }
+
             return Task.CompletedTask;
         };
     }
@@ -44,14 +54,26 @@ public class Plugin : IPluginV2
 
     private Task OnClientStateInitialized(ClientStateInitializeEvent clientEvent, CancellationToken token)
     {
-        _loginStates.AuthorizedClients.TryAdd(clientEvent.Client.ClientId, false);
-        clientEvent.Client.SetAdditionalProperty(LoginStates.LoginKey, false);
+        var client = clientEvent.Client;
+
+        if (client.Move?.PreviousClient is { } previous && previous.ClientId == client.ClientId)
+        {
+            var isLoggedIn = previous.GetAdditionalProperty<bool>(LoginStates.LoginKey);
+            _loginStates.AuthorizedClients[client.ClientId] = isLoggedIn;
+            client.SetAdditionalProperty(LoginStates.LoginKey, isLoggedIn);
+            return Task.CompletedTask;
+        }
+
+        _loginStates.AuthorizedClients.TryAdd(client.ClientId, false);
+        client.SetAdditionalProperty(LoginStates.LoginKey, false);
 
         return Task.CompletedTask;
     }
 
     private Task OnLoad(IManager manager, CancellationToken token)
     {
+        _manager = manager;
+
         manager.CommandInterceptors.Add(gameEvent =>
         {
             if (gameEvent.Type != GameEvent.EventType.Command || gameEvent.Extra is null || gameEvent.IsRemote)

@@ -1313,7 +1313,8 @@ namespace SharedLibraryCore
 
             var serverConfig = appConfig.Servers?
                 .FirstOrDefault(configServer =>
-                    configServer.IPAddress == server.ListenAddress && configServer.Port == server.ListenPort);
+                    configServer.IPAddress == server.ListenAddress && configServer.Port == server.ListenPort)
+                ?? server.ServerConfig; // of one that a plugin added
 
             var allRules = appConfig.GlobalRules?.ToList() ?? new List<string>();
             if (serverConfig?.Rules != null)

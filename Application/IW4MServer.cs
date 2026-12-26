@@ -109,10 +109,12 @@ namespace IW4MAdmin
             ServerLogger.LogDebug("Client slot #{clientNumber} now reserved", clientFromLog.ClientNumber);
 
             var client = await Manager.GetClientService().GetUnique(clientFromLog.NetworkId, GameName);
+            var foundClient = true;
 
             // first time client is connecting to server
             if (client == null)
             {
+                foundClient = false;
                 ServerLogger.LogDebug("Client {client} first time connecting", clientFromLog.ToString());
                 clientFromLog.CurrentServer = this;
                 client = await Manager.GetClientService().Create(clientFromLog);
@@ -120,12 +122,16 @@ namespace IW4MAdmin
 
             client.CopyAdditionalProperties(clientFromLog);
 
-            // this is only a temporary version until the IPAddress is transmitted
-            client.CurrentAlias = new EFAlias()
+            if (foundClient)
             {
-                Name = clientFromLog.Name,
-                IPAddress = clientFromLog.IPAddress
-            };
+                client.CurrentAlias = new EFAlias
+                {
+                    AliasId = client.CurrentAliasId,
+                    LinkId = client.AliasLinkId,
+                    Name = clientFromLog.Name,
+                    IPAddress = clientFromLog.IPAddress
+                };
+            }
 
             // Do the player specific stuff
             client.ClientNumber = clientFromLog.ClientNumber;
@@ -436,10 +442,7 @@ namespace IW4MAdmin
                 {
                     if (E.Origin.State != ClientState.Connected)
                     {
-                        E.Origin.State = ClientState.Connected;
-                        E.Origin.Connections += 1;
-
-                        ChatHistory.Add(new ChatInfo()
+                        ChatHistory.Add(new ChatInfo
                         {
                             ClientId = E.Origin.ClientId,
                             Name = E.Origin.Name,
@@ -454,6 +457,11 @@ namespace IW4MAdmin
                         {
                             E.Origin.Tag = clientTag.Value;
                         }
+                                 
+                        // before OnJoin, which saves the client
+                        E.Origin.Connections += 1;
+                        await E.Origin.OnJoin(E.Origin.IPAddress, Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking);
+                        E.Origin.State = ClientState.Connected;
 
                         try
                         {
@@ -473,8 +481,6 @@ namespace IW4MAdmin
                             ServerLogger.LogError(ex, "Could not get offline message count for {Client}", E.Origin.ToString());
                             throw;
                         }
-                        
-                        await E.Origin.OnJoin(E.Origin.IPAddress, Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking);
                     }
                 }
 
@@ -896,11 +902,45 @@ namespace IW4MAdmin
             }
         }
 
+        /// <summary>The address the server says it has (<c>net_ip</c>), which can differ from the configured one.</summary>
+        private string _reportedAddress;
+
+        /// <summary>
+        /// Where older versions stored this server: under the address it reports instead of the one in the
+        /// configuration. Null when that says nothing, or another server could be the one stored there.
+        /// </summary>
+        private string GetPreviousEndPoint()
+        {
+            if (!IPAddress.TryParse(_reportedAddress, out var address) || address.Equals(IPAddress.Any))
+            {
+                return null;
+            }
+
+            var endPoint = $"{_reportedAddress}:{ListenPort}";
+            var isConfigured = _appConfig.Servers?.Any(server => $"{server.IPAddress}:{server.Port}" == endPoint) ?? false;
+            var isShared = Manager.GetServers().OfType<IW4MServer>().Any(server => server.Id != Id &&
+                $"{server._reportedAddress}:{server.ListenPort}" == endPoint);
+
+            return isConfigured || isShared ? null : endPoint;
+        }
+
+        private static readonly SemaphoreSlim PerformanceBucketLock = new(1, 1);
+
         public async Task EnsureServerAdded()
         {
             var gameServer = await _serverCache
                 .FirstAsync(server => server.EndPoint == Id);
-            
+
+            var previousEndPoint = gameServer is null ? GetPreviousEndPoint() : null;
+
+            if (previousEndPoint is not null)
+            {
+                gameServer = await _serverCache.FirstAsync(server => server.EndPoint == previousEndPoint &&
+                    (server.GameName is null || server.GameName == GameCode));
+            }
+
+            var isMoved = gameServer is not null && gameServer.EndPoint != Id;
+
             if (gameServer == null)
             {
                 gameServer = new EFServer
@@ -920,6 +960,14 @@ namespace IW4MAdmin
 
             context.Servers.Attach(gameServer);
 
+            if (isMoved)
+            {
+                ServerLogger.LogInformation("Server {Id} was stored as {PreviousEndPoint}, keeping its entry and history",
+                    Id, previousEndPoint);
+                gameServer.EndPoint = Id;
+                context.Entry(gameServer).Property(property => property.EndPoint).IsModified = true;
+            }
+
             // we want to set the gamename up if it's never been set, or it changed
             if (!gameServer.GameName.HasValue || gameServer.GameName.Value != GameCode)
             {
@@ -931,6 +979,33 @@ namespace IW4MAdmin
             {
                 gameServer.HostName = ServerName;
                 context.Entry(gameServer).Property(property => property.HostName).IsModified = true;
+            }
+
+            var normalizedPerformanceCode = PerformanceCode?.ToLowerInvariant();
+            if (gameServer.PerformanceBucket?.Code != normalizedPerformanceCode && !string.IsNullOrEmpty(normalizedPerformanceCode))
+            {
+                // Servers start in parallel and often share a bucket.
+                await PerformanceBucketLock.WaitAsync();
+                try
+                {
+                    var bucket = await context.Set<Data.Models.Client.Stats.EFPerformanceBucket>()
+                        .FirstOrDefaultAsync(b => b.Code == normalizedPerformanceCode);
+
+                    if (bucket == null)
+                    {
+                        bucket = new Data.Models.Client.Stats.EFPerformanceBucket { Code = normalizedPerformanceCode };
+                        context.Add(bucket);
+                        await context.SaveChangesAsync();
+                    }
+
+                    gameServer.PerformanceBucketId = bucket.PerformanceBucketId;
+                }
+                finally
+                {
+                    PerformanceBucketLock.Release();
+                }
+
+                context.Entry(gameServer).Property(p => p.PerformanceBucketId).IsModified = true;
             }
 
             if (gameServer.IsPasswordProtected != !string.IsNullOrEmpty(GamePassword))
@@ -1013,6 +1088,7 @@ namespace IW4MAdmin
                 polledClients = polledClients.Where(c => !c.IsBot);
             }
             var disconnectingClients = currentClients.Except(polledClients);
+            LogPlayersNeverListed(disconnectingClients, statusResponse.RawResponse);
             var connectingClients = polledClients.Except(currentClients);
             var updatedClients = polledClients.Except(connectingClients).Except(disconnectingClients);
 
@@ -1033,6 +1109,22 @@ namespace IW4MAdmin
         }
 
         
+        /// <summary>
+        /// A player the game log let in, but who is removed before status ever gave their address, may still be
+        /// playing. Only the reply itself can tell why, so log what it has in their slot.
+        /// </summary>
+        private void LogPlayersNeverListed(IEnumerable<EFClient> disconnectingClients, string[] statusLines)
+        {
+            foreach (var client in disconnectingClients.Where(client => !client.IsBot && client.IPAddress is null))
+            {
+                var slot = client.ClientNumber.ToString();
+                var listed = (statusLines ?? []).Select(line => line.Trim())
+                    .Where(line => line.Split(' ', 2)[0] == slot).ToList();
+                ServerLogger.LogWarning("Removing {Client}, who status never recognised. It has this in their slot: {StatusLine}",
+                    client.ToString(), listed.Count > 0 ? string.Join(" | ", listed) : "nothing");
+            }
+        }
+
         public override async Task<long> GetIdForServer(Server server = null)
         {
             server ??= this;
@@ -1410,6 +1502,7 @@ namespace IW4MAdmin
             RconParser ??= Manager.AdditionalRConParsers[0];
             EventParser ??= Manager.AdditionalEventParsers[0];
 
+            RemoteConnection?.Dispose();
             RemoteConnection = RConConnectionFactory.CreateConnection(ResolvedIpEndPoint, Password, RconParser.RConEngine);
             RemoteConnection.SetConfiguration(RconParser);
 
@@ -1490,6 +1583,7 @@ namespace IW4MAdmin
 
             if (gameMaps != null)
             {
+                Maps.Clear(); // this runs again when a server was offline the first time
                 Maps.AddRange(gameMaps.Maps);
             }
 
@@ -1498,7 +1592,8 @@ namespace IW4MAdmin
             MaxClients = maxplayers;
             FSGame = game.Value;
             Gametype = gametype;
-            IP = ip.Value is "localhost" or "0.0.0.0" ? ServerConfig.IPAddress : ip.Value ?? ServerConfig.IPAddress;
+            IP = ServerConfig.IPAddress;
+            _reportedAddress = ip.Value;
             GamePassword = gamePassword.Value;
             PrivateClientSlots = privateClients.Value;
             

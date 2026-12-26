@@ -126,7 +126,7 @@ public static class PluginApiCompatibility
         Console.WriteLine(
             $"[Plugin] {Utilities.CurrentLocalization.LocalizationIndex["PLUGIN_IMPORTER_NEWER_API"].FormatExt(pluginName)}");
         Utilities.DefaultLogger?.LogWarning(
-            "{Plugin} could not be fully loaded because it targets a newer IW4MAdmin API than this instance provides",
+            "{Plugin} could not be fully loaded because it was built for a different IW4MAdmin version (a type or method it uses is missing here)",
             pluginName);
     }
 }

@@ -104,8 +104,10 @@ namespace SharedLibraryCore.Database.Models
 
         [NotMapped] public int Score { get; set; }
 
+        /// <summary>Some games number their bots from -256 up, one for each slot. -1 is the world, not a bot.</summary>
         [NotMapped]
-        public bool IsBot => NetworkId == Name.GenerateGuidFromString() ||
+        public bool IsBot => NetworkId is >= -256 and < Utilities.WORLD_ID ||
+                             NetworkId == Name.GenerateGuidFromString() ||
                              IPAddressString == System.Net.IPAddress.Broadcast.ToString() ||
                              IPAddressString == "unknown";
 

@@ -9,9 +9,9 @@ COPY Localization/ /app_defaults/Localization/
 
 COPY . .
 
-RUN chmod +x entrypoint.sh
+RUN chmod +x entrypoint.sh healthcheck.sh
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
-  CMD test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:1624/api/information/stats)" = "200"
+  CMD ["./healthcheck.sh"]
 
 ENTRYPOINT ["./entrypoint.sh"]

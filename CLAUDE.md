@@ -10,10 +10,10 @@ IW4MAdmin is a game server administration tool for Call of Duty dedicated server
 
 ```bash
 # Restore packages
-dotnet restore IW4MAdmin.sln
+dotnet restore IW4MAdmin.slnx
 
 # Build the full solution (Debug)
-dotnet build IW4MAdmin.sln
+dotnet build IW4MAdmin.slnx
 
 # Build the main application
 dotnet build Application/Application.csproj
@@ -43,16 +43,46 @@ The web frontend requires additional steps beyond `dotnet build`:
 
 ## Tests
 
-Tests are in `Tests/ApplicationTests/` but are **not** included in the solution file. They use NUnit with FakeItEasy/Moq and FluentAssertions. Test fixtures and mock data are in `Tests/ApplicationTests/Fixtures/` and `Tests/ApplicationTests/Mocks/`.
+Test projects live under `Tests/`:
+- `Tests/ZombieStats.Tests` (xUnit, in `IW4MAdmin.slnx`, run in CI): `dotnet test Tests/ZombieStats.Tests/ZombieStats.Tests.csproj -c Prerelease`
+- `Tests/Security.Tests` (xUnit, deliberately not in the solution): `dotnet test Tests/Security.Tests/Security.Tests.csproj -c Prerelease`
+- `Tests/RegressionTests` (console harness, in the solution)
+- `Tests/ApplicationTests` (NUnit sources with no project file, so they can't be built or run)
 
 ## Database & Migrations
 
-EF Core 9.0 with three supported providers (each has its own migration context in `Data/MigrationContext/`):
+EF Core 10.0 with three supported providers (each has its own migration context in `Data/MigrationContext/`):
 - **SQLite** — default, `SqliteDatabaseContext`
 - **PostgreSQL** — `PostgresqlDatabaseContext` (via Npgsql)
-- **MySQL** — `MySqlDatabaseContext` (via Pomelo)
+- **MySQL** — `MySqlDatabaseContext` (via Microting)
 
 Migrations live in `Data/Migrations/{Sqlite,Postgresql,MySql}/`. When adding a migration, you must add it for each provider using the corresponding context class.
+
+### Generating Migrations
+
+The `MigrationContext` classes require `ASPNETCORE_ENVIRONMENT=Migration` to enable their parameterless constructors. Use the `Data` project as both the project and startup project (not `Application`, which has a PreBuild script that fails under `dotnet ef`).
+
+```bash
+# SQLite
+ASPNETCORE_ENVIRONMENT=Migration dotnet ef migrations add <MigrationName> \
+  -p Data/Data.csproj -s Data/Data.csproj \
+  -c Data.MigrationContext.SqliteDatabaseContext \
+  -o Migrations/Sqlite --configuration Release
+
+# PostgreSQL
+ASPNETCORE_ENVIRONMENT=Migration dotnet ef migrations add <MigrationName> \
+  -p Data/Data.csproj -s Data/Data.csproj \
+  -c Data.MigrationContext.PostgresqlDatabaseContext \
+  -o Migrations/Postgresql --configuration Release
+
+# MySQL (requires a live MySQL server for ServerVersion.AutoDetect —
+# if unavailable, temporarily replace AutoDetect in MySqlDatabaseContext.cs
+# with: new MySqlServerVersion(new Version(8, 0, 35)), then revert after)
+ASPNETCORE_ENVIRONMENT=Migration dotnet ef migrations add <MigrationName> \
+  -p Data/Data.csproj -s Data/Data.csproj \
+  -c Data.MigrationContext.MySqlDatabaseContext \
+  -o Migrations/MySql --configuration Release
+```
 
 ## Architecture
 
@@ -78,13 +108,13 @@ Application (entry point, console host)
 **Plugin System — two generations**:
 - **IPluginV2** (modern): Registers DI dependencies via `RegisterDependencies(IServiceCollection)`, subscribes to events. Used by Stats, Mute, etc.
 - **IPlugin** (legacy): Older interface, still supported.
-- **Script plugins**: JavaScript (via Jint engine) and C# scripts in `Plugins/ScriptPlugins/`. These are the game-specific parser plugins (e.g., `ParserIW4x.js`, `ParserPlutoniumT6.js`).
+- **Script plugins**: C# scripts in `Plugins/ScriptPlugins/`, mainly the game-specific parsers (e.g., `ParserIW4x.cs`, `ParserPlutoniumT6.cs`). The Application project still references the Jint engine.
 
 Plugin DLLs are loaded dynamically at runtime by `Application/Plugin/PluginImporter.cs`.
 
 **Command System**: Commands extend `SharedLibraryCore.Command`. Built-in commands in `Application/Commands/` and `SharedLibraryCore/Commands/`. Commands are permission-gated by `EFClient.Permission` level.
 
-**Web Layer**: ASP.NET Core with Blazor Server. Components in `WebfrontCore/Components/`. REST API controllers in `WebfrontCore/Controllers/API/`. Auth uses cookies + JWT + optional TOTP 2FA. Real-time updates via SignalR.
+**Web Layer**: ASP.NET Core with Blazor Server. Components in `WebfrontCore/Components/`. REST API controllers in `WebfrontCore/Controllers/API/`. Auth uses cookies with optional TOTP 2FA. Real-time updates via SignalR.
 
 **RCon Communication**: Game servers are controlled via Remote Console (RCon) protocol. Parsers in `Application/RConParsers/` handle game-specific response formats. `Integrations.Cod` implements the CoD-specific RCon wire protocol.
 

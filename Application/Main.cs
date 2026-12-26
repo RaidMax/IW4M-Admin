@@ -12,14 +12,17 @@ using SharedLibraryCore.Dtos.Meta.Responses;
 using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
+using SharedLibraryCore.Plugins;
 using SharedLibraryCore.QueryHelper;
 using SharedLibraryCore.Repositories;
 using SharedLibraryCore.Services;
 using Stats.Dtos;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -201,13 +204,105 @@ namespace IW4MAdmin.Application
             Console.Error.WriteLine($"[FATAL] Unhandled exception: {exception}");
         }
 
+        // Rollup state for the benign Blazor circuit-teardown race (#62718): per-event detail is logged
+        // at Debug, and a periodic Information summary preserves a spike signal without per-event noise.
+        private static int _blazorTeardownFaultCount;
+        private static DateTime _lastTeardownSummaryUtc = DateTime.UtcNow;
+        private static readonly object TeardownSummaryLock = new();
+        private static readonly TimeSpan TeardownSummaryInterval = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// True when an unobserved task fault is the known-benign Blazor Server circuit-teardown race
+        /// (dotnet/aspnetcore#62718): a circuit aborted mid-render (tab refresh/close) so a disposed-scope
+        /// property injection or a null render-tree frame throws. Framework-caught, no functional impact.
+        /// Identified by every inner being ObjectDisposed/NullReference thrown by framework code (the two
+        /// known shapes: DI scope disposed during component property injection, and a null frame in
+        /// RenderTreeDiffBuilder) on a Blazor renderer stack. A fault thrown by plugin or host component
+        /// code also runs on the renderer's stack, so the throwing frame must itself be framework-owned.
+        /// </summary>
+        private static bool IsBlazorRenderTeardownNoise(AggregateException aggregate)
+        {
+            var inners = aggregate.Flatten().InnerExceptions;
+            return inners.Count > 0 && inners.All(ex =>
+                ex is ObjectDisposedException or NullReferenceException &&
+                (ex.StackTrace?.Contains("Microsoft.AspNetCore.Components", StringComparison.Ordinal) ?? false) &&
+                IsThrownByFrameworkCode(ex.StackTrace));
+        }
+
+        /// <summary>
+        /// True when the first stack frame outside the BCL (System.*, e.g. ObjectDisposedException.ThrowIf)
+        /// belongs to Microsoft.* framework code rather than plugin or host code.
+        /// </summary>
+        private static bool IsThrownByFrameworkCode(string stackTrace)
+        {
+            foreach (var line in stackTrace.Split('\n'))
+            {
+                var frame = line.Trim();
+
+                if (!frame.StartsWith("at ", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                frame = frame[3..];
+
+                if (frame.StartsWith("System.", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                return frame.StartsWith("Microsoft.", StringComparison.Ordinal);
+            }
+
+            return false;
+        }
+
         /// <summary>
         /// Handler for a faulted <see cref="Task"/> that was never awaited/observed. Since .NET Core
         /// these no longer terminate the process, so without this they vanish silently — usually a
         /// plugin fire-and-forget bug. We log it and mark it observed so the behaviour stays explicit.
+        /// The benign Blazor circuit-teardown race (#62718) is split off to Warning so it does not
+        /// masquerade as an error among genuine plugin faults.
         /// </summary>
         private static void OnUnobservedTaskException(object sender, UnobservedTaskExceptionEventArgs e)
         {
+            if (IsBlazorRenderTeardownNoise(e.Exception))
+            {
+                e.SetObserved();
+
+                // Per-event detail stays at Debug (silent in normal logs, full stack when Debug is on).
+                Utilities.DefaultLogger?.LogDebug(e.Exception,
+                    "Blazor circuit-teardown task fault (benign framework race #62718); marked observed");
+
+                // Periodic Information rollup so a sudden spike (a real regression thrashing circuits)
+                // is still visible without per-event noise. Flushed by the next fault past the window.
+                var count = 0;
+                var emit = false;
+                var window = TimeSpan.Zero;
+                lock (TeardownSummaryLock)
+                {
+                    _blazorTeardownFaultCount++;
+                    var now = DateTime.UtcNow;
+                    if (now - _lastTeardownSummaryUtc >= TeardownSummaryInterval)
+                    {
+                        count = _blazorTeardownFaultCount;
+                        window = now - _lastTeardownSummaryUtc;
+                        _blazorTeardownFaultCount = 0;
+                        _lastTeardownSummaryUtc = now;
+                        emit = true;
+                    }
+                }
+
+                if (emit)
+                {
+                    Utilities.DefaultLogger?.LogInformation(
+                        "Caught {Count} benign Blazor circuit-teardown faults (#62718) in the last {Minutes:F0}m; all marked observed",
+                        count, window.TotalMinutes);
+                }
+
+                return;
+            }
+
             Utilities.DefaultLogger?.LogError(e.Exception,
                 "Unobserved task exception (likely a plugin fire-and-forget that faulted); marking observed");
             e.SetObserved();
@@ -235,6 +330,7 @@ namespace IW4MAdmin.Application
                 ConfigurationMigration.CheckDirectories();
                 ConfigurationMigration.RemoveObsoletePlugins20210322();
                 ConfigurationMigration.MigrateJsToCsPlugins();
+                ConfigurationMigration.MigrateDllToBundlePlugins();
 
                 logger.LogDebug("Configuring services...");
 
@@ -299,6 +395,21 @@ namespace IW4MAdmin.Application
 
             if (_serverManager.IsRestartRequested)
             {
+                await _serverManager.WaitForRestartAsync();
+
+                lock (Lock)
+                {
+                    _isExiting = true; // already shut down, so leaving the process has nothing left to do
+                }
+
+                logger.LogInformation("Restarting");
+                ProcessRestart.TryRestart(logger);
+
+                lock (Lock)
+                {
+                    _isExiting = false;
+                }
+
                 goto restart;
             }
         }
@@ -441,13 +552,15 @@ namespace IW4MAdmin.Application
                 .AddSingleton(appConfig)
                 .AddSingleton(masterApi)
                 .AddSingleton<IRemoteAssemblyHandler, RemoteAssemblyHandler>()
+                .AddSingleton<IPluginBundleLoader>(_ => PluginBundleLoader.Shared)
                 .AddSingleton<IPluginImporter, PluginImporter>()
                 .BuildServiceProvider();
 
             var pluginImporter = pluginServiceProvider.GetRequiredService<IPluginImporter>();
 
-            // register the same importer instance the discovery pass runs on, so the .cs plugin host reuses the
-            // store subscription it already downloaded
+            // register the SAME importer instance the discovery pass runs on, so the web host — and the
+            // WebfrontCore startup that resolves it — get the importer that already holds the distilled
+            // plugin-assembly list (for registering plugin MVC parts + Blazor components) without a second pass.
             serviceCollection.AddSingleton<IPluginImporter>(pluginImporter);
 
             // we need to register the rest client with regular collection
@@ -465,11 +578,56 @@ namespace IW4MAdmin.Application
 
             // register the plugin implementations
             var (plugins, commands, configurations) = pluginImporter.DiscoverAssemblyPluginImplementations();
+            var rejectedAssemblies = RegisterPluginImplementations(serviceCollection, plugins, commands,
+                configurations, defaultLogger);
+
+            var scriptPlugins = pluginImporter.DiscoverScriptPlugins();
+
+            foreach (var scriptPlugin in scriptPlugins)
+            {
+                serviceCollection.AddSingleton(scriptPlugin.Item1, sp =>
+                    sp.GetRequiredService<IScriptPluginFactory>()
+                        .CreateScriptPlugin(scriptPlugin.Item1, scriptPlugin.Item2));
+            }
+
+            // register any eventable types
+            foreach (var assemblyType in typeof(Program).Assembly.GetTypes()
+                         .Where(asmType => typeof(IRegisterEvent).IsAssignableFrom(asmType))
+                         .Union(plugins.Select(pluginType => pluginType.Assembly).Distinct()
+                             .Where(assembly => !rejectedAssemblies.Contains(assembly))
+                             .SelectMany(PluginApiCompatibility.GetLoadableTypes)
+                             .Where(asmType => typeof(IRegisterEvent).IsAssignableFrom(asmType))))
+            {
+                var instance = Activator.CreateInstance(assemblyType) as IRegisterEvent;
+                serviceCollection.AddSingleton(instance);
+            }
+
+            return serviceCollection;
+        }
+
+        /// <summary>
+        /// registers the discovered plugin, command and configuration types. A plugin whose registration
+        /// fails is replaced by an inert placeholder, and its commands and configurations are left out
+        /// so services it never registered can't stop the host from starting.
+        /// </summary>
+        /// <returns>the assemblies of plugins that could not be registered</returns>
+        private static HashSet<Assembly> RegisterPluginImplementations(IServiceCollection serviceCollection,
+            IEnumerable<Type> plugins, IEnumerable<Type> commands, IEnumerable<Type> configurations,
+            ILogger defaultLogger)
+        {
+            // plugin assemblies whose registration failed: their commands, configurations and event
+            // types are left out too, since they depend on services the plugin never registered and
+            // would otherwise fail when the command list is first resolved, taking the host down
+            var rejectedAssemblies = new HashSet<Assembly>();
+
             foreach (var pluginType in plugins)
             {
                 var isV2 = pluginType.GetInterface(nameof(IPluginV2), false) != null;
 
                 defaultLogger.LogDebug("Registering plugin type {Name}", pluginType.FullName);
+
+                // registrations from here on belong to this plugin, so a failed registration can be undone
+                var registrationStart = serviceCollection.Count;
 
                 // Instantiate through a guarded factory: a plugin compiled against newer
                 // API can load fine here yet throw at construction (e.g. a ctor body call
@@ -501,13 +659,45 @@ namespace IW4MAdmin.Application
                 }
                 catch (Exception ex) when (PluginApiCompatibility.IsMissingApiException(ex))
                 {
-                    PluginApiCompatibility.NotifyNewerApiRequired(pluginType.Assembly);
+                    PluginApiCompatibility.NotifyNewerApiRequired(pluginType.Assembly,
+                        pluginType.Assembly.GetName().Name);
+                    RejectPlugin(pluginType, isV2, registrationStart);
                 }
                 catch (Exception ex)
                 {
                     defaultLogger.LogError(ex, "Could not register plugin of type {Type}", pluginType.Name);
+                    RejectPlugin(pluginType, isV2, registrationStart);
                 }
             }
+
+            void RejectPlugin(Type pluginType, bool isV2, int registrationStart)
+            {
+                // drop the plugin and whatever it registered before failing, keeping an inert placeholder
+                for (var index = serviceCollection.Count - 1; index >= registrationStart; index--)
+                {
+                    serviceCollection.RemoveAt(index);
+                }
+
+                serviceCollection.AddSingleton(!isV2 ? typeof(IPlugin) : typeof(IPluginV2),
+                    new UnavailablePlugin(pluginType.Assembly.GetName().Name));
+                rejectedAssemblies.Add(pluginType.Assembly);
+            }
+
+            bool IsFromRejectedPlugin(Type type)
+            {
+                if (!rejectedAssemblies.Contains(type.Assembly))
+                {
+                    return false;
+                }
+
+                defaultLogger.LogDebug("Skipping {Type} from unavailable plugin {Plugin}", type.FullName,
+                    type.Assembly.GetName().Name);
+                return true;
+            }
+
+            commands = commands.Where(commandType => !IsFromRejectedPlugin(commandType)).ToList();
+            configurations = configurations.Where(configurationType => !IsFromRejectedPlugin(configurationType))
+                .ToList();
 
             // register the plugin commands
             foreach (var commandType in commands)
@@ -527,29 +717,8 @@ namespace IW4MAdmin.Application
                 serviceCollection.AddSingleton(genericInterfaceType, handlerInstance);
             }
 
-            var scriptPlugins = pluginImporter.DiscoverScriptPlugins();
-
-            foreach (var scriptPlugin in scriptPlugins)
-            {
-                serviceCollection.AddSingleton(scriptPlugin.Item1, sp =>
-                    sp.GetRequiredService<IScriptPluginFactory>()
-                        .CreateScriptPlugin(scriptPlugin.Item1, scriptPlugin.Item2));
-            }
-
-            // register any eventable types
-            foreach (var assemblyType in typeof(Program).Assembly.GetTypes()
-                         .Where(asmType => typeof(IRegisterEvent).IsAssignableFrom(asmType))
-                         .Union(plugins.Select(pluginType => pluginType.Assembly).Distinct()
-                             .SelectMany(PluginApiCompatibility.GetLoadableTypes)
-                             .Where(asmType => typeof(IRegisterEvent).IsAssignableFrom(asmType))))
-            {
-                var instance = Activator.CreateInstance(assemblyType) as IRegisterEvent;
-                serviceCollection.AddSingleton(instance);
-            }
-
-            return serviceCollection;
+            return rejectedAssemblies;
         }
-
 
         /// <summary>
         /// Configures the dependency injection services
@@ -582,7 +751,7 @@ namespace IW4MAdmin.Application
             var httpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true })
             {
                 BaseAddress = masterUri,
-                Timeout = TimeSpan.FromSeconds(15)
+                Timeout = Utilities.IsDevelopment ? TimeSpan.FromMilliseconds(500) : TimeSpan.FromSeconds(15)
             };
             var masterRestClient = RestService.For<IMasterApi>(httpClient);
             var translationLookup = Configure.Initialize(Utilities.DefaultLogger, masterRestClient, appConfig);
@@ -608,6 +777,8 @@ namespace IW4MAdmin.Application
                 .AddSingleton(serviceProvider =>
                     serviceProvider.GetRequiredService<IConfigurationHandler<CommandConfiguration>>()
                         .Configuration() ?? new CommandConfiguration())
+                // IPluginImporter is registered as the discovery instance in HandlePluginRegistration (so the
+                // webfront resolves the importer that already ran discovery); no type registration here.
                 .AddSingleton<IMiddlewareActionHandler, MiddlewareActionHandler>()
                 .AddSingleton<IRConConnectionFactory, RConConnectionFactory>()
                 .AddSingleton<IGameServerInstanceFactory, GameServerInstanceFactory>()
@@ -644,6 +815,8 @@ namespace IW4MAdmin.Application
                 .AddSingleton<IResourceQueryHelper<ChatSearchQuery, MessageResponse>, ChatResourceQueryHelper>()
                 .AddTransient<IParserPatternMatcher, ParserPatternMatcher>()
                 .AddSingleton<IRemoteAssemblyHandler, RemoteAssemblyHandler>()
+                .AddSingleton<IPluginAssetStorage>(_ => InMemoryPluginAssetStorage.Shared)
+                .AddSingleton<IPluginBundleLoader>(_ => PluginBundleLoader.Shared)
                 .AddSingleton<IMasterCommunication, MasterCommunication>()
                 .AddSingleton<IManager, ApplicationManager>()
 #pragma warning disable CS0612
@@ -672,6 +845,7 @@ namespace IW4MAdmin.Application
                 .AddSingleton<IRemoteCommandService, RemoteCommandService>()
                 .AddSingleton(new ConfigurationWatcher())
                 .AddSingleton(typeof(IConfigurationHandlerV2<>), typeof(BaseConfigurationHandlerV2<>))
+                .AddSingleton(typeof(IPluginDataStore<>), typeof(PluginDataStore<>))
                 .AddSingleton<IScriptPluginFactory, ScriptPluginFactory>()
                 .AddSingleton<CsPluginCompiler>()
                 .AddSingleton<CsPluginFileWatcher>()

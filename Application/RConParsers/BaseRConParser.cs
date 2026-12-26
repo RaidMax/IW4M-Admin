@@ -4,6 +4,7 @@ using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Interfaces;
 using SharedLibraryCore.RCon;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -45,13 +46,17 @@ namespace IW4MAdmin.Application.RConParsers
                 ServerNotRunningResponse = "Server is not running."
             };
 
-            Configuration.Status.Pattern = @"^ *([0-9]+) +-?([0-9]+) +((?:[A-Z]+|[0-9]+)) +((?:[a-z]|[0-9]){8,32}|(?:[a-z]|[0-9]){8,32}|bot[0-9]+|(?:[0-9]+)) *(.{0,32}) +([0-9]+) +(\d+\.\d+\.\d+.\d+\:-*\d{1,5}|0+.0+:-*\d{1,5}|loopback|unknown) +(-*[0-9]+) +([0-9]+) *$";
+            // a long address fills its column, so a negative qport can follow it without a space
+            Configuration.Status.Pattern = @"^ *([0-9]+) +-?([0-9]+) +((?:[A-Z]+|[0-9]+)) +((?:[a-z]|[0-9]){8,32}|(?:[a-z]|[0-9]){8,32}|bot[0-9]+|(?:[0-9]+)) *(.{0,32}) +([0-9]+) +(\d+\.\d+\.\d+.\d+\:-*\d{1,5}|0+.0+:-*\d{1,5}|loopback|unknown)(?: +|(?=-))(-*[0-9]+) +([0-9]+) *$";
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConClientNumber, 1);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConScore, 2);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConPing, 3);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConNetworkId, 4);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConName, 5);
+            Configuration.Status.AddMapping(ParserRegex.GroupType.RConLastMsg, 6);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConIpAddress, 7);
+            Configuration.Status.AddMapping(ParserRegex.GroupType.RConQPort, 8);
+            Configuration.Status.AddMapping(ParserRegex.GroupType.RConRate, 9);
 
             Configuration.Dvar.Pattern = "^\"(.+)\" is: \"(.+)?\" default: \"(.+)?\"\n?(?:latched: \"(.+)?\"\n?)? *(.+)?$";
             Configuration.Dvar.AddMapping(ParserRegex.GroupType.RConDvarName, 1);
@@ -184,6 +189,75 @@ namespace IW4MAdmin.Application.RConParsers
             };
         }
 
+        public virtual async Task<IReadOnlyDictionary<string, string>> GetClientUserInfoAsync(IRConConnection connection,
+            int clientNumber, string clientName = null, CancellationToken token = default)
+        {
+            if (string.IsNullOrWhiteSpace(Configuration.DumpuserCommandFormat))
+            {
+                return null;
+            }
+
+            // name-based titles ({1} in the format) can't be queried without a name
+            if (Configuration.DumpuserCommandFormat.Contains("{1}") && string.IsNullOrWhiteSpace(clientName))
+            {
+                return null;
+            }
+
+            // The name is spliced into a console command unquoted. A name carrying a command
+            // separator or quote could append a second command on engines that tokenise them,
+            // so such names are not queried by name.
+            if (Configuration.DumpuserCommandFormat.Contains("{1}") && clientName.IndexOfAny([';', '"', '\n', '\r']) >= 0)
+            {
+                return null;
+            }
+
+            string[] response;
+            try
+            {
+                response = await ExecuteCommandAsync(connection,
+                    string.Format(Configuration.DumpuserCommandFormat, clientNumber, clientName), token);
+            }
+            catch
+            {
+                return null;
+            }
+
+            // expected shape (quake-derived "dumpuser"):
+            //   userinfo
+            //   --------
+            //   <key> <value>
+            var pairs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var responseLine in response.SelectMany(line => line.Split('\n')))
+            {
+                var line = responseLine.TrimEnd('\0').Trim();
+                if (line.Length == 0 || line.StartsWith("--") ||
+                    line.Equals("userinfo", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (line.Contains("unknown command", StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+
+                var separatorIndex = line.IndexOfAny(new[] { ' ', '\t' });
+                if (separatorIndex <= 0)
+                {
+                    continue;
+                }
+
+                var key = line[..separatorIndex].Trim();
+                var value = line[separatorIndex..].Trim();
+                if (key.Length > 0)
+                {
+                    pairs[key] = value;
+                }
+            }
+
+            return pairs.Count > 0 ? pairs : null;
+        }
+
         private T GetValueFromStatus<T>(IEnumerable<string> response, ParserRegex.GroupType groupType, ParserRegex parserRegex)
         {
             if (string.IsNullOrEmpty(parserRegex.Pattern))
@@ -218,13 +292,13 @@ namespace IW4MAdmin.Application.RConParsers
             return (T)Convert.ChangeType(value, typeof(T));
         }
 
-        public async Task<bool> SetDvarAsync(IRConConnection connection, string dvarName, object dvarValue, CancellationToken token = default)
+        public async Task<bool> SetDvarAsync(IRConConnection connection, string dvarName, object dvarValue, CancellationToken token = default, Action<DateTime> onPacketSent = null)
         {
             var dvarString = (dvarValue is string str)
                 ? $"{dvarName} \"{str}\""
                 : $"{dvarName} {dvarValue}";
 
-            return (await connection.SendQueryAsync(StaticHelpers.QueryType.SET_DVAR, dvarString, token)).Length > 0;
+            return (await connection.SendQueryAsync(StaticHelpers.QueryType.SET_DVAR, dvarString, token, onPacketSent)).Length > 0;
         }
 
         public void BeginSetDvar(IRConConnection connection, string dvarName, object dvarValue, AsyncCallback callback,
@@ -299,19 +373,21 @@ namespace IW4MAdmin.Application.RConParsers
                     
                     var ip = match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConIpAddress]].Split(':')[0].ConvertToIP();
 
-                    if (match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConIpAddress]]
-                        .Contains(_botIpIndicator))
-                    {
-                        ip = System.Net.IPAddress.Broadcast.ToString().ConvertToIP();
-                    }
-
                     try
                     {
                         networkIdString = match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConNetworkId]];
 
-                        networkId = networkIdString.IsBotGuid() || (ip == null && ping is 999 or 0) ?
-                            name.GenerateGuidFromString() :
-                            networkIdString.ConvertGuidToLong(Configuration.GuidNumberStyle);
+                        // only the id says who is a bot: a player can be listed without an address or with a ping of 0 or 999 too
+                        var isBot = networkIdString.IsBotGuid();
+                        networkId = isBot
+                            ? name.GenerateGuidFromString()
+                            : networkIdString.ConvertGuidToLong(Configuration.GuidNumberStyle);
+
+                        if (isBot && match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConIpAddress]]
+                                .Contains(_botIpIndicator))
+                        {
+                            ip = System.Net.IPAddress.Broadcast.ToString().ConvertToIP();
+                        }
                     }
 
                     catch (FormatException)
@@ -335,6 +411,12 @@ namespace IW4MAdmin.Application.RConParsers
 
                     client.SetAdditionalProperty("BotGuid", networkIdString);
 
+                    // surface the remaining status columns (transmitted client settings/state) so plugins can
+                    // consume them without re-parsing the raw response; not every title reports every column
+                    SetNumericStatusProperty(client, match.Values, ParserRegex.GroupType.RConLastMsg, "LastMsg");
+                    SetNumericStatusProperty(client, match.Values, ParserRegex.GroupType.RConQPort, "QPort");
+                    SetNumericStatusProperty(client, match.Values, ParserRegex.GroupType.RConRate, "Rate");
+
                     if (Configuration.Status.GroupMapping.ContainsKey(ParserRegex.GroupType.AdditionalGroup))
                     {
                         var additionalGroupIndex =
@@ -348,6 +430,11 @@ namespace IW4MAdmin.Application.RConParsers
 
                     StatusPlayers.Add(client);
                 }
+
+                else if (parsedHeader && responseLine.Length > 0 && char.IsAsciiDigit(responseLine[0]))
+                {
+                    LogUnreadablePlayer(responseLine);
+                }
             }
 
             // this can happen if status is requested while map is rotating and we get a log dump back
@@ -357,6 +444,30 @@ namespace IW4MAdmin.Application.RConParsers
             }
 
             return StatusPlayers;
+        }
+
+        // a player who can't be read is missing from the client list, so say so, but only once for each
+        private readonly ConcurrentDictionary<string, byte> _unreadablePlayers = new();
+
+        private void LogUnreadablePlayer(string statusLine)
+        {
+            var columns = statusLine.Split(' ', 5, StringSplitOptions.RemoveEmptyEntries);
+            if (_unreadablePlayers.Count < 100 && _unreadablePlayers.TryAdd(columns.ElementAtOrDefault(3) ?? statusLine, 0))
+            {
+                _logger.LogWarning("Could not read a player from the status reply: {StatusLine}", statusLine);
+            }
+        }
+
+        private void SetNumericStatusProperty(EFClient client, string[] matchValues, ParserRegex.GroupType groupType,
+            string propertyName)
+        {
+            if (Configuration.Status.GroupMapping.TryGetValue(groupType, out var index)
+                && index > 0
+                && matchValues.Length > index
+                && int.TryParse(matchValues[index], out var value))
+            {
+                client.SetAdditionalProperty(propertyName, value);
+            }
         }
 
         public string GetOverrideDvarName(string dvarName)

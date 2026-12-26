@@ -7,18 +7,15 @@ using System.Threading.RateLimiting;
 using Data.Abstractions;
 using Data.Helpers;
 using Data.Models.Client;
-using Microsoft.AspNetCore.Authorization;
 using Scalar.AspNetCore;
 using FluentValidation;
 using FluentValidation.AspNetCore;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Dtos;
-using SharedLibraryCore.Dtos.Meta.Responses;
 using SharedLibraryCore.Interfaces;
 using SharedLibraryCore.Services;
 using Stats.Dtos;
@@ -31,6 +28,7 @@ using WebfrontCore.Core.Middleware;
 using WebfrontCore.Core.QueryHelpers;
 using WebfrontCore.Core.QueryHelpers.Models;
 using WebfrontCore.Core.Services;
+using WebCommon.Services;
 
 namespace WebfrontCore;
 
@@ -195,7 +193,13 @@ public class Program
         // Add WebfrontCore assembly for controller discovery (CreateSlimBuilder doesn't auto-discover)
         mvcBuilder.AddApplicationPart(typeof(Program).Assembly);
 
-        foreach (var asm in GetPluginAssemblies())
+        // register plugin MVC parts from the DI'd plugin importer. it's registered (already holding the
+        // distilled plugin-assembly list) into this same collection during the Application dependency
+        // registration, which runs before this. the web host isn't built yet, so read the registered instance
+        // off the collection rather than from a service provider.
+        var pluginImporter = (IPluginImporter?)services
+            .LastOrDefault(descriptor => descriptor.ServiceType == typeof(IPluginImporter))?.ImplementationInstance;
+        foreach (var asm in pluginImporter?.DiscoverPluginAssemblies() ?? [])
         {
             mvcBuilder.AddApplicationPart(asm);
         }
@@ -245,10 +249,14 @@ public class Program
         services.AddCascadingAuthenticationState();
 
         services.AddScoped<IActionService, ActionService>();
+        // expose the same instance under the plugin-facing modal abstraction so plugins can open
+        // modals (e.g. zombie live snapshot) without referencing the host's IActionService.
+        services.AddScoped<WebCommon.Services.IModalService>(sp => sp.GetRequiredService<IActionService>());
         services.AddScoped<ITwoFactorAuthService, TwoFactorAuthService>();
 
         services.AddOpenApi(options =>
         {
+            options.AddDocumentTransformer<Core.OpenApi.ServerUrlTransformer>();
             options.AddDocumentTransformer<Core.OpenApi.TagDescriptionsTransformer>();
         });
 
@@ -265,10 +273,58 @@ public class Program
 
     private const string ApiDocsPolicy = "ApiDocs.View";
 
+    private static Microsoft.AspNetCore.Builder.ForwardedHeadersOptions CreateForwardedHeadersOptions(
+        SharedLibraryCore.Configuration.WebfrontConfiguration configuration)
+    {
+        var forwardedOptions = new Microsoft.AspNetCore.Builder.ForwardedHeadersOptions
+        {
+            ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto
+                               | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedHost
+                               | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor
+        };
+        // Keep the framework's loopback trust boundary. Remote peers must be explicitly
+        // configured as trusted proxies before their headers can affect client identity.
+        // Each entry is an IP address or a CIDR network (a container network's proxy IP is
+        // rarely stable). A bad entry is logged and skipped: it must not stop the host.
+        foreach (var entry in configuration.TrustedProxyAddresses ?? [])
+        {
+            var value = entry?.Trim();
+            if (string.IsNullOrEmpty(value))
+            {
+                continue;
+            }
+
+            if (value.Contains('/'))
+            {
+                if (System.Net.IPNetwork.TryParse(value, out var network))
+                {
+                    forwardedOptions.KnownIPNetworks.Add(network);
+                    continue;
+                }
+            }
+            else if (System.Net.IPAddress.TryParse(value, out var address))
+            {
+                forwardedOptions.KnownProxies.Add(address);
+                continue;
+            }
+
+            SharedLibraryCore.Utilities.DefaultLogger?.LogError(
+                "Ignoring Webfront TrustedProxyAddresses entry {Entry}: expected an IP address or a CIDR network such as 172.18.0.0/16",
+                value);
+        }
+        return forwardedOptions;
+    }
+
     private static void ConfigureMiddleware(WebApplication app)
     {
         var appConfig = app.Services.GetRequiredService<ApplicationConfiguration>();
         var manager = app.Services.GetRequiredService<IManager>();
+
+        // Honour X-Forwarded-* from Cloudflare / nginx / reverse proxies so Request.Scheme
+        // and Request.Host reflect the public URL the browser used. Without this, Scalar
+        // and any absolute URL generation default to the Kestrel HTTP bind address and
+        // trigger mixed-content blocking when the site is fronted by TLS termination.
+        app.UseForwardedHeaders(CreateForwardedHeadersOptions(appConfig.Webfront));
 
         if (app.Environment.IsDevelopment())
         {
@@ -298,6 +354,22 @@ public class Program
         // serve user provided files
         app.UseStaticFiles();
 
+        // serve plugin-supplied web assets (css/js/images) from the in-memory store under /_content.
+        // bound once here, but the store is mutated as plugins load (incl. remote plugins after startup),
+        // so lookups are dynamic. runs before MapStaticAssets and short-circuits on a hit; misses fall
+        // through. web assets are inherently public, so no authorization is applied.
+        var pluginAssetStore = app.Services.GetRequiredService<IPluginAssetStorage>();
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = pluginAssetStore.FileProvider,
+            RequestPath = "/_content",
+            ServeUnknownFileTypes = false,
+            // always revalidate: plugin assets change on redeploy without the URL necessarily changing
+            // (the ?Version= query is the manifest version, which isn't always bumped). The conditional
+            // request is cheap — an unchanged asset answers 304 off its ETag / Last-Modified.
+            OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache"
+        });
+
         app.MapControllerRoute(
                 name: "default",
                 pattern: "{controller=Home}/{action=Index}/{id?}")
@@ -321,20 +393,11 @@ public class Program
 
         app.MapStaticAssets();
 
+        // routable Blazor components from plugins, sourced from the same DI'd importer. the host is built here,
+        // so resolve it from the service provider.
+        var pluginAssemblies = app.Services.GetRequiredService<IPluginImporter>().DiscoverPluginAssemblies();
         app.MapRazorComponents<App>()
             .AddInteractiveServerRenderMode()
-            .AddAdditionalAssemblies(GetPluginAssemblies().ToArray());
-    }
-
-    private static IEnumerable<Assembly> GetPluginAssemblies()
-    {
-        var pluginDir = $"{Utilities.OperatingDirectory}Plugins{Path.DirectorySeparatorChar}";
-
-        if (!Directory.Exists(pluginDir))
-            return [];
-        var dllFileNames =
-            Directory.GetFiles($"{Utilities.OperatingDirectory}Plugins{Path.DirectorySeparatorChar}",
-                "*.dll");
-        return dllFileNames.Select(Assembly.LoadFrom);
+            .AddAdditionalAssemblies(pluginAssemblies.ToArray());
     }
 }

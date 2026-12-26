@@ -81,7 +81,7 @@ public class Plugin : IPluginV2
             var clientMuteMetaState =
                 (await _muteManager.GetCurrentMuteState(new EFClient { ClientId = targetClientId.Value }))
                 .MuteState;
-            var server = manager.GetServers().First();
+            var server = manager.Servers.First();
 
             return clientMuteMetaState is MuteState.Unmuted or MuteState.Unmuting
                 ? CreateMuteInteraction(targetClientId.Value, server, GetCommandName)
@@ -257,7 +257,7 @@ public class Plugin : IPluginV2
             {
                 if (!targetId.HasValue)
                 {
-                    return "No target client id specified";
+                    return Utilities.CurrentLocalization.LocalizationIndex["PLUGINS_MUTE_ACTION_NO_TARGET_ID"];
                 }
 
                 var isTempMute = meta.ContainsKey(durationInput.Name) &&
@@ -328,7 +328,7 @@ public class Plugin : IPluginV2
             {
                 if (!targetId.HasValue)
                 {
-                    return "No target client id specified";
+                    return Utilities.CurrentLocalization.LocalizationIndex["PLUGINS_MUTE_ACTION_NO_TARGET_ID"];
                 }
 
                 var args = new List<string>();

@@ -45,8 +45,12 @@ namespace SharedLibraryCore.Interfaces
         ///     Retrieves the number of ranked clients for given server id
         /// </summary>
         /// <param name="serverId">ServerId to query on</param>
+        /// <param name="performanceBucketCode"></param>
         /// <param name="token">CancellationToken</param>
         /// <returns></returns>
-        Task<int> RankedClientsCountAsync(long? serverId = null, CancellationToken token = default);
+        Task<int> RankedClientsCountAsync(long? serverId = null, string performanceBucketCode = null, CancellationToken token = default);
+
+        /// <summary>The signature plugins compiled against earlier versions call.</summary>
+        Task<int> RankedClientsCountAsync(long? serverId, CancellationToken token) => RankedClientsCountAsync(serverId, null, token);
     }
 }

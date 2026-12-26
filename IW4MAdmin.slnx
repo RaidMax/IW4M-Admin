@@ -37,6 +37,7 @@
       <BuildType Solution="Prerelease|x64" Project="Debug" />
       <BuildType Solution="Prerelease|x86" Project="Debug" />
     </Project>
+    <Project Path="Plugins/Plulocity/Plulocity.csproj" />
     <Project Path="Plugins/ProfanityDeterment/ProfanityDeterment.csproj" />
     <Project Path="Plugins/Stats/Stats.csproj" />
     <Project Path="Plugins/Welcome/Welcome.csproj" />
@@ -127,6 +128,7 @@
     <File Path=".github/workflows/shared_library_nuget.yml" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="Tests/Plulocity.Tests/Plulocity.Tests.csproj" />
     <Project Path="Tests/RegressionTests/RegressionTests.csproj" />
     <Project Path="Tests/ZombieStats.Tests/ZombieStats.Tests.csproj" />
   </Folder>

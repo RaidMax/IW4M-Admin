@@ -1,0 +1,37 @@
+@inherits ServerSelection
+
+@* The servers behind a network, on its server card. Renders nothing for ordinary servers. *@
+@if (Networks.Find(ServerId) is { } network && Networks.FindHost(ServerId) is { } host)
+{
+    <div class="border-b border-line bg-surface/30 px-2 py-2 grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
+        @foreach (var server in network.Servers)
+        {
+            <div @key="server.Name" class="flex items-center gap-1 min-w-0 text-xs">
+                <button type="button" @onclick="() => Toggle(server)"
+                        aria-pressed="@(IsSelected(server) ? "true" : "false")"
+                        title="@Text.Loc("WEBFRONT_PLULOCITY_FILTER")"
+                        class="flex items-center gap-2 flex-1 min-w-0 h-7 px-2 rounded border text-left cursor-pointer transition-colors @(IsSelected(server) ? "bg-primary/10 border-primary" : "border-transparent hover:bg-surface-hover")">
+                    <span class="size-2 rounded-full shrink-0 @StatusColor(server)"></span>
+                    <span class="font-bold shrink-0 @(server.IsOnline ? "text-foreground" : "text-muted")">@server.Name</span>
+                    <span class="text-muted truncate flex-1 min-w-0">@Networks.Describe(host, server)</span>
+                    @if (Status(server) is { } status)
+                    {
+                        <span class="text-muted italic shrink-0">@status</span>
+                    }
+                    <span class="font-mono text-subtle shrink-0">@server.ClientNumbers.Count/@server.MaxClients</span>
+                </button>
+                @if (network.CanMessage)
+                {
+                    <AuthorizeView Policy="Permissions.ChatMessage.Write">
+                        <button type="button" @onclick="() => OpenMessage(host, server)" disabled="@(!server.IsOnline)"
+                                class="flex items-center justify-center w-6 h-6 rounded shrink-0 text-muted hover:bg-surface-hover hover:text-foreground disabled:opacity-40 transition-colors"
+                                title="@Text.Loc("WEBFRONT_ACTION_LABEL_SUBMIT_MESSAGE")"
+                                aria-label="@($"{Text.Loc("WEBFRONT_ACTION_LABEL_SUBMIT_MESSAGE")}: {server.Name}")">
+                            <i class="ph-bold ph-chat-circle-text text-xs"></i>
+                        </button>
+                    </AuthorizeView>
+                }
+            </div>
+        }
+    </div>
+}

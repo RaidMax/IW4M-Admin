@@ -1,0 +1,24 @@
+@* Which server of a network a player is on, beside their name. Admins move them by it. *@
+@if (Networks.Find(Model.ServerId) is { } network && Networks.ServerOf(Model.ServerId, Model.ClientId) is { } server)
+{
+    @if (network.CanMove)
+    {
+        <AuthorizeView>
+            <Authorized>
+                <button type="button" @onclick="() => OpenMove(server)"
+                        class="inline-flex items-center gap-1 ml-1.5 px-1 rounded shrink-0 font-sans text-[10px] text-muted border border-line hover:bg-surface-hover hover:text-foreground transition-colors"
+                        title="@($"{server.Name}: {Text.Loc("WEBFRONT_PLULOCITY_MOVE_NAME")}")">
+                    <span class="truncate max-w-14 md:max-w-40">@server.Name</span>
+                    <i class="ph-bold ph-arrows-left-right"></i>
+                </button>
+            </Authorized>
+            <NotAuthorized>
+                <span class="ml-1.5 shrink-0 truncate max-w-14 md:max-w-40 font-sans text-[10px] text-muted" title="@server.Name">@server.Name</span>
+            </NotAuthorized>
+        </AuthorizeView>
+    }
+    else
+    {
+        <span class="ml-1.5 shrink-0 truncate max-w-14 md:max-w-40 font-sans text-[10px] text-muted" title="@server.Name">@server.Name</span>
+    }
+}

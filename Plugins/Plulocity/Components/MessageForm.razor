@@ -1,0 +1,22 @@
+@inherits CommandForm
+
+<form @onsubmit="SendAsync" @onsubmit:preventDefault class="space-y-4">
+    <div class="space-y-1">
+        <label for="plulocity-message" class="block text-sm font-medium text-subtle">@Text.Loc("WEBFRONT_ACTION_CHAT_MESSAGE")</label>
+        <input id="plulocity-message" type="text" @bind="_message" @bind:event="oninput" autocomplete="off"
+               placeholder="@Text.Loc("WEBFRONT_ACTION_CHAT_PLACEHOLDER")"
+               class="bg-input-bg border border-input-border text-foreground text-sm rounded-lg focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none block w-full p-2.5"/>
+    </div>
+
+    @if (!string.IsNullOrEmpty(Result))
+    {
+        <p role="status" class="text-sm @(Succeeded ? "text-success" : "text-error")">@Result</p>
+    }
+
+    <div class="flex justify-end pt-4 border-t border-line">
+        <button type="submit" disabled="@(IsRunning || string.IsNullOrWhiteSpace(_message))"
+                class="px-4 py-2 text-sm font-medium text-white bg-action-primary rounded-lg hover:bg-action-primary-hover disabled:opacity-50 transition-colors">
+            @Text.Loc("WEBFRONT_ACTION_CHAT_SUBMIT")
+        </button>
+    </div>
+</form>

@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../ZombieStats.Testing.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../Application/Application.csproj" />
+    <ProjectReference Include="../../Plugins/Plulocity/Plulocity.csproj" />
+    <Compile Include="../RegressionTests/TestSupport.cs" Link="Infrastructure/TestSupport.cs" />
+  </ItemGroup>
+</Project>

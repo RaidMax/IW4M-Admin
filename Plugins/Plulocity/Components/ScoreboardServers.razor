@@ -1,0 +1,19 @@
+@inherits ServerSelection
+
+@* The servers behind a network, above its scoreboard. Renders nothing for ordinary servers. *@
+@if (Networks.Find(ServerId) is { } network)
+{
+    <div class="flex flex-wrap gap-2 mb-4">
+        @foreach (var server in network.Servers)
+        {
+            <button type="button" @key="server.Name" @onclick="() => Toggle(server)"
+                    aria-pressed="@(IsSelected(server) ? "true" : "false")"
+                    title="@Text.Loc("WEBFRONT_PLULOCITY_FILTER")"
+                    class="flex items-center gap-2 h-7 px-2 rounded border text-xs cursor-pointer transition-colors @(IsSelected(server) ? "bg-primary/10 border-primary" : "bg-surface border-line hover:bg-surface-hover")">
+                <span class="size-2 rounded-full shrink-0 @StatusColor(server)"></span>
+                <span class="font-bold @(server.IsOnline ? "text-foreground" : "text-muted")">@server.Name</span>
+                <span class="font-mono text-subtle">@server.ClientNumbers.Count/@server.MaxClients</span>
+            </button>
+        }
+    </div>
+}

@@ -654,7 +654,8 @@ namespace SharedLibraryCore.Services
                 .Include(c => c.CurrentAlias)
                 .First(e => e.ClientId == temporalClient.ClientId);
 
-            if (_appConfig.EnableImplicitAccountLinking)
+            // an unknown address is no link: it is the same as that of everybody else without one
+            if (_appConfig.EnableImplicitAccountLinking && temporalClient.IPAddress is not null)
             {
                 await UpdateAlias(temporalClient.Name, temporalClient.IPAddress, entity, context);
             }

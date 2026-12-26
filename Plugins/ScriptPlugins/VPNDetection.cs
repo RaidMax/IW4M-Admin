@@ -302,7 +302,7 @@ public class VpnDetectionPlugin : IPluginV2
             return;
         }
 
-        if (origin.IPAddressString is null)
+        if (string.IsNullOrEmpty(origin.IPAddressString))
         {
             _logger.LogDebug("{Client} does not have an IP address yet, so we are not checking their VPN status",
                 origin.ToString());

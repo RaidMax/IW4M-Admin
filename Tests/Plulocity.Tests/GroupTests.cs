@@ -283,12 +283,12 @@ public class GroupTests : IDisposable
 
     /// <summary>The game lists everyone who has just come with the address of the proxy.</summary>
     [Theory]
-    [InlineData("127.0.0.1", null, null)]
-    [InlineData("127.0.0.1", 5, null)]
-    [InlineData("127.0.0.1", 60, "127.0.0.1")] // it stays like that behind some networks, and they have to get in
-    [InlineData("1.2.3.4", null, "1.2.3.4")]
-    [InlineData("1.2.3.4", 5, "1.2.3.4")]
-    public async Task The_address_of_the_proxy_is_nobodys_own(string listed, int? secondsHere, string? address)
+    [InlineData("127.0.0.1", null, null, false)]
+    [InlineData("127.0.0.1", 5, null, false)]
+    [InlineData("127.0.0.1", 60, null, true)] // it stays like that behind some networks, and they have to get in
+    [InlineData("1.2.3.4", null, "1.2.3.4", false)]
+    [InlineData("1.2.3.4", 60, "1.2.3.4", false)]
+    public async Task The_address_of_the_proxy_is_nobodys_own(string listed, int? secondsHere, string? address, bool isUnknown)
     {
         await Update();
         List<EFClient> here = secondsHere is { } seconds ? [Player(_servers[0], seconds: seconds)] : [];
@@ -297,7 +297,7 @@ public class GroupTests : IDisposable
         var disregard = typeof(IW4MAdmin.IW4MServer).GetMethod("DisregardProxyAddress", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
         disregard.Invoke(_servers[0], [new[] { client }, here]);
-        Assert.Equal(address?.ConvertToIP(), client.IPAddress);
+        Assert.Equal((address?.ConvertToIP(), isUnknown), (client.IPAddress, client.IsAddressUnknown));
 
         client.IPAddress = listed.ConvertToIP();
         disregard.Invoke(Monitored("ordinary", 7), [new[] { client }, here]);
@@ -680,7 +680,86 @@ public class GroupTests : IDisposable
         Assert.IsType<ClientStateAuthorizeEvent>(events[events.IndexOf(move) - 1]);
     }
 
-    private async Task<(Factory, ClientService)> Database(SqliteConnection connection)
+    /// <summary>As when the game lists everyone with the address of the proxy for good.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Without_an_address_of_their_own_players_get_in_once_and_a_ban_hits_only_one(bool link)
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var (contexts, clients) = await Database(connection, link);
+        var penalties = new PenaltyService(contexts, new ApplicationConfiguration { EnableImplicitAccountLinking = link });
+        ((FakeManager)(object)_manager).Penalties = penalties;
+        await using (var context = contexts.CreateContext())
+        {
+            var other = new Data.Models.EFAliasLink();
+            context.Clients.Add(new Data.Models.Client.EFClient
+            {
+                NetworkId = 1004, GameName = Data.Models.Reference.Game.T6, AliasLink = other, Active = true,
+                FirstConnection = DateTime.UtcNow, LastConnection = DateTime.UtcNow,
+                CurrentAlias = new Data.Models.EFAlias { Name = "Bob", SearchableName = "bob", Link = other, DateAdded = DateTime.UtcNow }
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await Update();
+        var events = ((FakeManager)(object)_manager).Events;
+        var ann = await Here(735575, 0);
+        var bob = await Here(1004, 1);
+        bob.Name = "Robert";
+
+        await Status(ann);
+        Assert.Empty(events); // the game may still be told
+        ann.ConnectionTime = bob.ConnectionTime = DateTime.UtcNow.AddMinutes(-1);
+        foreach (var client in new[] { ann, bob, ann, bob }) await Status(client);
+        Assert.Equal([ann, bob], events.OfType<ClientStateAuthorizeEvent>().Select(item => item.Client));
+        Assert.Equal((null, null), (ann.IPAddress, bob.IPAddress));
+        Assert.NotEqual(ann.AliasLinkId, bob.AliasLinkId);
+
+        await using (var context = contexts.CreateContext())
+        {
+            var aliases = await context.Aliases.ToListAsync();
+            Assert.All(aliases, alias => Assert.Null(alias.IPAddress));
+            Assert.Equal(["Ann", "Bob", "Robert"], aliases.Select(alias => alias.Name).Order());
+            Assert.Equal(bob.AliasLinkId, aliases.Single(alias => alias.Name == "Robert").LinkId);
+            context.Clients.Add(new Data.Models.Client.EFClient { ClientId = 99, NetworkId = 99, AliasLinkId = bob.AliasLinkId, CurrentAliasId = bob.CurrentAliasId });
+            await context.SaveChangesAsync();
+        }
+
+        await penalties.Create(new Data.Models.EFPenalty
+        {
+            Type = Data.Models.EFPenalty.PenaltyType.Ban, Offender = ann, Punisher = new EFClient { ClientId = 99, AdministeredPenalties = [] },
+            Link = new Data.Models.EFAliasLink { AliasLinkId = ann.AliasLinkId }, Offense = "test"
+        });
+        Assert.True(await bob.CanConnect(null, link));
+        Assert.True(await bob.CanConnect("127.0.0.1".ConvertToIP(), link));
+        Assert.False(await ann.CanConnect(null, link));
+
+        await Status(bob, "1.2.3.4"); // it turned up after all
+        Assert.Equal("1.2.3.4", bob.IPAddressString);
+        Assert.Equal(2, events.OfType<ClientStateAuthorizeEvent>().Count());
+
+        async Task<EFClient> Here(long id, int slot)
+        {
+            var client = await clients.GetUnique(id, Data.Models.Reference.Game.T6);
+            client.CurrentAlias = new Data.Models.EFAlias { AliasId = client.CurrentAliasId, LinkId = client.AliasLinkId, Name = id == 1004 ? "Bob" : "Ann" };
+            (client.CurrentServer, client.ClientNumber, client.State, client.ConnectionTime) = (_servers[0], slot, EFClient.ClientState.Connected, DateTime.UtcNow);
+            _servers[0].Clients.Add(client);
+            return client;
+        }
+
+        // what status says of them, taken in as it is when IW4MAdmin asks for it
+        async Task Status(EFClient client, string address = "127.0.0.1")
+        {
+            var listed = new EFClient { NetworkId = client.NetworkId, CurrentAlias = new Data.Models.EFAlias { Name = client.Name, IPAddress = address.ConvertToIP() } };
+            Method("DisregardProxyAddress").Invoke(_servers[0], [new[] { listed }, _servers[0].GetClientsAsList()]);
+            await (Task)Method("OnClientUpdate").Invoke(_servers[0], [listed])!;
+        }
+
+        static MethodInfo Method(string name) => typeof(IW4MAdmin.IW4MServer).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+    }
+
+    private async Task<(Factory, ClientService)> Database(SqliteConnection connection, bool linking = false)
     {
         await connection.OpenAsync();
         var contexts = new Factory(new DbContextOptionsBuilder().UseSqlite(connection).Options);
@@ -697,7 +776,7 @@ public class GroupTests : IDisposable
             await context.SaveChangesAsync();
         }
 
-        var clients = new ClientService(NullLogger<ClientService>.Instance, contexts, new ApplicationConfiguration(), null!);
+        var clients = new ClientService(NullLogger<ClientService>.Instance, contexts, new ApplicationConfiguration { EnableImplicitAccountLinking = linking }, null!);
         ((FakeManager)(object)_manager).Clients = clients;
         return (contexts, clients);
     }

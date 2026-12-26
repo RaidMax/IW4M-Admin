@@ -152,7 +152,7 @@ namespace SharedLibraryCore
 
         /// <summary>
         /// Address of the proxy that players come through, if there is one. Set by plugins. The game can list a player
-        /// with it for a moment, before it is told their own, and it must not be taken for theirs: a ban would hit everyone.
+        /// with it, before it is told their own or for good, and it is never taken for theirs: a ban would hit everyone.
         /// </summary>
         public System.Net.IPAddress ProxyAddress { get; set; }
 

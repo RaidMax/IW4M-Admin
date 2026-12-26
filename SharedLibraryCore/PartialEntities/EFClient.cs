@@ -111,6 +111,15 @@ namespace SharedLibraryCore.Database.Models
 
         [NotMapped] private bool _isMoveAnnounced;
 
+        /// <summary>
+        /// Set on someone in a status reply whose own address the game does not know, and will not, so that they have
+        /// to be let in without
+        /// </summary>
+        [NotMapped] public bool IsAddressUnknown { get; set; }
+
+        /// <summary>If they were let in without an address. They can still get one later</summary>
+        [NotMapped] public bool HasJoinedWithoutAddress { get; private set; }
+
         [NotMapped] public int Score { get; set; }
 
         /// <summary>Some games number their bots from -256 up, one for each slot. -1 is the world, not a bot.</summary>
@@ -690,34 +699,10 @@ namespace SharedLibraryCore.Database.Models
                             ToString());
                     }
 
-                    else
+                    // everyone has heard of those who are in already
+                    else if (!HasJoinedWithoutAddress)
                     {
-                        Utilities.DefaultLogger.LogDebug("Creating join event for {client}", ToString());
-                        var e = new GameEvent
-                        {
-                            Type = GameEvent.EventType.Join,
-                            Origin = this,
-                            Target = this,
-                            Owner = CurrentServer
-                        };
-
-                        CurrentServer.Manager.AddEvent(e);
-                        CurrentServer.Manager.QueueEvent(new ClientStateAuthorizeEvent
-                        {
-                            Source = CurrentServer,
-                            Client = this
-                        });
-
-                        if (Move is not null && !_isMoveAnnounced)
-                        {
-                            _isMoveAnnounced = true;
-                            CurrentServer.Manager.QueueEvent(new ClientMoveEvent
-                            {
-                                Source = CurrentServer,
-                                Client = this,
-                                Move = Move
-                            });
-                        }
+                        AnnounceJoin();
                     }
                 }
 
@@ -727,6 +712,61 @@ namespace SharedLibraryCore.Database.Models
                 }
 
                 Utilities.DefaultLogger.LogDebug("OnJoin finished for {client}", ToString());
+            }
+        }
+
+        /// <summary>
+        /// Lets someone in whose address is not known, going by their id alone. Bans of that id hold, and nothing is
+        /// saved in place of the address. If it turns up, <see cref="OnJoin"/> takes it as usual.
+        /// </summary>
+        public async Task OnJoinWithoutAddress(bool enableImplicitLinking)
+        {
+            using (LogContext.PushProperty("Server", CurrentServer?.ToString()))
+            {
+                Utilities.DefaultLogger.LogInformation("Client {Client} is joining the game without a known address", ToString());
+                GameName = (Reference.Game)CurrentServer.GameName;
+
+                await CurrentServer.Manager.GetClientService().UpdateAlias(this);
+                await CurrentServer.Manager.GetClientService().Update(this);
+
+                if (!await CanConnect(null, enableImplicitLinking))
+                {
+                    Utilities.DefaultLogger.LogInformation("Client {Client} is not allowed to join the server", ToString());
+                    return;
+                }
+
+                HasJoinedWithoutAddress = true;
+                AnnounceJoin();
+            }
+        }
+
+        private void AnnounceJoin()
+        {
+            Utilities.DefaultLogger.LogDebug("Creating join event for {client}", ToString());
+            var e = new GameEvent
+            {
+                Type = GameEvent.EventType.Join,
+                Origin = this,
+                Target = this,
+                Owner = CurrentServer
+            };
+
+            CurrentServer.Manager.AddEvent(e);
+            CurrentServer.Manager.QueueEvent(new ClientStateAuthorizeEvent
+            {
+                Source = CurrentServer,
+                Client = this
+            });
+
+            if (Move is not null && !_isMoveAnnounced)
+            {
+                _isMoveAnnounced = true;
+                CurrentServer.Manager.QueueEvent(new ClientMoveEvent
+                {
+                    Source = CurrentServer,
+                    Client = this,
+                    Move = Move
+                });
             }
         }
 
@@ -810,7 +850,7 @@ namespace SharedLibraryCore.Database.Models
                 var recentBanPenalty =
                     recentIPPenalties.FirstOrDefault(penalty => penalty.Type == EFPenalty.PenaltyType.Ban);
 
-                if (recentBanPenalty is null || !IPAddress.HasValue)
+                if (recentBanPenalty is null)
                 {
                     Utilities.DefaultLogger.LogInformation(
                         "Setting {Client} level to user because they are banned but no direct penalties or recent penalty identifiers exist for them",
@@ -821,9 +861,13 @@ namespace SharedLibraryCore.Database.Models
                 }
 
                 Utilities.DefaultLogger.LogInformation("Updating penalty for {Client} because they recently used a banned IP", this);
-                await CurrentServer.Manager.GetPenaltyService()
-                    .CreatePenaltyIdentifier(recentBanPenalty.PenaltyId, NetworkId, IPAddress.Value);
-                        
+
+                if (IPAddress.HasValue)
+                {
+                    await CurrentServer.Manager.GetPenaltyService()
+                        .CreatePenaltyIdentifier(recentBanPenalty.PenaltyId, NetworkId, IPAddress.Value);
+                }
+
                 Utilities.DefaultLogger.LogInformation("Kicking {Client} because they are banned", ToString());
                 Kick(loc["WEBFRONT_PENALTY_LIST_BANNED_REASON"], autoKickClient, recentBanPenalty);
             }

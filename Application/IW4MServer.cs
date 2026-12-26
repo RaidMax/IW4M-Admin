@@ -1116,11 +1116,15 @@ namespace IW4MAdmin
             // update their IP if it hasn't been set yet
             if (client.IPAddress == null &&
                 !client.IsBot &&
-                client.State == ClientState.Connected)
+                client.State == ClientState.Connected &&
+                !(client.HasJoinedWithoutAddress && origin.IPAddress == null))
             {
                 try
                 {
-                    await client.OnJoin(origin.IPAddress, Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking);
+                    var enableImplicitLinking = Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking;
+                    await (origin.IsAddressUnknown
+                        ? client.OnJoinWithoutAddress(enableImplicitLinking)
+                        : client.OnJoin(origin.IPAddress, enableImplicitLinking));
                 }
 
                 catch (Exception e)
@@ -1132,7 +1136,7 @@ namespace IW4MAdmin
                 }
             }
 
-            else if (client.IPAddress != null && client.State == ClientState.Disconnecting ||
+            else if ((client.IPAddress != null || origin.IsAddressUnknown) && client.State == ClientState.Disconnecting ||
                 client.Level == Permission.Banned)
             {
                 ServerLogger.LogWarning("{Client} state is Unknown (probably kicked), but they are still connected. trying to kick again...", origin.ToString());
@@ -1191,12 +1195,12 @@ namespace IW4MAdmin
             };
         }
 
-        
         // some networks, such as Docker's, give everyone the address of the proxy for good. Those players must get in too
         private static readonly TimeSpan ProxyAddressPatience = TimeSpan.FromSeconds(30);
 
         /// <summary>
-        /// Someone who just came through a proxy and is listed with its address has no known address yet
+        /// Someone who came through a proxy and is listed with its address has no known address. It is never taken for
+        /// theirs, as a ban would hit everyone. If it stays like that, they are let in without one
         /// </summary>
         private void DisregardProxyAddress(IEnumerable<EFClient> listedClients, List<EFClient> currentClients)
         {
@@ -1209,10 +1213,8 @@ namespace IW4MAdmin
             {
                 var known = currentClients.FirstOrDefault(current => current.NetworkId == client.NetworkId);
 
-                if (known is null || DateTime.UtcNow - known.ConnectionTime < ProxyAddressPatience)
-                {
-                    client.IPAddress = null;
-                }
+                client.IPAddress = null;
+                client.IsAddressUnknown = known is not null && DateTime.UtcNow - known.ConnectionTime >= ProxyAddressPatience;
             }
         }
 
@@ -1222,7 +1224,7 @@ namespace IW4MAdmin
         /// </summary>
         private void LogPlayersNeverListed(IEnumerable<EFClient> disconnectingClients, string[] statusLines)
         {
-            foreach (var client in disconnectingClients.Where(client => !client.IsBot && client.IPAddress is null))
+            foreach (var client in disconnectingClients.Where(client => client is { IsBot: false, IPAddress: null, HasJoinedWithoutAddress: false }))
             {
                 var slot = client.ClientNumber.ToString();
                 var listed = (statusLines ?? []).Select(line => line.Trim())

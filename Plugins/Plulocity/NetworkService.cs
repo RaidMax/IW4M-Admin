@@ -302,8 +302,18 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
     }
 
     public Task<ServerNetworkResult> SayAsync(KnownNetwork known, GameNetworkServer server, string message,
-        CancellationToken token) => RequestAsync(known, PlulocityProtocol.SayCommand(server.Name,
-        message.FormatMessageForEngine(known.Host.RconParser.Configuration)), token);
+        CancellationToken token)
+    {
+        // looks the same as a message to all of the servers
+        if (server.IsOnline && known.MonitoredAs(server) is { } monitored)
+        {
+            monitored.Broadcast(message);
+            return Task.FromResult(new ServerNetworkResult(true));
+        }
+
+        return RequestAsync(known, PlulocityProtocol.SayCommand(server.Name,
+            message.FormatMessageForEngine(known.Host.RconParser.Configuration)), token);
+    }
 
     /// <summary>What is behind a network. Null if the answer is incomplete</summary>
     public static async Task<GameNetwork?> ListAsync(IRConConnection connection, CancellationToken token) =>

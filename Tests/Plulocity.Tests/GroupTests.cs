@@ -123,6 +123,25 @@ public class GroupTests : IDisposable
     private Task Leave(EFClient client) => _groups.OnClientLeft(new ClientStateDisposeEvent { Client = client }, CancellationToken.None);
     private List<Alert.AlertState> Alerts => ((FakeManager)(object)_manager).Alerts.Added;
 
+    [Fact]
+    public async Task A_message_to_a_monitored_server_is_sent_as_one_to_all_of_them_is()
+    {
+        await Update();
+        _proxy.Received.Clear();
+        _servers[0].RconParser = _servers[1].RconParser = ((FakeManager)(object)_manager).Parsers[0];
+        typeof(Server).GetField("ServerLogger", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_servers[1], NullLogger.Instance);
+        var bravo = Assert.Single(_groups.GetNetworks()).Servers[1];
+        Assert.True((await _groups.SayAsync(bravo, "hello", CancellationToken.None)).Success);
+        var sent = Assert.Single(((FakeManager)(object)_manager).GameEvents);
+        Assert.Equal((GameEvent.EventType.Broadcast, _servers[1]), (sent.Type, sent.Owner));
+        Assert.Empty(_proxy.Received);
+
+        _online = false; // the proxy says why it does not work
+        await Update();
+        await _groups.SayAsync(bravo, "hello", CancellationToken.None);
+        Assert.StartsWith("plulocity say bravo ", _proxy.Received.Last());
+    }
+
     // ---- which servers belong together ----
 
     [Fact]

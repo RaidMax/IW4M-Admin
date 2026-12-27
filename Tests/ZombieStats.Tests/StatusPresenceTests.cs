@@ -73,13 +73,15 @@ public class StatusPresenceTests
     }
 
     /// <summary>
-    /// Status pads the address to 22 characters and the qport to 6, so the longest of both run together. Missing
+    /// Status pads the address to 22 characters and the qport to 5, so the longest of both run together. Missing
     /// that player dropped them seconds after joining and lost their whole game.
     /// </summary>
     [Theory]
     [InlineData("170.100.100.100:-17810-22169", -22169)]
     [InlineData("170.100.100.100:-17810 -2216", -2216)]
     [InlineData("170.100.100.100:-17810 22169", 22169)]
+    [InlineData("170.100.100.100:-1781022169", 22169)]
+    [InlineData("170.100.100.100:-17810  2216", 2216)]
     [InlineData("170.100.100.100:28960 -22169", -22169)]
     public void An_address_that_runs_into_the_next_column_is_still_read(string columns, int qPort)
     {

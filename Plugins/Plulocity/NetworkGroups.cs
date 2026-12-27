@@ -21,7 +21,7 @@ namespace IW4MAdmin.Plugins.Plulocity;
 /// </summary>
 public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration configuration,
     IRConConnectionFactory connectionFactory, NetworkService networks, ApplicationConfiguration appConfig,
-    ManagedServers servers) : IServerNetworkProvider, IServerSource
+    ManagedServers servers, TimeProvider timeProvider) : IServerNetworkProvider, IServerSource
 {
     private static readonly TimeSpan MoveMemory = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan QuickMove = TimeSpan.FromSeconds(10);
@@ -30,9 +30,9 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
     public TimeSpan WarningDelay { get; set; } = TimeSpan.FromMinutes(1);
 
     private readonly ConcurrentDictionary<(string Address, string Password, string Parser), IRConConnection> _connections = new();
-    private readonly ConcurrentDictionary<(long NetworkId, Reference.Game Game), (EFClient Client, DateTime At)> _left = new();
-    private readonly ConcurrentDictionary<string, DateTime> _groupedSince = new();
-    private readonly ConcurrentDictionary<(string NetworkId, string Server), DateTime> _missingSince = new();
+    private readonly ConcurrentDictionary<(long NetworkId, Reference.Game Game), (EFClient Client, DateTimeOffset At)> _left = new();
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _groupedSince = new();
+    private readonly ConcurrentDictionary<(string NetworkId, string Server), DateTimeOffset> _missingSince = new();
     private readonly ConcurrentDictionary<string, string> _problems = new();
     private CancellationTokenSource? _running;
     private bool _isStarted;
@@ -115,6 +115,8 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
             }
         }));
     }
+
+    public string Name => ManagedServers.ManagedBy;
 
     public bool HasServers => configuration.Networks?.Any(network => network.AddsServers) ?? false;
 
@@ -209,7 +211,7 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
 
         foreach (var (name, server) in monitored)
         {
-            _groupedSince.TryAdd(server.Id, DateTime.UtcNow);
+            _groupedSince.TryAdd(server.Id, timeProvider.GetUtcNow());
             // it can reach the servers from another address than the one in the settings
             server.ProxyAddress = network.Servers.First(item => item.Name == name).ProxyAddress ?? proxy.Address;
             // the servers themselves can only be reached through the network
@@ -244,7 +246,7 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
             _missingSince.TryRemove((id, name), out _);
         }
 
-        var now = DateTime.UtcNow;
+        var now = timeProvider.GetUtcNow();
         var missing = network.Servers.Where(server => !monitored.ContainsKey(server.Name) &&
             !handled.Contains(server.Name) && now - _missingSince.GetOrAdd((id, server.Name), now) >= WarningDelay).ToList();
         if (missing.Count == 0)
@@ -303,22 +305,22 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
 
     public IReadOnlyList<ServerNetwork> GetNetworks() => networks.All.Select(networks.Export).ToList();
 
-    public NetworkServer? Locate(EFClient client) => client.CurrentServer is { } current &&
+    public ServerNetworkMember? Locate(EFClient client) => client.CurrentServer is { } current &&
         networks.FindFor(current) is { } known && known.ServerOf(client) is { } server
             ? networks.Export(known).Servers.First(item => item.Name == server.Name)
             : null;
 
-    public Task<ServerNetworkResult> MoveAsync(EFClient client, NetworkServer destination, CancellationToken token) =>
+    public Task<ServerNetworkResult> MoveAsync(EFClient client, ServerNetworkMember destination, CancellationToken token) =>
         Find(destination) is var (known, server) && client.CurrentServer is { } current && networks.FindFor(current)?.Id == known.Id
             ? networks.MoveAsync(known, client, server, token)
             : Task.FromResult(new ServerNetworkResult(false));
 
-    public Task<ServerNetworkResult> SayAsync(NetworkServer server, string message, CancellationToken token) =>
+    public Task<ServerNetworkResult> SayAsync(ServerNetworkMember server, string message, CancellationToken token) =>
         Find(server) is var (known, item)
             ? networks.SayAsync(known, item, message, token)
             : Task.FromResult(new ServerNetworkResult(false));
 
-    private (KnownNetwork, GameNetworkServer)? Find(NetworkServer server) =>
+    private (KnownNetwork, GameNetworkServer)? Find(ServerNetworkMember server) =>
         networks.Find(server.ServerNetworkId) is { } known &&
         known.Network.Servers.FirstOrDefault(item => item.Name == server.Name) is { } found
             ? (known, found)
@@ -333,12 +335,12 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
             return Task.CompletedTask;
         }
 
-        foreach (var left in _left.Where(left => DateTime.UtcNow - left.Value.At > MoveMemory))
+        foreach (var left in _left.Where(left => timeProvider.GetUtcNow() - left.Value.At > MoveMemory))
         {
             _left.TryRemove(left);
         }
 
-        _left[(client.NetworkId, client.GameName)] = (client, DateTime.UtcNow);
+        _left[(client.NetworkId, client.GameName)] = (client, timeProvider.GetUtcNow());
         return Task.CompletedTask;
     }
 
@@ -354,17 +356,17 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
             .Where(other => other.NetworkId == client.NetworkId && other.GameName == client.GameName)
             .MaxBy(other => other.ConnectionTime);
         var isStillThere = previous is not null;
-        var leftAt = DateTime.MinValue;
+        var leftAt = DateTimeOffset.MinValue;
 
         if (previous is null && _left.TryGetValue((client.NetworkId, client.GameName), out var left) &&
-            DateTime.UtcNow - left.At < MoveMemory)
+            timeProvider.GetUtcNow() - left.At < MoveMemory)
         {
             (previous, leftAt) = left;
         }
 
         // Everyone on a server joins when IW4MAdmin starts. It has not seen any of them before, moved or not.
         if (previous is null && (!_groupedSince.TryGetValue(server.Id, out var since) ||
-                                 DateTime.UtcNow - since < MoveMemory))
+                                 timeProvider.GetUtcNow() - since < MoveMemory))
         {
             return null;
         }
@@ -379,7 +381,7 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
         }
         else
         {
-            from = isStillThere || DateTime.UtcNow - leftAt <= QuickMove
+            from = isStillThere || timeProvider.GetUtcNow() - leftAt <= QuickMove
                 ? monitored.FirstOrDefault(item => item.Value.Id == previous?.CurrentServer?.Id).Key
                 : null;
         }

@@ -20,44 +20,23 @@ public interface IServerNetworks
     ServerNetwork? Find(Server server);
 
     /// <summary>The server of a network this player is on, or null if they are on none or it is not known</summary>
-    NetworkServer? Locate(EFClient client);
+    ServerNetworkMember? Locate(EFClient client);
 
     /// <summary>
     /// Moves a player to another server of their network. Does not check permissions, so the caller has to.
     /// Success means that the network has moved them. <see cref="Events.IManagementEventSubscriptions.ClientMoved"/>
     /// follows when they have arrived.
     /// </summary>
-    Task<ServerNetworkResult> MoveAsync(EFClient client, NetworkServer destination, CancellationToken token = default);
+    Task<ServerNetworkResult> MoveAsync(EFClient client, ServerNetworkMember destination, CancellationToken token = default);
 
     /// <summary>
     /// Sends a message to everyone on one server. Does not check permissions, so the caller has to.
     /// </summary>
-    Task<ServerNetworkResult> SayAsync(NetworkServer server, string message, CancellationToken token = default);
-}
-
-/// <summary>
-/// Tells IW4MAdmin of networks. Register an implementation in <c>RegisterDependencies</c> of a compiled plugin. Others
-/// use <see cref="IServerNetworks"/>, which puts all of them together and deals with their failures.
-/// </summary>
-public interface IServerNetworkProvider
-{
-    /// <summary>Called often, so it should answer from memory</summary>
-    IReadOnlyList<ServerNetwork> GetNetworks();
-
-    /// <inheritdoc cref="IServerNetworks.Locate"/>
-    NetworkServer? Locate(EFClient client);
+    Task<ServerNetworkResult> SayAsync(ServerNetworkMember server, string message, CancellationToken token = default);
 
     /// <summary>
-    /// Finds out if a player who joins a monitored server was moved there from another monitored one. Asked before
-    /// anyone hears of the join, which waits for the answer. IW4MAdmin raises the event for these moves. A provider
-    /// raises it itself for players who move behind a network that is monitored as one server, as nobody joins there.
+    /// If a player who is joining was moved there, or null. Never takes longer than a join can wait. IW4MAdmin asks this
+    /// itself: <see cref="EFClient.MoveInfo"/> has the answer, and <see cref="Events.IManagementEventSubscriptions.ClientMoved"/> tells of it.
     /// </summary>
-    /// <returns>the move, or null if this is a visit of its own</returns>
-    Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token);
-
-    /// <inheritdoc cref="IServerNetworks.MoveAsync"/>
-    Task<ServerNetworkResult> MoveAsync(EFClient client, NetworkServer destination, CancellationToken token);
-
-    /// <inheritdoc cref="IServerNetworks.SayAsync"/>
-    Task<ServerNetworkResult> SayAsync(NetworkServer server, string message, CancellationToken token);
+    Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token = default);
 }

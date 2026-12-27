@@ -453,7 +453,8 @@ namespace IW4MAdmin.Application.RConParsers
         {
             var columns = statusLine.Split(' ', 5, StringSplitOptions.RemoveEmptyEntries);
 
-            // they have left, and some games no longer list their name. Their state is where the ping is otherwise
+            // Only keeps the warning below from being logged. A line without a name was not matched either way, and is
+            // normal for someone who has just left. ZMBI is in the ping column
             if (columns.Take(4).Contains("ZMBI"))
             {
                 return;

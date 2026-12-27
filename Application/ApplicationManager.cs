@@ -711,21 +711,23 @@ namespace IW4MAdmin.Application
 
         private async Task InitializeServers()
         {
-            var configurations = (_appConfig.Servers ?? []).ToList();
+            var configurations = (_appConfig.Servers ?? []).Select(server => (Server: server, ManagedBy: (string)null)).ToList();
             var failedSources = 0;
             var successServers = 0;
             Exception lastException = null;
 
             var sources = _serviceProvider.GetServices<IServerSource>().Where(source => source.HasServers)
-                .SelectMany(source => source.GetServersAsync(this, CancellationToken)).ToList();
+                .SelectMany(source => source.GetServersAsync(this, CancellationToken)
+                    .Select(servers => (source.Name, Servers: servers))).ToList();
 
-            foreach (var source in sources)
+            foreach (var (name, servers) in sources)
             {
                 try
                 {
-                    var known = configurations.Select(server => $"{server.IPAddress}:{server.Port}").ToHashSet();
-                    configurations.AddRange((await source)
-                        .Where(server => known.Add($"{server.IPAddress}:{server.Port}")));
+                    var known = configurations.Select(item => $"{item.Server.IPAddress}:{item.Server.Port}").ToHashSet();
+                    configurations.AddRange((await servers)
+                        .Where(server => known.Add($"{server.IPAddress}:{server.Port}"))
+                        .Select(server => (server, name)));
                 }
                 catch (Exception ex) when (!_isRunningTokenSource.IsCancellationRequested)
                 {
@@ -752,13 +754,14 @@ namespace IW4MAdmin.Application
                 return;
             }
 
-            async Task InitializeEachServer(ServerConfiguration configuration)
+            async Task InitializeEachServer(ServerConfiguration configuration, string managedBy)
             {
                 IW4MServer serverInstance = null;
                 try
                 {
                     // todo: this might not always be an IW4MServer
                     serverInstance = _serverInstanceFactory.CreateServer(configuration, this) as IW4MServer;
+                    serverInstance!.ManagedBy = managedBy;
                     using (LogContext.PushProperty("Server", serverInstance!.ToString()))
                     {
                         _logger.LogInformation("Beginning server communication initialization");
@@ -799,7 +802,7 @@ namespace IW4MAdmin.Application
                 }
             }
 
-            await Task.WhenAll(configurations.Select(InitializeEachServer).ToArray());
+            await Task.WhenAll(configurations.Select(item => InitializeEachServer(item.Server, item.ManagedBy)).ToArray());
 
             if (AllowOfflineServers)
             {
@@ -1159,7 +1162,13 @@ namespace IW4MAdmin.Application
 
         public IAlertManager AlertManager => _alertManager;
         
-        public async Task<Server> AddServerAsync(ServerConfiguration config, bool persistConfig = true, CancellationToken token = default)
+        public Task<Server> AddServerAsync(ServerConfiguration config, bool persistConfig = true, CancellationToken token = default) =>
+            AddServerAsync(config, persistConfig, null, token);
+
+        public Task<Server> AddManagedServerAsync(ServerConfiguration config, string managedBy, CancellationToken token = default) =>
+            AddServerAsync(config, false, managedBy, token);
+
+        private async Task<Server> AddServerAsync(ServerConfiguration config, bool persistConfig, string managedBy, CancellationToken token)
         {
             var serverKey = $"{config.IPAddress}:{config.Port}";
             await _isPolling.Task.WaitAsync(token);
@@ -1193,6 +1202,7 @@ namespace IW4MAdmin.Application
                 }
 
                 serverInstance = _serverInstanceFactory.CreateServer(config, this) as IW4MServer;
+                serverInstance!.ManagedBy = managedBy;
                 
                 using (LogContext.PushProperty("Server", serverInstance!.ToString()))
                 {
@@ -1214,11 +1224,11 @@ namespace IW4MAdmin.Application
                 return serverInstance;
             }
             // tried again by itself, rather than by the plugin with a new instance each time
-            catch (Exception ex) when (config.ManagedBy is not null && serverInstance is not null &&
+            catch (Exception ex) when (managedBy is not null && serverInstance is not null &&
                                        !_isRunningTokenSource.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Server {ServerKey} of {Plugin} cannot be monitored yet, waiting for it",
-                    serverKey, config.ManagedBy);
+                    serverKey, managedBy);
 
                 if (_offlineServers.TryAdd(serverKey, serverInstance))
                 {
@@ -1428,13 +1438,20 @@ namespace IW4MAdmin.Application
                 .Select(s => $"{s.IPAddress}:{s.Port}")
                 .ToHashSet();
 
+            // Those that are in the settings now belong to them
+            foreach (var server in _servers.Concat(_offlineServers.Select(server => KeyValuePair.Create(server.Key, (Server)server.Value)))
+                         .Where(server => configuredServerIds.Contains(server.Key)))
+            {
+                server.Value.ManagedBy = null;
+            }
+
             // Find servers to remove (in current but not in config)
             var serversToRemove = currentServerIds.Except(configuredServerIds)
-                .Where(id => !_servers.TryGetValue(id, out var server) || server.ServerConfig?.ManagedBy is null).ToList();
+                .Where(id => !_servers.TryGetValue(id, out var server) || server.ManagedBy is null).ToList();
 
             // Stop waiting for offline servers that are no longer in config
             foreach (var serverKey in _offlineServers.Where(server => !configuredServerIds.Contains(server.Key) &&
-                         server.Value.ServerConfig?.ManagedBy is null).Select(server => server.Key))
+                         server.Value.ManagedBy is null).Select(server => server.Key))
             {
                 _offlineServers.TryRemove(serverKey, out _);
             }

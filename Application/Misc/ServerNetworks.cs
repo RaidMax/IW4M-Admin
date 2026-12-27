@@ -26,19 +26,18 @@ public class ServerNetworks(IEnumerable<IServerNetworkProvider> providers, ILogg
     public ServerNetwork? Find(Server server) => GetAll().FirstOrDefault(network => network.Monitored?.Id == server.Id ||
         network.Servers.Any(item => item.Monitored?.Id == server.Id));
 
-    public NetworkServer? Locate(EFClient client) => providers
+    public ServerNetworkMember? Locate(EFClient client) => providers
         .Select(provider => Try(provider, () => provider.Locate(client), null))
         .FirstOrDefault(server => server is not null);
 
-    public Task<ServerNetworkResult> MoveAsync(EFClient client, NetworkServer destination, CancellationToken token = default) =>
+    public Task<ServerNetworkResult> MoveAsync(EFClient client, ServerNetworkMember destination, CancellationToken token = default) =>
         RequestAsync(destination, network => network.CanMove,
             provider => provider.MoveAsync(client, destination, token), token);
 
-    public Task<ServerNetworkResult> SayAsync(NetworkServer server, string message, CancellationToken token = default) =>
+    public Task<ServerNetworkResult> SayAsync(ServerNetworkMember server, string message, CancellationToken token = default) =>
         RequestAsync(server, network => network.CanMessage, provider => provider.SayAsync(server, message, token), token);
 
-    /// <summary>If a player who joins was moved there. Does not take longer than a join can wait</summary>
-    public async Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token)
+    public async Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token = default)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(MoveDetectionTimeout);
@@ -62,7 +61,7 @@ public class ServerNetworks(IEnumerable<IServerNetworkProvider> providers, ILogg
         return null;
     }
 
-    private async Task<ServerNetworkResult> RequestAsync(NetworkServer server, Func<ServerNetwork, bool> isPossible,
+    private async Task<ServerNetworkResult> RequestAsync(ServerNetworkMember server, Func<ServerNetwork, bool> isPossible,
         Func<IServerNetworkProvider, Task<ServerNetworkResult>> request, CancellationToken token)
     {
         var provider = providers.FirstOrDefault(provider => NetworksOf(provider)

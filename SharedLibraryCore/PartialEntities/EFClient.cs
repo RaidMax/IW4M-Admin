@@ -107,7 +107,7 @@ namespace SharedLibraryCore.Database.Models
         /// Set if they were moved here from another server, which is no new visit: there is no need to welcome them,
         /// or to check again what their last server already did. Null if they connected by themself.
         /// </summary>
-        [NotMapped] public ClientMove Move { get; set; }
+        [NotMapped] public ClientMove MoveInfo { get; set; }
 
         [NotMapped] private bool _isMoveAnnounced;
 
@@ -758,14 +758,14 @@ namespace SharedLibraryCore.Database.Models
                 Client = this
             });
 
-            if (Move is not null && !_isMoveAnnounced)
+            if (MoveInfo is not null && !_isMoveAnnounced)
             {
                 _isMoveAnnounced = true;
                 CurrentServer.Manager.QueueEvent(new ClientMoveEvent
                 {
                     Source = CurrentServer,
                     Client = this,
-                    Move = Move
+                    Move = MoveInfo
                 });
             }
         }

@@ -34,7 +34,7 @@ public class ServerNetworksTests : IDisposable
         _proxy = new Proxy(command => command == "plulocity" ? [List()] : ["{\"ok\":true}\n"]);
         _view = Server(_proxy);
         _view.EventParser = DispatchProxy.Create<IEventParser, GroupTests.Parser>();
-        var provider = new NetworkGroups(NullLogger<NetworkGroups>.Instance, new PlulocityConfiguration(), null!, _service, new ApplicationConfiguration(), null!);
+        var provider = new NetworkGroups(NullLogger<NetworkGroups>.Instance, new PlulocityConfiguration(), null!, _service, new ApplicationConfiguration(), null!, TimeProvider.System);
         _networks = new ServerNetworks([new Broken(), provider], NullLogger<ServerNetworks>.Instance);
     }
 
@@ -67,7 +67,7 @@ public class ServerNetworksTests : IDisposable
     {
         var none = new ServerNetworks([], NullLogger<ServerNetworks>.Instance);
         var client = Join(0, 100);
-        var server = new NetworkServer { ServerNetworkId = "x", Name = "alpha" };
+        var server = new ServerNetworkMember { ServerNetworkId = "x", Name = "alpha" };
         Assert.Empty(none.GetAll());
         Assert.Null(none.Find(_view));
         Assert.Null(none.Locate(client));
@@ -91,7 +91,7 @@ public class ServerNetworksTests : IDisposable
         Assert.Equal("plulocity move 0 bravo", _proxy.Received.Last());
         Assert.True((await _networks.SayAsync(network.Servers[1], "hello")).Success);
         Assert.False((await _networks.MoveAsync(client, network.Servers[1] with { Name = "nowhere" })).Success);
-        Assert.False((await _networks.SayAsync(new NetworkServer { ServerNetworkId = "broken", Name = "x" }, "hello")).Success);
+        Assert.False((await _networks.SayAsync(new ServerNetworkMember { ServerNetworkId = "broken", Name = "x" }, "hello")).Success);
     }
 
     [Fact]
@@ -138,11 +138,10 @@ public class ServerNetworksTests : IDisposable
     public async Task A_join_goes_on_if_a_provider_fails_or_never_answers(bool fails)
     {
         var networks = new ServerNetworks([new Broken { Hangs = !fails }], NullLogger<ServerNetworks>.Instance);
-        typeof(IW4MAdmin.IW4MServer).GetField("_serviceProvider", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(_view, new ServiceCollection().AddSingleton(networks).BuildServiceProvider());
-        var detect = typeof(IW4MAdmin.IW4MServer).GetMethod("DetectMove", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var move = (Task<ClientMove?>)detect.Invoke(_view, [Join(0, 100)])!;
-        Assert.Null(await move.WaitAsync(TimeSpan.FromSeconds(5)));
+        GroupTests.SetProxiedPlayers(_view, networks);
+        var client = Join(0, 100);
+        await GroupTests.OnProxiedPlayers<Task>(_view, "OnArrivedAsync", client).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(client.MoveInfo);
     }
 
     [Fact]
@@ -184,10 +183,10 @@ public class ServerNetworksTests : IDisposable
     {
         public bool Hangs { get; init; }
         public IReadOnlyList<ServerNetwork> GetNetworks() => throw new InvalidOperationException();
-        public NetworkServer Locate(EFClient client) => throw new InvalidOperationException();
+        public ServerNetworkMember Locate(EFClient client) => throw new InvalidOperationException();
         public Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token) =>
             Hangs ? new TaskCompletionSource<ClientMove?>().Task : throw new InvalidOperationException();
-        public Task<ServerNetworkResult> MoveAsync(EFClient client, NetworkServer destination, CancellationToken token) => throw new InvalidOperationException();
-        public Task<ServerNetworkResult> SayAsync(NetworkServer server, string message, CancellationToken token) => throw new InvalidOperationException();
+        public Task<ServerNetworkResult> MoveAsync(EFClient client, ServerNetworkMember destination, CancellationToken token) => throw new InvalidOperationException();
+        public Task<ServerNetworkResult> SayAsync(ServerNetworkMember server, string message, CancellationToken token) => throw new InvalidOperationException();
     }
 }

@@ -72,7 +72,7 @@ public static class ServerNetworkMerge
             IPAddress = first.IPAddress,
             Port = first.Port,
             ExternalIPAddress = first.ExternalIPAddress,
-            ExternalPort = first.ExternalPort,
+            JoinPort = first.JoinPort,
             ResolvedExternalIPAddress = first.ResolvedExternalIPAddress,
             ConnectProtocolUrl = first.ConnectProtocolUrl,
             IsPasswordProtected = first.IsPasswordProtected

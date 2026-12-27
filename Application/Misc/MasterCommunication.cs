@@ -139,7 +139,7 @@ namespace IW4MAdmin.Application.Misc
                 Version = Program.Version,
                 // one that a plugin added is not listed until it is known where players connect
                 Servers = _manager.GetServers()
-                            .Where(s => s.ServerConfig?.ManagedBy is null || s.JoinAddress is not null).Select(s =>
+                            .Where(s => s.ManagedBy is null || s.JoinAddress is not null).Select(s =>
                             new ApiServer
                             {
                                 ClientNum = s.ClientNum,

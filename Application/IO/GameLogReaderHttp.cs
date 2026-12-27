@@ -34,7 +34,7 @@ namespace IW4MAdmin.Application.IO
         }
 
         /// <summary>
-        /// A login in the address (http://user:password@host) is sent the usual way, and not as part of the address
+        /// HttpClient ignores credentials in a url (http://user:password@host), so they are sent as HTTP basic auth
         /// </summary>
         private static IGameLogServer CreateApi(Uri address)
         {

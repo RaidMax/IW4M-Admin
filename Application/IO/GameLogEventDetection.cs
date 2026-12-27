@@ -15,7 +15,8 @@ namespace IW4MAdmin.Application.IO
         ILogger<GameLogEventDetection> logger,
         IW4MServer server,
         Uri[] gameLogUris,
-        IGameLogReaderFactory gameLogReaderFactory)
+        IGameLogReaderFactory gameLogReaderFactory,
+        TimeProvider timeProvider)
         : IDisposable
     {
         private long _previousFileSize;
@@ -31,7 +32,7 @@ namespace IW4MAdmin.Application.IO
         private readonly CancellationTokenSource _cts = new();
         private bool _disposed;
         private string _lastError;
-        private DateTime? _unreachableSince;
+        private DateTimeOffset? _unreachableSince;
         private static readonly TimeSpan LogServerPatience = TimeSpan.FromSeconds(30);
 
         public async Task PollForChanges()
@@ -51,7 +52,8 @@ namespace IW4MAdmin.Application.IO
                     }
 
                     // a log server is back soon after a restart, so it is only worth mentioning if it is not
-                    catch (ApiRequestException) when (DateTime.UtcNow - (_unreachableSince ??= DateTime.UtcNow) < LogServerPatience)
+                    catch (ApiRequestException) when (
+                        timeProvider.GetUtcNow() - (_unreachableSince ??= timeProvider.GetUtcNow()) < LogServerPatience)
                     {
                     }
 

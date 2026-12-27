@@ -131,7 +131,7 @@ public partial class ServerCard : IAsyncDisposable
         // affordance is visible before the user actually clicks.
         if (e.CtrlKey || e.MetaKey)
         {
-            var connectCmd = $"connect {Model.ExternalIPAddress}:{Model.ExternalPort}";
+            var connectCmd = $"connect {Model.ExternalIPAddress}:{Model.JoinPort}";
             var ok = await JS.InvokeAsync<bool>("copyToClipboard", connectCmd);
             if (ok)
             {

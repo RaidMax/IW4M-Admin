@@ -52,23 +52,29 @@ public class ServerSourceTests
     public async Task Editing_the_settings_leaves_servers_of_plugins_alone()
     {
         foreach (var (key, plugin) in new[] { ("a:1", null), ("b:1", "Plugin") })
-            _offline[key] = (IW4MServer)Factory_.Make(new ServerConfiguration { IPAddress = key[..1], Port = 1, ManagedBy = plugin });
-        _servers["c:1"] = Factory_.Make(new ServerConfiguration { IPAddress = "c", Port = 1, ManagedBy = "Plugin" });
+            _offline[key] = (IW4MServer)Factory_.Make(new ServerConfiguration { IPAddress = key[..1], Port = 1 }, plugin);
+        _servers["c:1"] = Factory_.Make(new ServerConfiguration { IPAddress = "c", Port = 1 }, "Plugin");
 
         await Call("ReconcileServersWithConfigAsync", new ApplicationConfiguration { Servers = [] });
 
         Assert.Equal(["b:1"], _offline.Keys);
         Assert.Equal(["c:1"], _servers.Keys);
+
+        // once they are in the settings, they are like any other there
+        await Call("ReconcileServersWithConfigAsync", new ApplicationConfiguration { Servers = [new() { IPAddress = "b", Port = 1 }, new() { IPAddress = "c", Port = 1 }] });
+        Assert.Equal((null, null), (_offline["b:1"].ManagedBy, _servers["c:1"].ManagedBy));
+        await Call("ReconcileServersWithConfigAsync", new ApplicationConfiguration { Servers = [new() { IPAddress = "c", Port = 1 }] });
+        Assert.Empty(_offline);
     }
 
     [Fact]
     public async Task A_server_of_a_plugin_that_does_not_answer_is_waited_for_once()
     {
-        var server = new ServerConfiguration { IPAddress = "a", Port = 1, ManagedBy = "Plugin" };
-        Assert.Null(await _manager.AddServerAsync(server, false));
-        Assert.Null(await _manager.AddServerAsync(server, false));
+        var server = new ServerConfiguration { IPAddress = "a", Port = 1 };
+        Assert.Null(await _manager.AddManagedServerAsync(server, "Plugin"));
+        Assert.Null(await _manager.AddManagedServerAsync(server, "Plugin"));
         Assert.Single(_factory.Created);
-        Assert.Equal(["a:1"], _offline.Keys);
+        Assert.Equal(("a:1", "Plugin"), (_offline.Single().Key, _offline.Single().Value.ManagedBy));
         Assert.True(await _manager.RemoveServerAsync("a:1"));
         Assert.Empty(_offline);
 
@@ -147,6 +153,7 @@ public class ServerSourceTests
     private class Source : IServerSource
     {
         public Func<IReadOnlyList<ServerConfiguration>>[] Answers { get; set; } = [];
+        public string Name => "Plugin";
         public bool HasServers => Answers.Length > 0;
         public IEnumerable<Task<IReadOnlyList<ServerConfiguration>>> GetServersAsync(IManager manager, CancellationToken token) =>
             Answers.Select(answer => Task.Run(answer, token));
@@ -164,10 +171,11 @@ public class ServerSourceTests
         public bool Fails { get; set; }
 
         /// <summary>Nothing is behind it, so it cannot be initialized</summary>
-        public static Server Make(ServerConfiguration configuration)
+        public static Server Make(ServerConfiguration configuration, string? managedBy = null)
         {
             var server = Check.Server(new Data.Models.Server.EFServer { Port = configuration.Port });
             typeof(Server).GetField("<ServerConfig>k__BackingField", Hidden)!.SetValue(server, configuration);
+            server.ManagedBy = managedBy;
             return server;
         }
 

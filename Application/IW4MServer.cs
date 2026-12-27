@@ -8,7 +8,6 @@ using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -61,6 +60,8 @@ namespace IW4MAdmin
         private readonly ApplicationConfiguration _appConfig;
         private ServerLatencyMonitoringService _latencyMonitoringService;
 
+        internal ProxiedPlayers ProxiedPlayers { get; private set; }
+
         public override bool IsErrorState => _stateChecker.IsInErrorState();
 
         public IW4MServer(
@@ -89,6 +90,8 @@ namespace IW4MAdmin
             _statManager = serviceProvider.GetRequiredService<StatManager>();
             _appConfig =  serviceProvider.GetService<ApplicationConfiguration>();
             _stateChecker = stateChecker;
+            ProxiedPlayers = new ProxiedPlayers(this, serviceProvider.GetRequiredService<IServerNetworks>(),
+                serviceProvider.GetRequiredService<TimeProvider>(), ServerLogger);
             
             IGameServerEventSubscriptions.MonitoringStarted += async (gameEvent, token) =>
             {
@@ -144,10 +147,7 @@ namespace IW4MAdmin
             client.State = ClientState.Connecting;
 
             Clients[client.ClientNumber] = client;
-            client.Move = await DetectMove(client);
-            _movedAway.TryRemove(client.NetworkId, out _);
-            // only now, as those who hear of them leaving have to be able to see that they were moved
-            (client.Move?.PreviousClient?.CurrentServer as IW4MServer)?.LetGoOf(client.Move.PreviousClient);
+            await ProxiedPlayers.OnArrivedAsync(client);
             
             ServerLogger.LogDebug("End PreConnect for {client}", client.ToString());
             var e = new GameEvent
@@ -165,57 +165,6 @@ namespace IW4MAdmin
             });
             return client;
         }
-
-        private async Task<ClientMove> DetectMove(EFClient client)
-        {
-            if (client.IsBot || await _serviceProvider.GetRequiredService<ServerNetworks>()
-                    .DetectMoveAsync(client, Manager.CancellationToken) is not { } move)
-            {
-                return null;
-            }
-
-            ServerLogger.LogInformation("{Client} was moved here from {Server}", client.ToString(), move.From.Name);
-
-            // enough to know that they had been moved there too, or each move would hold on to all before
-            if (move.PreviousClient is { Move: not null } previous)
-            {
-                previous.Move = previous.Move with { PreviousClient = null };
-            }
-
-            return move;
-        }
-
-        // as long as a status reply from before they left can take to be dealt with
-        private static readonly TimeSpan LateStatusTime = TimeSpan.FromSeconds(15);
-        private readonly ConcurrentDictionary<long, DateTime> _movedAway = new();
-
-        /// <summary>
-        /// Takes a player off this server who is known to be on another one now. A server that crashed does not tell
-        /// that they left, and they would count on both until it is given up on.
-        /// </summary>
-        private void LetGoOf(EFClient client)
-        {
-            _movedAway[client.NetworkId] = DateTime.UtcNow;
-
-            if (!GetClientsAsList().Any(current => ReferenceEquals(current, client)))
-            {
-                return;
-            }
-
-            Manager.AddEvent(new GameEvent
-            {
-                Type = GameEvent.EventType.PreDisconnect,
-                Origin = client,
-                Owner = this,
-                Source = GameEvent.EventSource.Status
-            });
-        }
-
-        /// <summary>
-        /// If a status reply that lists them can be from before they were moved away. The log says so if they come back
-        /// </summary>
-        private bool HasMovedAway(EFClient client) => _movedAway.TryGetValue(client.NetworkId, out var movedAt) &&
-            DateTime.UtcNow - movedAt < LateStatusTime;
 
         public override async Task OnClientDisconnected(EFClient client)
         {
@@ -515,7 +464,7 @@ namespace IW4MAdmin
                         }
                                  
                         // before OnJoin, which saves the client
-                        if (E.Origin.Move is null)
+                        if (E.Origin.MoveInfo is null)
                         {
                             E.Origin.Connections += 1;
                         }
@@ -531,7 +480,7 @@ namespace IW4MAdmin
                             var messageCount = await context.InboxMessages
                                 .CountAsync(msg => msg.DestinationClientId == E.Origin.ClientId && !msg.IsDelivered);
       
-                            if (messageCount > 0 && E.Origin.Move is null)
+                            if (messageCount > 0 && E.Origin.MoveInfo is null)
                             {
                                 E.Origin.Tell(_translationLookup["SERVER_JOIN_OFFLINE_MESSAGES"]);
                             }
@@ -607,7 +556,7 @@ namespace IW4MAdmin
 
                         // they are those of this server, so also of interest to someone who was moved here, if there are any
                         if (E.Origin.Level > Permission.Moderator &&
-                            (E.Origin.Move is null || E.Owner.Reports.Count > 0))
+                            (E.Origin.MoveInfo is null || E.Owner.Reports.Count > 0))
                         {
                             E.Origin.Tell(loc["SERVER_REPORT_COUNT_V2"].FormatExt(E.Owner.Reports.Count));
                         }
@@ -1167,8 +1116,7 @@ namespace IW4MAdmin
                 return null;
             }
 
-            var polledClients = statusResponse.Clients.Where(client => !HasMovedAway(client)).ToList().AsEnumerable();
-            DisregardProxyAddress(statusResponse.Clients, currentClients);
+            var polledClients = ProxiedPlayers.FilterStatus(statusResponse.Clients, currentClients);
 
             if (Manager.GetApplicationSettings().Configuration().IgnoreBots)
             {
@@ -1193,29 +1141,6 @@ namespace IW4MAdmin
                 disconnectingClients.ToList(),
                 updatedClients.ToList()
             };
-        }
-
-        // some networks, such as Docker's, give everyone the address of the proxy for good. Those players must get in too
-        private static readonly TimeSpan ProxyAddressPatience = TimeSpan.FromSeconds(30);
-
-        /// <summary>
-        /// Someone who came through a proxy and is listed with its address has no known address. It is never taken for
-        /// theirs, as a ban would hit everyone. If it stays like that, they are let in without one
-        /// </summary>
-        private void DisregardProxyAddress(IEnumerable<EFClient> listedClients, List<EFClient> currentClients)
-        {
-            if (ProxyAddress?.ToString().ConvertToIP() is not { } proxyAddress)
-            {
-                return;
-            }
-
-            foreach (var client in listedClients.Where(client => !client.IsBot && client.IPAddress == proxyAddress))
-            {
-                var known = currentClients.FirstOrDefault(current => current.NetworkId == client.NetworkId);
-
-                client.IPAddress = null;
-                client.IsAddressUnknown = known is not null && DateTime.UtcNow - known.ConnectionTime >= ProxyAddressPatience;
-            }
         }
 
         /// <summary>
@@ -1710,7 +1635,7 @@ namespace IW4MAdmin
 
             // one that a plugin added is not set up by hand either, wherever its log is read from
             if (RconParser.CanGenerateLogPath &&
-                (string.IsNullOrEmpty(ServerConfig.ManualLogPath) || ServerConfig.ManagedBy is not null))
+                (string.IsNullOrEmpty(ServerConfig.ManualLogPath) || ManagedBy is not null))
             {
                 if (logsync.Value == 0)
                 {
@@ -1767,7 +1692,8 @@ namespace IW4MAdmin
             ServerLogger.LogInformation("Generated game log path is {logPath}", LogPath);
             LogEvent = new GameLogEventDetection( _serviceProvider.GetRequiredService<ILogger<GameLogEventDetection>>(), 
                 this, 
-                GenerateUriForLog(LogPath, ServerConfig.GameLogServerUrl?.AbsoluteUri), gameLogReaderFactory);
+                GenerateUriForLog(LogPath, ServerConfig.GameLogServerUrl?.AbsoluteUri), gameLogReaderFactory,
+                _serviceProvider.GetRequiredService<TimeProvider>());
 
             await _serverCache.InitializeAsync();
             _ = Task.Run(() => LogEvent.PollForChanges());

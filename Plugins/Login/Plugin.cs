@@ -35,7 +35,7 @@ public class Plugin : IPluginV2
         {
             // a move can be seen on the new server before the old one, and the login goes along
             var isMoved = _manager?.GetActiveClients().Any(client => client.ClientId == clientEvent.Client.ClientId &&
-                !ReferenceEquals(client, clientEvent.Client) && client.Move is not null) ?? false;
+                !ReferenceEquals(client, clientEvent.Client) && client.MoveInfo is not null) ?? false;
 
             if (!isMoved)
             {
@@ -56,7 +56,7 @@ public class Plugin : IPluginV2
     {
         var client = clientEvent.Client;
 
-        if (client.Move?.PreviousClient is { } previous && previous.ClientId == client.ClientId)
+        if (client.MoveInfo?.PreviousClient is { } previous && previous.ClientId == client.ClientId)
         {
             var isLoggedIn = previous.GetAdditionalProperty<bool>(LoginStates.LoginKey);
             _loginStates.AuthorizedClients[client.ClientId] = isLoggedIn;

@@ -9,8 +9,8 @@ namespace SharedLibraryCore.Helpers;
 public sealed record ClientMove
 {
     public required ServerNetwork Network { get; init; }
-    public required NetworkServer From { get; init; }
-    public required NetworkServer To { get; init; }
+    public required ServerNetworkMember From { get; init; }
+    public required ServerNetworkMember To { get; init; }
 
     /// <summary>If the network moved them because the server they were on went away</summary>
     public bool IsRescue { get; init; }

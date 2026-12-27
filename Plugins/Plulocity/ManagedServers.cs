@@ -10,7 +10,7 @@ namespace IW4MAdmin.Plugins.Plulocity;
 /// Has the servers of networks monitored that are not in IW4MAdmin's own settings, for as long as they are in the
 /// network. Those that are in the settings are left to them.
 /// </summary>
-public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfiguration appConfig)
+public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfiguration appConfig, TimeProvider timeProvider)
 {
     public const string ManagedBy = "Plulocity";
 
@@ -35,10 +35,10 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
     // one that did not answer at the start can be left out for good, so it is asked for again
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(1);
 
-    private sealed record Managed(string NetworkId, string Name, ServerConfiguration Configuration)
+    private sealed record Managed(string NetworkId, string Name, ServerConfiguration Configuration, DateTimeOffset AddedAt)
     {
         public int Misses { get; set; }
-        public DateTime AddedAt { get; set; } = DateTime.UtcNow;
+        public DateTimeOffset AddedAt { get; set; } = AddedAt;
     }
 
     private readonly ConcurrentDictionary<string, Managed> _managed = new();
@@ -54,7 +54,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         foreach (var item in network.Servers)
         {
             if (Configure(manager, settings, network, item, proxy) is { } server && !await IsInSettingsAsync(server) &&
-                _managed.TryAdd(KeyOf(server), new Managed(networkId, item.Name, server)))
+                _managed.TryAdd(KeyOf(server), new Managed(networkId, item.Name, server, timeProvider.GetUtcNow())))
             {
                 servers.Add(server);
             }
@@ -118,13 +118,13 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         foreach (var (key, (name, server)) in wanted)
         {
             if (_managed.TryGetValue(key, out var managed) && !monitored.Contains(name) &&
-                DateTime.UtcNow - managed.AddedAt > RetryDelay && network.Servers.Any(item => item.Name == name && item.IsOnline))
+                timeProvider.GetUtcNow() - managed.AddedAt > RetryDelay && network.Servers.Any(item => item.Name == name && item.IsOnline))
             {
-                managed.AddedAt = DateTime.UtcNow;
+                managed.AddedAt = timeProvider.GetUtcNow();
                 _ = Task.Run(() => AddAsync(manager, key, managed.Configuration, token), CancellationToken.None);
             }
 
-            if (_managed.TryAdd(key, new Managed(networkId, name, server)))
+            if (_managed.TryAdd(key, new Managed(networkId, name, server, timeProvider.GetUtcNow())))
             {
                 logger.LogInformation("Adding {Server} at {Address}, as it is in the network {Network}", name, key, network.Name);
                 _ = Task.Run(() => AddAsync(manager, key, server, token), CancellationToken.None);
@@ -148,7 +148,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         try
         {
             // if it does not answer, IW4MAdmin waits for it
-            await manager.AddServerAsync(server, false, token);
+            await manager.AddManagedServerAsync(server, ManagedBy, token);
         }
         catch (Exception ex)
         {
@@ -169,7 +169,12 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
 
         if (await IsInSettingsAsync(managed.Configuration))
         {
-            managed.Configuration.ManagedBy = null; // it was added there in the meantime
+            // it was added there in the meantime
+            if (manager.GetServers().FirstOrDefault(server => server.Id == key) is { } monitored)
+            {
+                monitored.ManagedBy = null;
+            }
+
             return;
         }
 
@@ -217,8 +222,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
             ManualLogPath = logFromProxy ? $"file:///{Uri.EscapeDataString(server.Name)}" : details.ManualLogPath,
             GameLogServerUrl = logFromProxy
                 ? new Uri($"http://:{Uri.EscapeDataString(settings.Password)}@{proxy}/")
-                : details.GameLogServerUrl,
-            ManagedBy = ManagedBy
+                : details.GameLogServerUrl
         };
     }
 

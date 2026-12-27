@@ -59,7 +59,7 @@ public sealed record KnownNetwork(string Id, GameNetwork Network, Server Host, I
         Servers = Network.Servers.Select(server =>
         {
             var (clients, maxClients) = CountOn(server);
-            return new NetworkServer
+            return new ServerNetworkMember
             {
                 ServerNetworkId = Id,
                 Name = server.Name,

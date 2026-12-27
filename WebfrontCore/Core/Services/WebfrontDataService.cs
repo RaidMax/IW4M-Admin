@@ -185,7 +185,7 @@ public class WebfrontDataService : IWebfrontDataService
                 Online = !server.Throttled,
                 IPAddress = server.ListenAddress,
                 ExternalIPAddress = JoinIPAddress(server),
-                ExternalPort = server.JoinPort,
+                JoinPort = server.JoinPort,
                 ConnectProtocolUrl = JoinUrl(server),
                 IsZombieServer = server.IsZombieServer(),
                 ZombieRoundNumber = server.ZombieRoundNumber,
@@ -282,7 +282,7 @@ public class WebfrontDataService : IWebfrontDataService
             Online = !server.Throttled,
             IPAddress = server.ListenAddress,
             ExternalIPAddress = JoinIPAddress(server),
-            ExternalPort = server.JoinPort,
+            JoinPort = server.JoinPort,
             ConnectProtocolUrl = JoinUrl(server),
             IsZombieServer = server.IsZombieServer(),
             ZombieRoundNumber = server.ZombieRoundNumber,
@@ -1260,7 +1260,7 @@ public class WebfrontDataService : IWebfrontDataService
                 Port = server.Port,
                 Rules = config.Rules
             };
-        }).Concat(_manager.GetServers().Where(server => server.ServerConfig?.ManagedBy is not null).Select(server =>
+        }).Concat(_manager.GetServers().Where(server => server.ManagedBy is not null).Select(server =>
             new ServerRulesInfo
             {
                 ServerName = server.ServerName,
@@ -1805,7 +1805,7 @@ public class WebfrontDataService : IWebfrontDataService
     
     public async Task<bool> RemoveServerAsync(string serverId, bool persist = false, CancellationToken token = default)
     {
-        if (_manager.GetServers().FirstOrDefault(server => server.Id == serverId)?.ServerConfig?.ManagedBy is { } plugin)
+        if (_manager.GetServers().FirstOrDefault(server => server.Id == serverId)?.ManagedBy is { } plugin)
         {
             throw new InvalidOperationException($"Server {serverId} comes from {plugin}, so it has to be removed there");
         }

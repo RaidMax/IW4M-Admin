@@ -46,7 +46,7 @@ public class Plugin : IPluginV2
         var newPlayer = clientState.Client;
 
         // they were welcomed when they came. The admins of this server have not been told of a flag yet, though
-        if (newPlayer.Move is not null && newPlayer.Level != Permission.Flagged)
+        if (newPlayer.MoveInfo is not null && newPlayer.Level != Permission.Flagged)
         {
             return;
         }
@@ -59,7 +59,7 @@ public class Plugin : IPluginV2
                 await ProcessAnnouncement(_configuration.PrivilegedAnnouncementMessage,
                     newPlayer));
 
-        if (newPlayer.Move is null)
+        if (newPlayer.MoveInfo is null)
         {
             newPlayer.Tell(await ProcessAnnouncement(_configuration.UserWelcomeMessage, newPlayer));
         }

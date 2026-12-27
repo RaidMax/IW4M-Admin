@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json.Serialization;
 using SharedLibraryCore.Configuration.Attributes;
 using SharedLibraryCore.Configuration.Extensions;
 using SharedLibraryCore.Interfaces;
@@ -49,13 +48,6 @@ namespace SharedLibraryCore.Configuration
         [ConfigurationOptional]
         public string CustomHostname { get; set; }
         public string PerformanceBucketCode { get; set; }
-
-        /// <summary>
-        /// The plugin that added this server and removes it again. Such a server is not in the settings, so changes to
-        /// those leave it alone. Null for all others.
-        /// </summary>
-        [JsonIgnore]
-        public string ManagedBy { get; set; }
 
         public IBaseConfiguration Generate()
         {

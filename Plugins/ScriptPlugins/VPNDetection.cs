@@ -291,8 +291,8 @@ public class VpnDetectionPlugin : IPluginV2
     /// Someone who was moved here was checked where they came from, if they were there long enough for the answer
     /// </summary>
     private static bool IsAlreadyChecked(EFClient client) =>
-        client.Move?.PreviousClient is { } previous && previous.IPAddress is not null &&
-        previous.IPAddress == client.IPAddress && DateTime.UtcNow - previous.ConnectionTime > TimeSpan.FromMinutes(1);
+        client.MoveInfo?.PreviousClient is { } previous && previous.IPAddress is not null &&
+        previous.IPAddress == client.IPAddress && TimeProvider.System.GetUtcNow().UtcDateTime - previous.ConnectionTime > TimeSpan.FromMinutes(1);
 
     private async Task CheckForVpnAsync(EFClient origin, CancellationToken token)
     {

@@ -694,6 +694,13 @@ public class GroupTests : IDisposable
         Assert.False(HasMovedAway(_servers[0]));
         Assert.True(HasMovedAway(_servers[1]));
         Assert.Equal([1, 0], _servers.Select(server => server.GetClientsAsList().Count));
+
+        // back on the same server by themselves, while the network still tells of that move. They were hidden there
+        var back = Assert.Single(_servers[0].GetClientsAsList());
+        _servers[0].Clients[back.ClientNumber] = null!;
+        await Leave(back);
+        await Process(_servers[0], new GameEvent { Type = GameEvent.EventType.PreConnect, Owner = _servers[0], Origin = Listed(3) });
+        Assert.False(HasMovedAway(_servers[0]));
     }
 
     private static EFClient Listed(int slot) => new()

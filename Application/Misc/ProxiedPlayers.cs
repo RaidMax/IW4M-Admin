@@ -55,7 +55,11 @@ internal sealed class ProxiedPlayers(IW4MServer server, IServerNetworks networks
         }
 
         // only now, as those who hear of them leaving have to be able to see that they were moved
-        (previous.CurrentServer as IW4MServer)?.ProxiedPlayers.OnMovedAway(previous);
+        // Never on this server: it would hide someone who is here
+        if (previous.CurrentServer is IW4MServer other && other != server)
+        {
+            other.ProxiedPlayers.OnMovedAway(previous);
+        }
     }
 
     /// <summary>

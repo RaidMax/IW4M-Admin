@@ -15,10 +15,9 @@ namespace IW4MAdmin.Plugins.Plulocity;
 /// <param name="KnowsMoves">if it can say where a player is and was</param>
 /// <param name="RescuedIds">ids of players it moved in the last minute because their server went away</param>
 /// <param name="Game">which game it is, by the proxy's name for it</param>
-/// <param name="HasLogs">if the proxy hands out the logs of its servers</param>
 public sealed record GameNetwork(string Name, bool CanMove, bool CanMessage, IReadOnlyList<GameNetworkServer> Servers,
     int? Port = null, string? Address = null, bool KnowsIds = false, bool KnowsMoves = false,
-    IReadOnlyList<string>? RescuedIds = null, string Game = "", bool HasLogs = false)
+    IReadOnlyList<string>? RescuedIds = null, string Game = "")
 {
     /// <summary>The server the player in this slot is on, if known</summary>
     public GameNetworkServer? ServerOf(int clientNumber) =>

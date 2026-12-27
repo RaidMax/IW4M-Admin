@@ -371,9 +371,8 @@ public class GroupTests : IDisposable
         _settings.Parser = ""; // found by the game
         _settings.Password = "p@ss:w/rd";
         Fakes.Parsers.Add(Named("Plutonium T6 Parser (2024)"));
-        _can += ",\"log\"";
         _settings.Servers["bravo"] = new NetworkServerConfiguration
-            { Address = "bravo:29862", Password = "other", PerformanceBucketCode = "zm", Rules = ["be nice"], ManualLogPath = "/logs/bravo.log" };
+            { Address = "bravo:29862", Password = "other", PerformanceBucketCode = "zm", Rules = ["be nice"] };
         Assert.True(_groups.HasServers);
 
         var servers = await Start();
@@ -381,8 +380,8 @@ public class GroupTests : IDisposable
         Assert.Equal(["127.0.0.1:29861", "bravo:29862"], servers.Select(server => $"{server.IPAddress}:{server.Port}"));
         Assert.Equal(["rcon", "other"], servers.Select(server => server.Password));
         Assert.All(servers, server => Assert.Equal("Plutonium T6 Parser (2024)", server.RConParserVersion));
-        Assert.Equal(("zm", "be nice", "/logs/bravo.log", null), (servers[1].PerformanceBucketCode, servers[1].Rules[0], servers[1].ManualLogPath, servers[1].GameLogServerUrl));
-        Assert.Equal("/alpha", new Uri(servers[0].ManualLogPath).LocalPath);
+        Assert.Equal(("zm", "be nice"), (servers[1].PerformanceBucketCode, servers[1].Rules[0]));
+        Assert.Equal(["/alpha", "/bravo"], servers.Select(server => new Uri(server.ManualLogPath).LocalPath));
         Assert.Equal((":p@ss:w/rd", _proxy.Address.Port), (Uri.UnescapeDataString(servers[0].GameLogServerUrl.UserInfo), servers[0].GameLogServerUrl.Port));
 
         // they are on their way, so they are neither added again nor missed
@@ -467,34 +466,24 @@ public class GroupTests : IDisposable
         Assert.Empty(Fakes.Removed);
     }
 
-    /// <summary>With a path for the log, as those from the proxy have, IW4MAdmin leaves that to whoever set the path.</summary>
     [Fact]
-    public async Task Servers_of_a_network_write_their_log_and_hide_the_address_they_are_monitored_at()
+    public async Task Servers_of_a_network_hide_the_address_they_are_monitored_at()
     {
-        using var game = new Proxy(command => command switch
-        {
-            "g_logsync" => ["\"g_logsync\" is: \"0^7\" default: \"0^7\"\n"],
-            "g_log" => ["\"g_log\" is: \"^7\" default: \"^7\"\n"],
-            _ => [] // nobody waits for an answer when something is set
-        });
+        using var game = new Proxy(_ => []);
         var server = Server(game);
-        typeof(Server).GetField("<ServerConfig>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(server,
-            new ServerConfiguration { IPAddress = "127.0.0.1", Port = game.Address.Port, ManualLogPath = "file:///bravo" });
         var started = new MonitorStartEvent { Server = server, Source = server };
 
         await _managed.OnMonitoringStarted(started, CancellationToken.None);
-        Assert.Empty(game.Received); // any other server is left alone
-        Assert.Null(server.JoinAddress);
+        Assert.Null(server.JoinAddress); // any other server is left alone
 
         _games = ["127.0.0.1:29861", server.Id];
         _settings.ServerPassword = "rcon";
         _servers.RemoveAt(1);
         await UpdateAll();
         await _managed.OnMonitoringStarted(started, CancellationToken.None);
+        Assert.NotNull(server.JoinAddress);
         Assert.Null(server.JoinPort); // which keeps it off the master list
-        Assert.Contains("set g_logsync 2", game.Received);
-        Assert.Contains("set g_log \"games_mp.log\"", game.Received);
-        Assert.Contains("set logfile 2", game.Received);
+        Assert.Empty(game.Received); // it need not write a log
     }
 
     [Fact]

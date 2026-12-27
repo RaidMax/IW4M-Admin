@@ -40,6 +40,12 @@ namespace IW4MAdmin.Application.IO
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
                 _cts.Token, _server.Manager.CancellationToken);
 
+            if (_reader is IStreamedGameLogReader streamedReader)
+            {
+                await HandleStreamAsync(streamedReader, linkedCts.Token);
+                return;
+            }
+
             while (!linkedCts.Token.IsCancellationRequested)
             {
                 if (_server.IsInitialized)
@@ -83,6 +89,41 @@ namespace IW4MAdmin.Application.IO
             _logger.LogDebug("Stopped polling for changes");
         }
 
+        /// <summary>
+        /// Handles events as they are sent, instead of asking for them
+        /// </summary>
+        private async Task HandleStreamAsync(IStreamedGameLogReader reader, CancellationToken token)
+        {
+            try
+            {
+                while (!_server.IsInitialized)
+                {
+                    await Task.Delay(100, token);
+                }
+
+                await foreach (var gameEvent in reader.StreamEventsAsync(token))
+                {
+                    try
+                    {
+                        HandleEvent(gameEvent);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Could not handle event line {Data} of {Endpoint}", gameEvent.Data,
+                            _server.EndPoint);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                _logger.LogDebug("Stopped waiting for events");
+            }
+            finally
+            {
+                (reader as IDisposable)?.Dispose();
+            }
+        }
+
         private async Task UpdateLogEvents()
         {
             var fileSize = _reader.Length;
@@ -105,58 +146,63 @@ namespace IW4MAdmin.Application.IO
 
             foreach (var gameEvent in events)
             {
-                try
-                {
-                    gameEvent.Owner = _server;
-
-                    // we don't want to add the event if ignoreBots is on and the event comes from a bot
-                    if (!_ignoreBots || (_ignoreBots &&
-                                         !((gameEvent.Origin?.IsBot ?? false) || (gameEvent.Target?.IsBot ?? false))))
-                    {
-                        if ((gameEvent.RequiredEntity & GameEvent.EventRequiredEntity.Origin) ==
-                            GameEvent.EventRequiredEntity.Origin && gameEvent.Origin.NetworkId != Utilities.WORLD_ID)
-                        {
-                            gameEvent.Origin = _server.GetClientsAsList()
-                                .First(_client => _client.NetworkId == gameEvent.Origin?.NetworkId);
-                        }
-
-                        if ((gameEvent.RequiredEntity & GameEvent.EventRequiredEntity.Target) ==
-                            GameEvent.EventRequiredEntity.Target)
-                        {
-                            gameEvent.Target = _server.GetClientsAsList()
-                                .First(_client => _client.NetworkId == gameEvent.Target?.NetworkId);
-                        }
-
-                        if (gameEvent.Origin != null)
-                        {
-                            gameEvent.Origin.CurrentServer = _server;
-                        }
-
-                        if (gameEvent.Target != null)
-                        {
-                            gameEvent.Target.CurrentServer = _server;
-                        }
-
-                        _server.Manager.AddEvent(gameEvent);
-                    }
-                }
-
-                catch (InvalidOperationException)
-                {
-                    if (_ignoreBots)
-                    {
-                        continue;
-                    }
-
-                    using (LogContext.PushProperty("Server", _server.ToString()))
-                    {
-                        _logger.LogError("Could not find client in client list when parsing event line {data}",
-                            gameEvent.Data);
-                    }
-                }
+                HandleEvent(gameEvent);
             }
 
             _previousFileSize = fileSize;
+        }
+
+        private void HandleEvent(GameEvent gameEvent)
+        {
+            try
+            {
+                gameEvent.Owner = _server;
+
+                // we don't want to add the event if ignoreBots is on and the event comes from a bot
+                if (!_ignoreBots || (_ignoreBots &&
+                                     !((gameEvent.Origin?.IsBot ?? false) || (gameEvent.Target?.IsBot ?? false))))
+                {
+                    if ((gameEvent.RequiredEntity & GameEvent.EventRequiredEntity.Origin) ==
+                        GameEvent.EventRequiredEntity.Origin && gameEvent.Origin.NetworkId != Utilities.WORLD_ID)
+                    {
+                        gameEvent.Origin = _server.GetClientsAsList()
+                            .First(_client => _client.NetworkId == gameEvent.Origin?.NetworkId);
+                    }
+
+                    if ((gameEvent.RequiredEntity & GameEvent.EventRequiredEntity.Target) ==
+                        GameEvent.EventRequiredEntity.Target)
+                    {
+                        gameEvent.Target = _server.GetClientsAsList()
+                            .First(_client => _client.NetworkId == gameEvent.Target?.NetworkId);
+                    }
+
+                    if (gameEvent.Origin != null)
+                    {
+                        gameEvent.Origin.CurrentServer = _server;
+                    }
+
+                    if (gameEvent.Target != null)
+                    {
+                        gameEvent.Target.CurrentServer = _server;
+                    }
+
+                    _server.Manager.AddEvent(gameEvent);
+                }
+            }
+
+            catch (InvalidOperationException)
+            {
+                if (_ignoreBots)
+                {
+                    return;
+                }
+
+                using (LogContext.PushProperty("Server", _server.ToString()))
+                {
+                    _logger.LogError("Could not find client in client list when parsing event line {data}",
+                        gameEvent.Data);
+                }
+            }
         }
 
         public void Dispose()

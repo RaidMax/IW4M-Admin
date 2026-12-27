@@ -97,7 +97,7 @@ public static partial class PlulocityProtocol
 
         return isNetwork && (expected is null || expected == servers.Count)
             ? new GameNetwork(name, can.Contains("move"), can.Contains("say"), servers, port, address,
-                can.Contains("id"), can.Contains("where"), rescued, game, can.Contains("log"))
+                can.Contains("id"), can.Contains("where"), rescued, game)
             : null;
     }
 

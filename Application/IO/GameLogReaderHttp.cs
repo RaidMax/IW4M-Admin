@@ -4,9 +4,6 @@ using SharedLibraryCore.Interfaces;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Http;
-using System.Net.Http.Headers;
-using System.Text;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Refit;
@@ -28,28 +25,9 @@ namespace IW4MAdmin.Application.IO
         public GameLogReaderHttp(Uri[] gameLogServerUris, IEventParser parser, ILogger<GameLogReaderHttp> logger)
         {
             _eventParser = parser;
-            _logServerApi = CreateApi(gameLogServerUris[0]);
+            _logServerApi = RestService.For<IGameLogServer>(gameLogServerUris[0].ToString());
             _safeLogPath = gameLogServerUris[1].LocalPath.ToBase64UrlSafeString();
             _logger = logger;
-        }
-
-        /// <summary>
-        /// HttpClient ignores credentials in a url (http://user:password@host), so they are sent as HTTP basic auth
-        /// </summary>
-        private static IGameLogServer CreateApi(Uri address)
-        {
-            if (string.IsNullOrEmpty(address.UserInfo))
-            {
-                return RestService.For<IGameLogServer>(address.ToString());
-            }
-
-            var withoutLogin = new UriBuilder(address) { UserName = "", Password = "" }.Uri;
-            var login = Convert.ToBase64String(Encoding.UTF8.GetBytes(Uri.UnescapeDataString(address.UserInfo)));
-            return RestService.For<IGameLogServer>(new HttpClient
-            {
-                BaseAddress = new Uri(withoutLogin.ToString().TrimEnd('/')),
-                DefaultRequestHeaders = { Authorization = new AuthenticationHeaderValue("Basic", login) }
-            });
         }
 
         public long Length => -1;

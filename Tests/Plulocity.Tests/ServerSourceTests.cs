@@ -170,54 +170,76 @@ public class ServerSourceTests
         Assert.Equal("no proxy", (await Assert.ThrowsAsync<ServerException>(() => Call("InitializeServers"))).Message);
     }
 
-    /// <summary>The way a real log server gets the login of its address.</summary>
-    [Theory]
-    [InlineData("http://:p%40ss%3Aw%2Frd@127.0.0.1:{0}/", ":p@ss:w/rd")]
-    [InlineData("http://127.0.0.1:{0}/", null)]
-    public async Task A_log_server_gets_the_login_in_a_header(string address, string? login)
+    /// <summary>What a proxy sends. Each connection gets the next of these answers, and is cut after it.</summary>
+    private sealed class LogStream : IDisposable
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var request = Task.Run(async () =>
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        public List<string> Requests { get; } = [];
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public LogStream(params string[] answers)
         {
-            using var client = await listener.AcceptTcpClientAsync();
-            var stream = client.GetStream();
-            var buffer = new byte[4096];
-            var text = Encoding.ASCII.GetString(buffer, 0, await stream.ReadAsync(buffer));
-            const string body = """{"success":true,"length":9,"data":"0:00 InitGame: \\a\\b\n","next_key":"k1"}""";
-            await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"));
-            return text;
-        });
-        var reader = Reader(string.Format(address, ((IPEndPoint)listener.LocalEndpoint).Port));
+            _listener.Start();
+            _ = Task.Run(async () =>
+            {
+                foreach (var answer in answers)
+                {
+                    using var client = await _listener.AcceptTcpClientAsync();
+                    var buffer = new byte[4096];
+                    var stream = client.GetStream();
+                    var request = Encoding.ASCII.GetString(buffer, 0, await stream.ReadAsync(buffer));
+                    lock (Requests) Requests.Add(request);
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes(answer.StartsWith("HTTP/") ? answer
+                        : $"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n{answer}"));
+                }
+            });
+        }
 
-        Assert.Single(await reader.ReadEventsFromLog(0, 0, null!));
-        var sent = await request;
-        var path = Encoding.ASCII.GetString(Convert.FromBase64String(Uri.UnescapeDataString(sent.Split(' ')[1].Split('/')[2])));
-        Assert.Equal("/alpha", path);
-        Assert.DoesNotContain("p%40ss", sent);
-        var header = sent.Split("\r\n").FirstOrDefault(line => line.StartsWith("Authorization: Basic "));
-        Assert.Equal(login, header is null ? null : Encoding.UTF8.GetString(Convert.FromBase64String(header.Split(' ')[2])));
+        public void Dispose() => _listener.Stop();
     }
 
-    /// <summary>What the log is polled with has to know this one, to be quiet while a log server restarts.</summary>
-    [Theory]
-    [InlineData("http://127.0.0.1:{0}/")]
-    [InlineData("http://:x@127.0.0.1:{0}/")]
-    public async Task A_log_server_that_is_gone_is_a_connection_error(string address)
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        await Assert.ThrowsAsync<Refit.ApiRequestException>(() => Reader(string.Format(address, port)).ReadEventsFromLog(0, 0, null!));
-    }
+    private static string Lines(string key, string data, int missed = 0) =>
+        System.Text.Json.JsonSerializer.Serialize(new { type = "log", next_key = key, missed, data }) + "\n";
 
-    private static IGameLogReader Reader(string address)
+    private static async Task<List<string>> Read(string address, int count)
     {
-        var type = typeof(ApplicationManager).Assembly.GetType("IW4MAdmin.Application.IO.GameLogReaderHttp", true)!;
+        var type = typeof(ApplicationManager).Assembly.GetType("IW4MAdmin.Application.IO.GameLogReaderStream", true)!;
         var logger = typeof(NullLogger<>).MakeGenericType(type).GetField("Instance")!.GetValue(null);
         var parser = new IW4MAdmin.Application.EventParsers.BaseEventParser(GroupTests.Regexes(), NullLogger.Instance, new ApplicationConfiguration(), null!);
-        return (IGameLogReader)Activator.CreateInstance(type, new[] { new Uri(address), new Uri("file:///alpha") }, parser, logger)!;
+        var reader = (IStreamedGameLogReader)Activator.CreateInstance(type, new[] { new Uri(address), new Uri("file:///alpha") }, parser, logger, TimeProvider.System)!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var events = new List<string>();
+        await foreach (var gameEvent in reader.StreamEventsAsync(timeout.Token))
+        {
+            events.Add(gameEvent.Data);
+            if (events.Count == count) break;
+        }
+
+        return events;
+    }
+
+    /// <summary>The password is not part of the request's address, and the key says where to go on after a cut.</summary>
+    [Theory]
+    [InlineData("http+stream://:p%40ss%3Aw%2Frd@127.0.0.1:{0}/", ":p@ss:w/rd")]
+    [InlineData("http+stream://127.0.0.1:{0}/", null)]
+    public async Task A_streamed_log_goes_on_where_it_was(string address, string? login)
+    {
+        using var server = new LogStream(
+            Lines("7:1", "") + "\n\n" + Lines("7:2", "  0:01 say;1;0;Ann;one\r\n") + "{\"type\":\"something new\"}\n" + Lines("7:4", "  0:02 say;1;0;Ann;two\n  0:02 say;1;0;Ann;three\n") + Lines("7:9", "cut here")[..20],
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n",
+            Lines("7:9", "  0:03 say;1;0;Ann;four\n", missed: 4));
+
+        Assert.Equal(["one", "two", "three", "four"], await Read(string.Format(address, server.Port), 4));
+
+        Assert.Equal(["next", "7%3A4", "7%3A4"], server.Requests.Select(request => request.Split(' ')[1].Split('/')[3]));
+        Assert.All(server.Requests, request =>
+        {
+            Assert.Equal("/alpha", Encoding.ASCII.GetString(Convert.FromBase64String(Uri.UnescapeDataString(request.Split(' ')[1].Split('/')[2]))));
+            Assert.Contains("Accept: application/x-ndjson", request);
+            Assert.DoesNotContain("p%40ss", request);
+            var header = request.Split("\r\n").FirstOrDefault(line => line.StartsWith("Authorization: Basic "));
+            Assert.Equal(login, header is null ? null : Encoding.UTF8.GetString(Convert.FromBase64String(header.Split(' ')[2])));
+        });
     }
 
     private class Source : IServerSource

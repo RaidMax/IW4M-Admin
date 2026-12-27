@@ -24,6 +24,13 @@ namespace IW4MAdmin.Application.Factories
                     _serviceProvider.GetRequiredService<ILogger<GameLogReaderHttp>>());
             }
 
+            if (baseUri.Scheme == GameLogReaderStream.Scheme)
+            {
+                return new GameLogReaderStream(logUris, eventParser,
+                    _serviceProvider.GetRequiredService<ILogger<GameLogReaderStream>>(),
+                    _serviceProvider.GetRequiredService<TimeProvider>());
+            }
+
             if (baseUri.Scheme == Uri.UriSchemeFile)
             {
                 return new GameLogReader(baseUri.LocalPath, eventParser,

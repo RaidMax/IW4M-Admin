@@ -181,41 +181,17 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
     }
 
     /// <summary>
-    /// Has a server of a network write its log, which IW4MAdmin only sees to if the path of the log is not set. And
-    /// players cannot use the address it is monitored at, so that must not be shown until the network's is known.
+    /// Players cannot use the address that a server of a network is monitored at, so that must not be shown until the
+    /// network's is known
     /// </summary>
-    public async Task OnMonitoringStarted(MonitorStartEvent startEvent, CancellationToken token)
+    public Task OnMonitoringStarted(MonitorStartEvent startEvent, CancellationToken token)
     {
-        if (startEvent.Server is not Server server || !_managed.ContainsKey(server.Id))
+        if (startEvent.Server is Server server && _managed.ContainsKey(server.Id))
         {
-            return;
+            server.JoinAddress ??= new ServerJoinAddress(null, null);
         }
 
-        server.JoinAddress ??= new ServerJoinAddress(null, null);
-
-        if (!server.RconParser.CanGenerateLogPath || string.IsNullOrEmpty(server.ServerConfig.ManualLogPath))
-        {
-            return;
-        }
-
-        try
-        {
-            if ((await server.GetMappedDvarValueOrDefaultAsync<int>("g_logsync", token: token)).Value == 0)
-            {
-                await server.SetDvarAsync("g_logsync", 2, token);
-            }
-
-            if (string.IsNullOrWhiteSpace((await server.GetMappedDvarValueOrDefaultAsync<string>("g_log", token: token)).Value))
-            {
-                await server.SetDvarAsync("g_log", "games_mp.log", token);
-            }
-
-            await server.SetDvarAsync("logfile", 2, token);
-        }
-        catch (Exception ex) when (!token.IsCancellationRequested)
-        {
-            logger.LogWarning(ex, "Could not make sure that {Server} writes its log", server.Id);
-        }
+        return Task.CompletedTask;
     }
 
     /// <summary>What IW4MAdmin needs to monitor a server, or null if that is not known or not wanted</summary>
@@ -240,9 +216,6 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
                      throw new InvalidOperationException($"There is no parser \"{parserName}\" for the game " +
                          $"\"{network.Game}\". Set Parser in the settings of the network");
 
-        var hasOwnLog = !string.IsNullOrEmpty(details.ManualLogPath) || details.GameLogServerUrl is not null;
-        var logFromProxy = !hasOwnLog && network.HasLogs;
-
         return new ServerConfiguration
         {
             IPAddress = host,
@@ -255,16 +228,15 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
             Rules = details.Rules ?? [],
             AutoMessages = details.AutoMessages ?? [],
             ReservedSlotNumber = details.ReservedSlotNumber,
-            ManualLogPath = logFromProxy ? $"file:///{Uri.EscapeDataString(server.Name)}" : details.ManualLogPath,
-            GameLogServerUrl = logFromProxy
-                ? new Uri($"http://:{Uri.EscapeDataString(settings.Password)}@{proxy}/")
-                : details.GameLogServerUrl
+            // the proxy sends the log, and knows it by the server's name
+            ManualLogPath = $"file:///{Uri.EscapeDataString(server.Name)}",
+            GameLogServerUrl = new Uri($"http+stream://:{Uri.EscapeDataString(settings.Password)}@{proxy}/")
         };
     }
 
     private static bool NeedsRestart(ServerConfiguration before, ServerConfiguration now) =>
         before.Password != now.Password || before.RConParserVersion != now.RConParserVersion ||
-        before.PerformanceBucketCode != now.PerformanceBucketCode || before.ManualLogPath != now.ManualLogPath ||
+        before.PerformanceBucketCode != now.PerformanceBucketCode ||
         before.GameLogServerUrl?.OriginalString != now.GameLogServerUrl?.OriginalString ||
         !before.AutoMessages.SequenceEqual(now.AutoMessages);
 

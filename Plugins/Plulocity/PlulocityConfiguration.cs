@@ -58,11 +58,6 @@ public class NetworkServerConfiguration
     public string[]? Rules { get; set; }
     public string[]? AutoMessages { get; set; }
     public int ReservedSlotNumber { get; set; }
-
-    /// <summary>Where its log is, if it should not come from the proxy</summary>
-    public string? ManualLogPath { get; set; }
-
-    public Uri? GameLogServerUrl { get; set; }
 }
 
 /// <summary>Takes just an address in place of the details</summary>

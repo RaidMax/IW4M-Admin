@@ -24,6 +24,7 @@ public class ServerSourceTests
     private readonly ApplicationManager _manager = (ApplicationManager)RuntimeHelpers.GetUninitializedObject(typeof(ApplicationManager));
     private readonly ConcurrentDictionary<string, Server> _servers = new();
     private readonly ConcurrentDictionary<string, IW4MServer> _offline = new();
+    private readonly HashSet<string> _inSettings = [];
     private readonly Factory_ _factory;
     private readonly Source _source = new();
 
@@ -32,6 +33,8 @@ public class ServerSourceTests
         Set("_logger", NullLogger.Instance);
         Set("_servers", _servers);
         Set("_offlineServers", _offline);
+        Set("_serversInSettings", _inSettings);
+        Set("_coreEventHandler", Events());
         Set("_serverCancellationTokens", new ConcurrentDictionary<string, CancellationTokenSource>());
         Set("_isRunningTokenSource", new CancellationTokenSource());
         Set("_appConfig", new ApplicationConfiguration { Servers = [new ServerConfiguration { IPAddress = "own", Port = 1 }] });
@@ -45,42 +48,109 @@ public class ServerSourceTests
         Set("_serverInstanceFactory", factory);
     }
 
-    private void Set(string field, object value) => typeof(ApplicationManager).GetField(field, Hidden)!.SetValue(_manager, value);
+    private static CoreEventHandler Events() => new(NullLogger<CoreEventHandler>.Instance);
+    private void Set(string field, object value) => typeof(ApplicationManager).GetField(field, Hidden | BindingFlags.Public)!.SetValue(_manager, value);
     private Task Call(string method, params object?[] args) => (Task)typeof(ApplicationManager).GetMethod(method, Hidden)!.Invoke(_manager, args)!;
 
-    [Fact]
-    public async Task Editing_the_settings_leaves_servers_of_plugins_alone()
+    private static ServerConfiguration At(string address) => new() { IPAddress = address, Port = 1 };
+    private Task Edit(params string[] servers) =>
+        Call("ReconcileServersWithConfigAsync", new ApplicationConfiguration { Servers = servers.Select(At).ToArray() });
+
+    /// <summary>Running already, however they came to be.</summary>
+    private void Run(params string[] servers)
     {
-        foreach (var (key, plugin) in new[] { ("a:1", null), ("b:1", "Plugin") })
-            _offline[key] = (IW4MServer)Factory_.Make(new ServerConfiguration { IPAddress = key[..1], Port = 1 }, plugin);
-        _servers["c:1"] = Factory_.Make(new ServerConfiguration { IPAddress = "c", Port = 1 }, "Plugin");
+        foreach (var address in servers) _servers[$"{address}:1"] = Factory_.Make(At(address));
+    }
 
-        await Call("ReconcileServersWithConfigAsync", new ApplicationConfiguration { Servers = [] });
+    private void Wait(string address) => _offline[$"{address}:1"] = (IW4MServer)Factory_.Make(At(address));
 
-        Assert.Equal(["b:1"], _offline.Keys);
-        Assert.Equal(["c:1"], _servers.Keys);
+    [Fact]
+    public async Task A_server_that_was_never_in_the_settings_stays()
+    {
+        _inSettings.Add("own:1");
+        Run("own", "dynamic");
+        Wait("waiting");
 
-        // once they are in the settings, they are like any other there
-        await Call("ReconcileServersWithConfigAsync", new ApplicationConfiguration { Servers = [new() { IPAddress = "b", Port = 1 }, new() { IPAddress = "c", Port = 1 }] });
-        Assert.Equal((null, null), (_offline["b:1"].ManagedBy, _servers["c:1"].ManagedBy));
-        await Call("ReconcileServersWithConfigAsync", new ApplicationConfiguration { Servers = [new() { IPAddress = "c", Port = 1 }] });
+        await Edit("own");
+        await Edit("own"); // and at the next one, too
+        Assert.Equal(["dynamic:1", "own:1"], _servers.Keys.Order());
+        Assert.Equal(["waiting:1"], _offline.Keys);
+        Assert.Empty(_factory.Created);
+    }
+
+    [Fact]
+    public async Task A_server_that_is_taken_out_of_the_settings_is_removed()
+    {
+        _inSettings.UnionWith(["own:1", "other:1", "waiting:1"]);
+        Run("own", "other", "dynamic");
+        Wait("waiting");
+
+        await Edit("own");
+        Assert.Equal(["dynamic:1", "own:1"], _servers.Keys.Order());
+        Assert.Empty(_offline);
+
+        await Edit(); // the last ones as well
+        Assert.Equal(["dynamic:1"], _servers.Keys);
+    }
+
+    [Fact]
+    public async Task A_dynamic_server_that_is_put_in_the_settings_belongs_to_them_from_then_on()
+    {
+        Run("dynamic");
+        Wait("waiting");
+
+        await Edit("dynamic", "waiting");
+        Assert.Equal(["dynamic:1"], _servers.Keys);
+        Assert.Equal(["waiting:1"], _offline.Keys);
+        Assert.Empty(_factory.Created); // it goes on as it is
+
+        await Edit();
+        Assert.Empty(_servers);
         Assert.Empty(_offline);
     }
 
     [Fact]
-    public async Task A_server_of_a_plugin_that_does_not_answer_is_waited_for_once()
+    public async Task A_dynamic_server_that_was_saved_is_removed_when_it_is_taken_out()
     {
-        var server = new ServerConfiguration { IPAddress = "a", Port = 1 };
-        Assert.Null(await _manager.AddManagedServerAsync(server, "Plugin"));
-        Assert.Null(await _manager.AddManagedServerAsync(server, "Plugin"));
-        Assert.Single(_factory.Created);
-        Assert.Equal(("a:1", "Plugin"), (_offline.Single().Key, _offline.Single().Value.ManagedBy));
-        Assert.True(await _manager.RemoveServerAsync("a:1"));
-        Assert.Empty(_offline);
+        Run("own", "saved");
+        _inSettings.Add("own:1");
+        Set("ConfigHandler", DispatchProxy.Create<IConfigurationHandlerV2<ApplicationConfiguration>, Saved>());
+        await Call("PersistServerConfigurationAsync", At("saved"));
 
-        // others are reported, as before
-        await Assert.ThrowsAnyAsync<Exception>(() => _manager.AddServerAsync(new ServerConfiguration { IPAddress = "b", Port = 1 }, false));
+        // before IW4MAdmin has seen the file that it wrote itself
+        await Edit("own");
+        Assert.Equal(["own:1"], _servers.Keys);
+    }
+
+    [Fact]
+    public async Task A_server_that_cannot_be_removed_is_tried_again()
+    {
+        _inSettings.Add("stuck:1");
+        Run("stuck");
+        Set("_coreEventHandler", null!); // so that it fails
+
+        await Edit();
+        Assert.Equal(["stuck:1"], _servers.Keys);
+        Set("_coreEventHandler", Events());
+        await Edit();
+        Assert.Empty(_servers);
+    }
+
+    [Fact]
+    public async Task What_the_settings_have_at_the_start_is_remembered()
+    {
+        _source.Answers = [() => [At("x")]];
+        _factory.Fails = true;
+        await Assert.ThrowsAsync<ServerException>(() => Call("InitializeServers"));
+        Assert.Equal(["own:1"], _inSettings); // and not the one of the plugin
+    }
+
+    [Fact]
+    public async Task A_dynamic_server_that_cannot_be_reached_is_an_error()
+    {
+        await Assert.ThrowsAnyAsync<Exception>(() => _manager.AddServerAsync(At("b"), false));
         Assert.Empty(_offline);
+        Assert.Empty(_servers);
     }
 
     [Fact]
@@ -153,10 +223,14 @@ public class ServerSourceTests
     private class Source : IServerSource
     {
         public Func<IReadOnlyList<ServerConfiguration>>[] Answers { get; set; } = [];
-        public string Name => "Plugin";
         public bool HasServers => Answers.Length > 0;
         public IEnumerable<Task<IReadOnlyList<ServerConfiguration>>> GetServersAsync(IManager manager, CancellationToken token) =>
             Answers.Select(answer => Task.Run(answer, token));
+    }
+
+    public class Saved : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => Task.CompletedTask;
     }
 
     public class NoParsers : DispatchProxy
@@ -171,11 +245,10 @@ public class ServerSourceTests
         public bool Fails { get; set; }
 
         /// <summary>Nothing is behind it, so it cannot be initialized</summary>
-        public static Server Make(ServerConfiguration configuration, string? managedBy = null)
+        public static Server Make(ServerConfiguration configuration)
         {
             var server = Check.Server(new Data.Models.Server.EFServer { Port = configuration.Port });
             typeof(Server).GetField("<ServerConfig>k__BackingField", Hidden)!.SetValue(server, configuration);
-            server.ManagedBy = managedBy;
             return server;
         }
 

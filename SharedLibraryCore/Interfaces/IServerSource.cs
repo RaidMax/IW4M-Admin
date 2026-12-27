@@ -10,14 +10,11 @@ namespace SharedLibraryCore.Interfaces;
 /// <c>RegisterDependencies</c> of a compiled plugin.
 /// <para>
 /// It is asked once, at the start. Servers that come or go later are up to the plugin, with
-/// <see cref="IManager.AddManagedServerAsync"/> and <see cref="IManager.RemoveServerAsync"/>.
+/// <see cref="IManager.AddServerAsync"/> and <see cref="IManager.RemoveServerAsync"/>.
 /// </para>
 /// </summary>
 public interface IServerSource
 {
-    /// <summary>Name of the plugin, which its servers get as <see cref="Server.ManagedBy"/></summary>
-    string Name { get; }
-
     /// <summary>If it is set up to have any. IW4MAdmin does not ask for a first server then</summary>
     bool HasServers { get; }
 

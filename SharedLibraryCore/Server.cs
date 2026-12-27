@@ -146,12 +146,6 @@ namespace SharedLibraryCore
         public string DisplayMap { get; set; }
 
         /// <summary>
-        /// The plugin that added this server and removes it again. Such a server is not in the settings, so changes to
-        /// those leave it alone. Null for all others.
-        /// </summary>
-        public string ManagedBy { get; set; }
-
-        /// <summary>
         /// Where players connect, if that is not where the server is monitored. Set by plugins. Null means it is the same.
         /// </summary>
         public ServerJoinAddress JoinAddress { get; set; }

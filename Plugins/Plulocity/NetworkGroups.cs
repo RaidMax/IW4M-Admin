@@ -116,8 +116,6 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
         }));
     }
 
-    public string Name => ManagedServers.ManagedBy;
-
     public bool HasServers => configuration.Networks?.Any(network => network.AddsServers) ?? false;
 
     public IEnumerable<Task<IReadOnlyList<ServerConfiguration>>> GetServersAsync(IManager manager, CancellationToken token)

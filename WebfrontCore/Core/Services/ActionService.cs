@@ -788,8 +788,7 @@ public class ActionService : IActionService
             .Concat(_appConfig.GlobalRules ?? [])
             .Concat(_appConfig.Servers?.SelectMany(server => server.Rules ?? []) ??
                     [])
-            .Concat(_manager.GetServers().Where(server => server.ManagedBy is not null)
-                .SelectMany(server => server.ServerConfig.Rules ?? []))
+            .Concat(_manager.GetServers().SelectMany(server => server.ServerConfig?.Rules ?? []))
             .Distinct()
             .Where(r => !string.IsNullOrEmpty(r))
             .ToDictionary(k => k, k => k);

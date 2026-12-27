@@ -1633,9 +1633,7 @@ namespace IW4MAdmin
             
             UpdateMap(mapname);
 
-            // one that a plugin added is not set up by hand either, wherever its log is read from
-            if (RconParser.CanGenerateLogPath &&
-                (string.IsNullOrEmpty(ServerConfig.ManualLogPath) || ManagedBy is not null))
+            if (RconParser.CanGenerateLogPath && string.IsNullOrEmpty(ServerConfig.ManualLogPath))
             {
                 if (logsync.Value == 0)
                 {

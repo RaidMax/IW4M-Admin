@@ -65,7 +65,16 @@ public class GroupTests : IDisposable
         _settings = new NetworkConfiguration { Address = $"127.0.0.1:{_proxy.Address.Port}", Parser = view.RconParser.Name };
         _configuration = new PlulocityConfiguration { Networks = [_settings] };
         _groups = new NetworkGroups(NullLogger<NetworkGroups>.Instance, _configuration, factory,
-            _networks, _appConfig, new ManagedServers(NullLogger<ManagedServers>.Instance, _appConfig, TimeProvider.System), TimeProvider.System) { WarningDelay = TimeSpan.Zero };
+            _networks, _appConfig, _managed = new ManagedServers(NullLogger<ManagedServers>.Instance, _appConfig, _clock), TimeProvider.System) { WarningDelay = TimeSpan.Zero };
+    }
+
+    private readonly ManagedServers _managed;
+    private readonly Clock _clock = new();
+
+    private class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     public void Dispose() => _proxy.Dispose();
@@ -372,7 +381,6 @@ public class GroupTests : IDisposable
         Assert.Equal(["127.0.0.1:29861", "bravo:29862"], servers.Select(server => $"{server.IPAddress}:{server.Port}"));
         Assert.Equal(["rcon", "other"], servers.Select(server => server.Password));
         Assert.All(servers, server => Assert.Equal("Plutonium T6 Parser (2024)", server.RConParserVersion));
-        Assert.Equal("Plulocity", ((IServerSource)_groups).Name);
         Assert.Equal(("zm", "be nice", "/logs/bravo.log", null), (servers[1].PerformanceBucketCode, servers[1].Rules[0], servers[1].ManualLogPath, servers[1].GameLogServerUrl));
         Assert.Equal("/alpha", new Uri(servers[0].ManualLogPath).LocalPath);
         Assert.Equal((":p@ss:w/rd", _proxy.Address.Port), (Uri.UnescapeDataString(servers[0].GameLogServerUrl.UserInfo), servers[0].GameLogServerUrl.Port));
@@ -432,6 +440,64 @@ public class GroupTests : IDisposable
     }
 
     [Fact]
+    public async Task A_server_that_cannot_be_reached_is_tried_again_but_less_and_less_often()
+    {
+        _settings.ServerPassword = "rcon";
+        _servers.RemoveAt(1);
+        Fakes.Fails = true;
+
+        async Task<int> AttemptsAfter(double minutes)
+        {
+            _clock.Now += TimeSpan.FromMinutes(minutes);
+            await UpdateAll();
+            await Task.Delay(150);
+            return Fakes.Added.Count;
+        }
+
+        Assert.Equal(1, await AttemptsAfter(0));
+        Assert.Equal(1, await AttemptsAfter(0.9));
+        Assert.Equal(2, await AttemptsAfter(0.2));
+        Assert.Equal(2, await AttemptsAfter(1.5));
+        Assert.Equal(3, await AttemptsAfter(1));
+        Assert.Equal(3, await AttemptsAfter(3.5));
+        _online = false; // the proxy says that it is down, so there is no point
+        Assert.Equal(3, await AttemptsAfter(1));
+        _online = true;
+        Assert.Equal(4, await AttemptsAfter(0));
+        Assert.Empty(Fakes.Removed);
+    }
+
+    /// <summary>With a path for the log, as those from the proxy have, IW4MAdmin leaves that to whoever set the path.</summary>
+    [Fact]
+    public async Task Servers_of_a_network_write_their_log_and_hide_the_address_they_are_monitored_at()
+    {
+        using var game = new Proxy(command => command switch
+        {
+            "g_logsync" => ["\"g_logsync\" is: \"0^7\" default: \"0^7\"\n"],
+            "g_log" => ["\"g_log\" is: \"^7\" default: \"^7\"\n"],
+            _ => [] // nobody waits for an answer when something is set
+        });
+        var server = Server(game);
+        typeof(Server).GetField("<ServerConfig>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(server,
+            new ServerConfiguration { IPAddress = "127.0.0.1", Port = game.Address.Port, ManualLogPath = "file:///bravo" });
+        var started = new MonitorStartEvent { Server = server, Source = server };
+
+        await _managed.OnMonitoringStarted(started, CancellationToken.None);
+        Assert.Empty(game.Received); // any other server is left alone
+        Assert.Null(server.JoinAddress);
+
+        _games = ["127.0.0.1:29861", server.Id];
+        _settings.ServerPassword = "rcon";
+        _servers.RemoveAt(1);
+        await UpdateAll();
+        await _managed.OnMonitoringStarted(started, CancellationToken.None);
+        Assert.Null(server.JoinPort); // which keeps it off the master list
+        Assert.Contains("set g_logsync 2", game.Received);
+        Assert.Contains("set g_log \"games_mp.log\"", game.Received);
+        Assert.Contains("set logfile 2", game.Received);
+    }
+
+    [Fact]
     public async Task Changed_settings_reach_the_servers()
     {
         _settings.ServerPassword = "rcon";
@@ -453,12 +519,10 @@ public class GroupTests : IDisposable
         // the owner takes it over
         _appConfig.Servers = [new ServerConfiguration { IPAddress = "127.0.0.1", Port = 29862 }];
         var monitored = Monitored("bravo", 29862);
-        monitored.ManagedBy = "Plulocity";
         Fakes.Servers = [monitored];
         _configuration.Networks = [];
         await UpdateAll();
         Assert.Single(Fakes.Removed);
-        Assert.Null(monitored.ManagedBy);
     }
 
     [Fact]
@@ -889,7 +953,7 @@ public class GroupTests : IDisposable
             "GetActiveClients" => Active.ToList(),
             "GetClientService" => Clients,
             "GenerateDynamicRConParser" => Named((string)args![0]!),
-            "AddManagedServerAsync" => Add((ServerConfiguration)args![0]!),
+            "AddServerAsync" => Add((ServerConfiguration)args![0]!),
             "RemoveServerAsync" => Remove((string)args![0]!),
             "GetPenaltyService" => Penalties,
             "GetApplicationSettings" => _settings,
@@ -900,13 +964,14 @@ public class GroupTests : IDisposable
 
         public List<GameEvent> GameEvents { get; } = [];
 
+        public bool Fails { get; set; }
         public List<ServerConfiguration> Added { get; } = [];
         public List<string> Removed { get; } = [];
 
         private Task<Server?> Add(ServerConfiguration server)
         {
             lock (Added) Added.Add(server);
-            return Task.FromResult<Server?>(null);
+            return Fails ? Task.FromException<Server?>(new SharedLibraryCore.Exceptions.ServerException("down")) : Task.FromResult<Server?>(null);
         }
 
         private Task<bool> Remove(string id)

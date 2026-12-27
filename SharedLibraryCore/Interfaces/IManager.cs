@@ -111,23 +111,14 @@ namespace SharedLibraryCore.Interfaces
         IInteractionRegistration InteractionRegistration { get; }
         
         /// <summary>
-        ///     Adds a new server to the manager at runtime
+        ///     Adds a new server to the manager at runtime. If it is not persisted, changes to the settings leave it alone,
+        ///     and it stays until <see cref="RemoveServerAsync" />
         /// </summary>
         /// <param name="config">The server configuration</param>
         /// <param name="persistConfig">Whether to persist the configuration to file</param>
         /// <param name="token">Cancellation token</param>
         /// <returns>The server instance if successful, null otherwise</returns>
         Task<Server> AddServerAsync(ServerConfiguration config, bool persistConfig = true, CancellationToken token = default);
-
-        /// <summary>
-        ///     Adds a server at runtime that belongs to a plugin instead of the settings, so changes to those leave it
-        ///     alone. If it cannot be reached yet, it is monitored as soon as it can be
-        /// </summary>
-        /// <param name="config">The server configuration, which is not saved</param>
-        /// <param name="managedBy">Name of the plugin, see <see cref="Server.ManagedBy" /></param>
-        /// <param name="token">Cancellation token</param>
-        /// <returns>The server instance, null if it is monitored already or cannot be reached yet</returns>
-        Task<Server> AddManagedServerAsync(ServerConfiguration config, string managedBy, CancellationToken token = default);
         
         /// <summary>
         ///     Removes a server from the manager at runtime

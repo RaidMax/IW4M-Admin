@@ -1260,13 +1260,14 @@ public class WebfrontDataService : IWebfrontDataService
                 Port = server.Port,
                 Rules = config.Rules
             };
-        }).Concat(_manager.GetServers().Where(server => server.ManagedBy is not null).Select(server =>
+        }).Concat(_manager.GetServers().Where(server => server.ServerConfig is not null && !_appConfig.Servers.Any(config =>
+            server.ListenAddress == config.IPAddress && server.ListenPort == config.Port)).Select(server =>
             new ServerRulesInfo
             {
                 ServerName = server.ServerName,
                 IPAddress = server.ListenAddress,
                 Port = server.Port,
-                Rules = server.ServerConfig.Rules
+                Rules = server.ServerConfig.Rules ?? []
             })).ToList();
 
         var about = new AboutInfo
@@ -1805,11 +1806,6 @@ public class WebfrontDataService : IWebfrontDataService
     
     public async Task<bool> RemoveServerAsync(string serverId, bool persist = false, CancellationToken token = default)
     {
-        if (_manager.GetServers().FirstOrDefault(server => server.Id == serverId)?.ManagedBy is { } plugin)
-        {
-            throw new InvalidOperationException($"Server {serverId} comes from {plugin}, so it has to be removed there");
-        }
-
         return await _manager.RemoveServerAsync(serverId, persist, token);
     }
     

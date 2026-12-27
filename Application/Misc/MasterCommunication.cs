@@ -137,9 +137,9 @@ namespace IW4MAdmin.Application.Misc
                 Id = _appConfig.Id,
                 Uptime = (int)(DateTime.UtcNow - (_manager as ApplicationManager).StartTime).TotalSeconds,
                 Version = Program.Version,
-                // one that a plugin added is not listed until it is known where players connect
+                // one behind a proxy is not listed until it is known where players connect
                 Servers = _manager.GetServers()
-                            .Where(s => s.ManagedBy is null || s.JoinAddress is not null).Select(s =>
+                            .Where(s => s.JoinPort is not null).Select(s =>
                             new ApiServer
                             {
                                 ClientNum = s.ClientNum,
@@ -151,7 +151,7 @@ namespace IW4MAdmin.Application.Misc
                                 MaxClientNum = s.MaxClients,
                                 Id = s.EndPoint,
                                 HasValidConnection = !s.Throttled && !s.IsErrorState,
-                                Port = (short)(s.JoinPort ?? s.ListenPort),
+                                Port = (short)s.JoinPort!.Value,
                                 IPAddress = s.JoinAddress?.Address ?? s.ListenAddress,
                                 ResolvedExternalIPAddress = s.JoinAddress?.Address is null && s.ResolvedIpEndPoint.Address.IsInternal() ? _manager.ExternalIPAddress : null
                             }).ToList(),

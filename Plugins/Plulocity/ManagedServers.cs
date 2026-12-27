@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.Extensions.Logging;
+using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
+using SharedLibraryCore.Events.Server;
+using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
 
 namespace IW4MAdmin.Plugins.Plulocity;
@@ -12,8 +15,6 @@ namespace IW4MAdmin.Plugins.Plulocity;
 /// </summary>
 public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfiguration appConfig, TimeProvider timeProvider)
 {
-    public const string ManagedBy = "Plulocity";
-
     // taking a server out ends everyone's game for the statistics, so one answer without it is not enough
     private const int MissesAllowed = 1;
 
@@ -32,13 +33,16 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         ["boiii"] = "BOIII Parser"
     };
 
-    // one that did not answer at the start can be left out for good, so it is asked for again
+    // one that does not answer is tried again, but less and less often
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(1);
+    private const int MostDoublings = 6;
 
     private sealed record Managed(string NetworkId, string Name, ServerConfiguration Configuration, DateTimeOffset AddedAt)
     {
         public int Misses { get; set; }
         public DateTimeOffset AddedAt { get; set; } = AddedAt;
+        public int Retries { get; set; }
+        public TimeSpan NextRetry => RetryDelay * Math.Pow(2, Math.Min(Retries, MostDoublings));
     }
 
     private readonly ConcurrentDictionary<string, Managed> _managed = new();
@@ -118,9 +122,10 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         foreach (var (key, (name, server)) in wanted)
         {
             if (_managed.TryGetValue(key, out var managed) && !monitored.Contains(name) &&
-                timeProvider.GetUtcNow() - managed.AddedAt > RetryDelay && network.Servers.Any(item => item.Name == name && item.IsOnline))
+                timeProvider.GetUtcNow() - managed.AddedAt > managed.NextRetry && network.Servers.Any(item => item.Name == name && item.IsOnline))
             {
                 managed.AddedAt = timeProvider.GetUtcNow();
+                managed.Retries++;
                 _ = Task.Run(() => AddAsync(manager, key, managed.Configuration, token), CancellationToken.None);
             }
 
@@ -147,15 +152,13 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
     {
         try
         {
-            // if it does not answer, IW4MAdmin waits for it
-            await manager.AddManagedServerAsync(server, ManagedBy, token);
+            await manager.AddServerAsync(server, false, token);
         }
         catch (Exception ex)
         {
-            _managed.TryRemove(key, out _);
             if (!token.IsCancellationRequested)
             {
-                logger.LogWarning(ex, "Could not add the server at {Address}", key);
+                logger.LogWarning(ex, "Could not add the server at {Address} yet", key);
             }
         }
     }
@@ -167,19 +170,52 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
             return;
         }
 
-        if (await IsInSettingsAsync(managed.Configuration))
+        // it was added there in the meantime, so it is up to them now
+        if (appConfig.Servers?.Any(server => KeyOf(server) == key) ?? false)
         {
-            // it was added there in the meantime
-            if (manager.GetServers().FirstOrDefault(server => server.Id == key) is { } monitored)
-            {
-                monitored.ManagedBy = null;
-            }
-
             return;
         }
 
         logger.LogInformation("Removing {Server} at {Address}, as {Reason}", managed.Name, key, reason);
         await manager.RemoveServerAsync(key, false, token);
+    }
+
+    /// <summary>
+    /// Has a server of a network write its log, which IW4MAdmin only sees to if the path of the log is not set. And
+    /// players cannot use the address it is monitored at, so that must not be shown until the network's is known.
+    /// </summary>
+    public async Task OnMonitoringStarted(MonitorStartEvent startEvent, CancellationToken token)
+    {
+        if (startEvent.Server is not Server server || !_managed.ContainsKey(server.Id))
+        {
+            return;
+        }
+
+        server.JoinAddress ??= new ServerJoinAddress(null, null);
+
+        if (!server.RconParser.CanGenerateLogPath || string.IsNullOrEmpty(server.ServerConfig.ManualLogPath))
+        {
+            return;
+        }
+
+        try
+        {
+            if ((await server.GetMappedDvarValueOrDefaultAsync<int>("g_logsync", token: token)).Value == 0)
+            {
+                await server.SetDvarAsync("g_logsync", 2, token);
+            }
+
+            if (string.IsNullOrWhiteSpace((await server.GetMappedDvarValueOrDefaultAsync<string>("g_log", token: token)).Value))
+            {
+                await server.SetDvarAsync("g_log", "games_mp.log", token);
+            }
+
+            await server.SetDvarAsync("logfile", 2, token);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not make sure that {Server} writes its log", server.Id);
+        }
     }
 
     /// <summary>What IW4MAdmin needs to monitor a server, or null if that is not known or not wanted</summary>

@@ -1,4 +1,5 @@
 ﻿using SharedLibraryCore;
+using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Interfaces;
 using System;
 using System.Linq;
@@ -165,15 +166,13 @@ namespace IW4MAdmin.Application.IO
                     if ((gameEvent.RequiredEntity & GameEvent.EventRequiredEntity.Origin) ==
                         GameEvent.EventRequiredEntity.Origin && gameEvent.Origin.NetworkId != Utilities.WORLD_ID)
                     {
-                        gameEvent.Origin = _server.GetClientsAsList()
-                            .First(_client => _client.NetworkId == gameEvent.Origin?.NetworkId);
+                        gameEvent.Origin = FindListed(gameEvent.Origin);
                     }
 
                     if ((gameEvent.RequiredEntity & GameEvent.EventRequiredEntity.Target) ==
                         GameEvent.EventRequiredEntity.Target)
                     {
-                        gameEvent.Target = _server.GetClientsAsList()
-                            .First(_client => _client.NetworkId == gameEvent.Target?.NetworkId);
+                        gameEvent.Target = FindListed(gameEvent.Target);
                     }
 
                     if (gameEvent.Origin != null)
@@ -203,6 +202,18 @@ namespace IW4MAdmin.Application.IO
                         gameEvent.Data);
                 }
             }
+        }
+
+        /// <summary>
+        /// Finds the client on the server that the log means. Bots go by a number made from their name, and T7 cuts long
+        /// names in its log, so those are found by their slot. Its accounts never fit in an int, as such a number does
+        /// </summary>
+        private EFClient FindListed(EFClient logged)
+        {
+            var clients = _server.GetClientsAsList();
+            var isCutName = _server.GameName == Server.Game.T7 && logged.NetworkId is >= int.MinValue and <= int.MaxValue;
+            return clients.FirstOrDefault(client => client.NetworkId == logged.NetworkId) ??
+                   clients.First(client => isCutName && client.IsBot && client.ClientNumber == logged.ClientNumber);
         }
 
         public void Dispose()

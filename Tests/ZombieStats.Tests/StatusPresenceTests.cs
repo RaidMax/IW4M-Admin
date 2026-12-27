@@ -73,6 +73,57 @@ public class StatusPresenceTests
     }
 
     /// <summary>
+    /// T7 names a bot differently in its log than in status. Their kills, and those of players who killed them, were
+    /// not counted, as nobody with the logged id was on the server. Players have the same id in both.
+    /// </summary>
+    [Theory]
+    [InlineData(Server.Game.T7, "ffffffffffffff02", "[EXE]Aimbot.exe", true)]
+    [InlineData(Server.Game.T7, "ffffffffffffff00", "Aimbot.exe", true)]
+    [InlineData(Server.Game.T7, "e6b01950bf5cf22c", "[EXE]Aimbot.exe", false)]
+    [InlineData(Server.Game.IW5, "ffffffffffffff02", "[EXE]Aimbot.exe", false)]
+    public void A_logged_bot_is_the_one_in_status(Server.Game game, string id, string name, bool isListedBot)
+    {
+        var listed = "Aimbot.exe".GenerateGuidFromString();
+        var parser = LogParser(game);
+
+        var kill = parser.GenerateGameEvent($"  1:00 K;{id};2;axis;{name};870776;1;allies;Reader;ar_standard;40;MOD_RIFLE_BULLET;neck");
+        Assert.Equal(isListedBot, kill.Target.NetworkId == listed);
+        Assert.Equal(0x870776, kill.Origin.NetworkId);
+
+        var death = parser.GenerateGameEvent($"  1:00 K;870776;1;allies;Reader;{id};2;axis;{name};ar_standard;40;MOD_RIFLE_BULLET;neck");
+        Assert.Equal(isListedBot, death.Origin.NetworkId == listed);
+
+        var join = parser.GenerateGameEvent($"  1:00 J;{id};2;{name}");
+        Assert.Equal(isListedBot, join.Origin.NetworkId == listed);
+        Assert.Equal(isListedBot || id.StartsWith("ffff"), join.Origin.IsBot);
+    }
+
+    /// <summary>T7 cuts a bot's name after 14 letters in its log, so then it is the one in the same slot.</summary>
+    [Theory]
+    [InlineData(Server.Game.T7, "ffffffffffffff05", 5, true)]
+    [InlineData(Server.Game.T7, "ffffffffffffff04", 4, false)]
+    [InlineData(Server.Game.T7, "e6b01950bf5cf22c", 5, false)]
+    [InlineData(Server.Game.IW5, "ffffffffffffff05", 5, false)]
+    public void A_logged_bot_with_a_cut_name_is_the_one_in_its_slot(Server.Game game, string id, int slot, bool isFound)
+    {
+        typeof(Server).GetProperty("GameName")!.SetValue(_server, game);
+        const string name = "ThunderCockKiller12";
+        _server.Clients.Add(new EFClient { NetworkId = name.GenerateGuidFromString(), ClientNumber = 5, CurrentAlias = new Data.Models.EFAlias { Name = name } });
+        var detection = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(IW4MAdmin.Application.IO.GameLogEventDetection));
+        typeof(IW4MAdmin.Application.IO.GameLogEventDetection).GetField("_server", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(detection, _server);
+        var find = typeof(IW4MAdmin.Application.IO.GameLogEventDetection).GetMethod("FindListed", BindingFlags.NonPublic | BindingFlags.Instance)!.CreateDelegate<Func<EFClient, EFClient>>(detection);
+
+        var kill = LogParser(game).GenerateGameEvent($"  1:00 K;{id};{slot};axis;[TF]ThunderCockKil;870776;1;allies;Reader;ar_standard;40;MOD_RIFLE_BULLET;neck");
+
+        if (isFound) Assert.Equal(name, find(kill.Target).Name);
+        else Assert.Throws<InvalidOperationException>(() => find(kill.Target));
+    }
+
+    private static IW4MAdmin.Application.EventParsers.BaseEventParser LogParser(Server.Game game) => new(
+        new ParserRegexFactory(new ServiceCollection().AddTransient<IParserPatternMatcher, IW4MAdmin.Application.EventParsers.ParserPatternMatcher>().BuildServiceProvider()),
+        new WarningLog(), new ApplicationConfiguration(), null!) { GameName = game };
+
+    /// <summary>
     /// Status pads the address to 22 characters and the qport to 6, so the longest of both run together. Missing
     /// that player dropped them seconds after joining and lost their whole game.
     /// </summary>

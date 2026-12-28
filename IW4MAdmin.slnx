@@ -50,7 +50,10 @@
     <File Path="Plugins/ScriptPlugins/BanBroadcasting.cs" />
     <File Path="Plugins/ScriptPlugins/GameInterface.cs" />
     <File Path="Plugins/ScriptPlugins/ParserBOIII.cs" />
+    <File Path="Plugins/ScriptPlugins/ParserCoD1.cs" />
+    <File Path="Plugins/ScriptPlugins/ParserCoD2.cs" />
     <File Path="Plugins/ScriptPlugins/ParserCoD4x.cs" />
+    <File Path="Plugins/ScriptPlugins/ParserCoDUO.cs" />
     <File Path="Plugins/ScriptPlugins/ParserCSGO.cs" />
     <File Path="Plugins/ScriptPlugins/ParserCSGOSM.cs" />
     <File Path="Plugins/ScriptPlugins/ParserH1MOD.cs" />

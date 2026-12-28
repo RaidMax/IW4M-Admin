@@ -38,7 +38,10 @@ namespace Integrations.Cod
         private static readonly TimeSpan SendOnceTimeout = TimeSpan.FromSeconds(10);
 
         private static readonly Server.Game[] RconDelayGames =
-            [Server.Game.IW3, Server.Game.T4, Server.Game.T5, Server.Game.T6, Server.Game.S2];
+        [
+            Server.Game.IW3, Server.Game.T4, Server.Game.T5, Server.Game.T6, Server.Game.S2, Server.Game.IW1,
+            Server.Game.UO, Server.Game.IW2
+        ];
 
         public CodRConConnection(IPEndPoint ipEndpoint, string password, ILogger<CodRConConnection> log,
             Encoding gameEncoding, int retryAttempts)

@@ -30,6 +30,10 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         ["t6mp"] = "Plutonium T6 Parser (2024)",
         ["t6zm"] = "Plutonium T6 Parser (2024)",
         ["iw5mp"] = "Plutonium IW5 Parser",
+        ["cod1"] = "Call of Duty Parser",
+        ["coduo"] = "Call of Duty: United Offensive Parser",
+        ["cod2"] = "Call of Duty 2 Parser",
+        ["cod2x"] = "Call of Duty 2 Parser",
         ["cod4x"] = "CoD4x Parser",
         ["iw4x"] = "IW4x Parser",
         ["boiii"] = "BOIII Parser"

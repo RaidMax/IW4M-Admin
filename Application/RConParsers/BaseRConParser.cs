@@ -231,7 +231,7 @@ namespace IW4MAdmin.Application.RConParsers
             {
                 var line = responseLine.TrimEnd('\0').Trim();
                 if (line.Length == 0 || line.StartsWith("--") ||
-                    line.Equals("userinfo", StringComparison.OrdinalIgnoreCase))
+                    line.StartsWith("userinfo", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }

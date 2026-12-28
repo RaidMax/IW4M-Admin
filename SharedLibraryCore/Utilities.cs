@@ -525,6 +525,21 @@ namespace SharedLibraryCore
                 return Game.T6;
             }
 
+            if (gameName.Contains("COD MP"))
+            {
+                return Game.IW1;
+            }
+
+            if (gameName.Contains("CODUO MP"))
+            {
+                return Game.UO;
+            }
+
+            if (gameName.Contains("CoD2 MP"))
+            {
+                return Game.IW2;
+            }
+
             return Game.UKN;
         }
 

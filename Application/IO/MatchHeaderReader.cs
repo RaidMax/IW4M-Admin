@@ -8,7 +8,7 @@ namespace IW4MAdmin.Application.IO;
 
 // BOIII can keep the clock running across maps and repeat InitGame between rounds.
 // Parsers are shared by multiple servers, so track match boundaries per log reader.
-internal sealed class MatchHeaderReader(IGameLogReader reader) : IGameLogReader
+internal sealed class MatchHeaderReader(IGameLogReader reader, ISet<string> roundBasedGameTypes) : IGameLogReader
 {
     private (string Map, string Mode, long? StartTime)? _match;
     private long _lastTime;
@@ -33,11 +33,10 @@ internal sealed class MatchHeaderReader(IGameLogReader reader) : IGameLogReader
                 start.SessionData.TryGetValue("mapname", out var map) &&
                 start.SessionData.TryGetValue("g_gametype", out var mode))
             {
-                // A classic and a semicolon header can describe the same start. In single-round
-                // modes a later header can also be a full reload without an intervening ExitLevel.
-                var singleRound = mode is "tdm" or "dm" or "zclassic";
+                // Two header formats can describe one start. Later headers are new matches
+                // unless the parser identifies this mode as round-based.
                 if (_match is { } previous && previous.Map == map && previous.Mode == mode &&
-                    (previous.StartTime == start.GameTime || !singleRound))
+                    (previous.StartTime == start.GameTime || roundBasedGameTypes.Contains(mode)))
                 {
                     continue;
                 }

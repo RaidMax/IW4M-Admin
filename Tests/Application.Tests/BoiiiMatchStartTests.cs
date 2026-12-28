@@ -92,17 +92,36 @@ public class BoiiiMatchStartTests(BoiiiMatchStartTests.Parsers parsers) : IClass
         Assert.Empty(await log.Append(@"5:50 InitGame: \mapname\zm_castle\g_gametype\zclassic"));
     }
 
-    [Fact]
-    public async Task TracksEachReaderIndependentlyAndResetsAtMatchEndOrClockReset()
+    [Theory]
+    [InlineData("koth")]
+    [InlineData("conf")]
+    [InlineData("custom")]
+    public async Task LaterHeadersStartNewMatchesUnlessTheModeUsesRounds(string mode)
+    {
+        using var log = new TestLog(parsers.Boiii);
+        var header = $"InitGame: map mp_test; gametype {mode};";
+        var starts = await log.Append("0:00 " + header, "5:12 " + header, "5:12 " + header);
+        Assert.Equal([0L, 312L], starts.Select(start => start.GameTime.Value));
+    }
+
+    [Theory]
+    [InlineData("sd")]
+    [InlineData("ctf")]
+    [InlineData("ball")]
+    [InlineData("dom")]
+    [InlineData("escort")]
+    [InlineData("dem")]
+    public async Task TracksEachReaderIndependentlyAndResetsAtMatchEndOrClockReset(string mode)
     {
         using var first = new TestLog(parsers.Boiii);
         using var second = new TestLog(parsers.Boiii);
-        Assert.Single(await first.Append("0:00 " + InitGame));
-        Assert.Single(await second.Append("0:00 " + InitGame));
-        Assert.Empty(await first.Append("1:40 " + InitGame));
-        Assert.Single(await first.Append("1:50 ExitLevel", "1:51 " + InitGame));
-        Assert.Single(await first.Append("0:00 " + InitGame));
-        Assert.Empty(await second.Append("2:00 " + InitGame));
+        var header = $"InitGame: map mp_test; gametype {mode};";
+        Assert.Single(await first.Append("0:00 " + header));
+        Assert.Single(await second.Append("0:00 " + header));
+        Assert.Empty(await first.Append("1:40 " + header));
+        Assert.Single(await first.Append("1:50 ExitLevel", "1:51 " + header));
+        Assert.Single(await first.Append("0:00 " + header));
+        Assert.Empty(await second.Append("2:00 " + header));
     }
 
     [Fact]
@@ -200,6 +219,7 @@ public class BoiiiMatchStartTests(BoiiiMatchStartTests.Parsers parsers) : IClass
             .AddLogging()
             .AddSingleton(new ApplicationConfiguration { CommandPrefix = "!", BroadcastCommandPrefix = "@" })
             .AddSingleton(Substitute.For<IManager>())
+            .AddSingleton(Substitute.For<IPluginImporter>())
             .AddSingleton<IParserRegexFactory, ParserRegexFactory>()
             .AddTransient<IParserPatternMatcher, ParserPatternMatcher>()
             .AddSingleton<IGameScriptEventFactory, GameScriptEventFactory>()

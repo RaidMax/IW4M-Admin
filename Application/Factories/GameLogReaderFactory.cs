@@ -18,10 +18,8 @@ namespace IW4MAdmin.Application.Factories
         public IGameLogReader CreateGameLogReader(Uri[] logUris, IEventParser eventParser)
         {
             var reader = CreateReader(logUris, eventParser);
-            var mappings = eventParser.Configuration.MapChange.GroupMapping;
-            return mappings.ContainsKey(ParserRegex.GroupType.RConStatusMap) &&
-                   mappings.ContainsKey(ParserRegex.GroupType.RConStatusGametype)
-                ? new MatchHeaderReader(reader)
+            return eventParser.Configuration.RoundBasedGameTypes is { Count: > 0 } modes
+                ? new MatchHeaderReader(reader, modes)
                 : reader;
         }
 

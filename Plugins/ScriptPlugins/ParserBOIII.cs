@@ -59,6 +59,7 @@ public class ParserBOIII : IParserDefinition
         eventParser.Configuration.GameDirectory = "usermaps";
 
         // BOIII logs "InitGame: map mp_apartments; gametype koth;" instead of a dvar dump.
+        eventParser.Configuration.RoundBasedGameTypes.UnionWith(["sd", "ctf", "ball", "dom", "escort", "dem"]);
         var mapChange = eventParser.Configuration.MapChange;
         mapChange.Pattern = @"^InitGame:\s*(?:\\.*|map\s+([^\s;]+)\s*;\s*gametype\s+([^\s;]+)\s*;)$";
         mapChange.AddMapping(ParserRegex.GroupType.RConStatusMap, 1);

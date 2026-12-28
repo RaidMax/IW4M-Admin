@@ -880,6 +880,172 @@ public class GroupTests : IDisposable
         static MethodInfo Method(string name) => typeof(IW4MAdmin.IW4MServer).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
     }
 
+    // ---- names ----
+
+    /// <summary>The game says nothing of a new name, but status and the next line of the log have it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_name_is_taken_over_and_saved_while_they_are_on(bool link)
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var (contexts, clients) = await Database(connection, link);
+        var ann = await Joined(clients, "1.2.3.4");
+        var (aliasId, linkId, count) = (ann.CurrentAliasId, ann.AliasLinkId, await Aliases());
+
+        foreach (var same in new[] { "Ann", "Ann^7", "Ann", "Ann^7" }) await Listed("Ann^7", same);
+        await Says("Ann");
+        Assert.Equal((aliasId, count), (ann.CurrentAliasId, await Aliases()));
+        Assert.Empty(Renames);
+
+        await Listed("^1Jeff^7", "^1Jeff^7");
+        Assert.Equal(("^1Jeff", "1.2.3.4", linkId), (ann.Name, ann.IPAddressString, ann.AliasLinkId));
+        var renamed = Assert.Single(Renames);
+        Assert.Equal((ann, "Ann", "^1Jeff", (object)_servers[0]), (renamed.Client, renamed.OldName, renamed.NewName, renamed.Source));
+        Assert.Equal(count + 1, await Aliases());
+        Assert.Equal(("Ann", "^1Jeff", ann.ClientId), _servers[0].ChatHistory.Where(chat => chat.OldName is not null)
+            .Select(chat => (chat.OldName, chat.Name, chat.ClientId)).Single());
+        await Says("^1Jeff");
+        Assert.Single(Renames);
+
+        // the log is first this time, and the status after it is from before
+        await Says("Dave");
+        Assert.Equal("Dave", _servers[0].ChatHistory[^1].Name);
+        await Listed("^1Jeff^7");
+        Assert.Equal("Dave", ann.Name);
+        await Listed("Dave^7", "Dave^7");
+        Assert.Equal(["^1Jeff", "Dave"], Renames.Select(item => item.NewName));
+        await using var check = contexts.CreateContext(false);
+        Assert.Equal("Dave", (await check.Clients.Include(client => client.CurrentAlias).SingleAsync(client => client.NetworkId == 735575)).CurrentAlias.Name);
+
+        Task<int> Aliases() => contexts.CreateContext(false).Aliases.CountAsync();
+    }
+
+    /// <summary>Such as the same person with the id of another game</summary>
+    [Fact]
+    public async Task A_name_is_saved_once_also_if_another_at_the_same_address_has_it()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var (contexts, clients) = await Database(connection);
+        await using (var context = contexts.CreateContext())
+        {
+            context.Aliases.Add(new Data.Models.EFAlias
+            {
+                Name = "Jeff", SearchableName = "jeff", IPAddress = "1.2.3.4".ConvertToIP(), Link = new Data.Models.EFAliasLink(), DateAdded = DateTime.UtcNow
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var ann = await Joined(clients, "1.2.3.4");
+        foreach (var name in new[] { "Ann", "Jeff", "Ann", "Jeff" }) await Listed(name);
+        await using var check = contexts.CreateContext(false);
+        Assert.Equal(["Ann", "Jeff"], (await check.Aliases.Where(alias => alias.LinkId == ann.AliasLinkId).Select(alias => alias.Name).ToListAsync()).Order());
+        Assert.Equal(3, Renames.Count);
+    }
+
+    [Fact]
+    public async Task What_a_log_adds_to_names_is_no_new_name()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var (_, clients) = await Database(connection);
+        var ann = await Joined(clients, "1.2.3.4");
+        await Listed("Ann");
+        foreach (var name in new[] { "[TAG]Ann", "[NEW]Ann", "[NEW]Jeff" }) await Says(name);
+        Assert.Equal("Ann", ann.Name);
+        await Listed("Jeff", "Jeff");
+        await Says("[NEW]Jeff");
+        Assert.Equal("Jeff", Assert.Single(Renames).NewName);
+    }
+
+    [Fact]
+    public async Task Long_names_are_the_same_however_they_are_cut()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var (_, clients) = await Database(connection);
+        const string name = "ABCDEFGHIJKLMNOPQRSTUVWX"; // as long as it can be, but for the ^7
+        var ann = await Joined(clients, "1.2.3.4", name + "^7");
+        Assert.EndsWith("...", ann.Name);
+        await Listed(name + "^7", name + "^7");
+        await Says(name);
+        await Listed(name + "YZ12^7", name + "YZ12^7");
+        Assert.Empty(Renames);
+        Assert.Equal(24, ann.Name.Length);
+    }
+
+    /// <summary>The log has another name for someone who has just come than status does a moment later.</summary>
+    [Fact]
+    public async Task Someone_who_is_still_joining_is_saved_once_with_the_name_they_have_then()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var (contexts, clients) = await Database(connection);
+        var client = await Joined(clients, null, "Unknown Soldier");
+        await Listed("Amos^7");
+        Assert.Equal(("Amos", "1.2.3.4"), (client.Name, client.IPAddressString));
+        Assert.Empty(Renames);
+        await using (var check = contexts.CreateContext(false))
+            Assert.Equal(["Amos", "Ann"], await check.Aliases.Select(alias => alias.Name).OrderBy(name => name).ToListAsync());
+
+        client.State = EFClient.ClientState.Connecting;
+        await Listed("Jeff");
+        Assert.Equal("Amos", client.Name);
+        client.State = EFClient.ClientState.Connected;
+        await Listed("Jeff");
+        Assert.Equal("Jeff", client.Name);
+    }
+
+    [Fact]
+    public async Task Whoever_is_known_by_their_name_keeps_it()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        var (_, clients) = await Database(connection);
+        var ann = await Joined(clients, "1.2.3.4");
+        ann.NetworkId = "Ann".GenerateGuidFromString();
+        await Listed("^1Ann", "^2Ann", "Jeff");
+        ann.NetworkId = 735575;
+        ann.ClientNumber = 4; // someone with the same id in another slot
+        await Listed("Jeff");
+        ann.ClientNumber = 0;
+        await Listed("", " ");
+        Assert.Equal("Ann", ann.Name);
+        Assert.Empty(Renames);
+    }
+
+    private List<ClientNameChangeEvent> Renames => ((FakeManager)(object)_manager).Events.OfType<ClientNameChangeEvent>().ToList();
+
+    /// <summary>Someone who is on the first server, with their address if it is known already</summary>
+    private async Task<EFClient> Joined(ClientService clients, string? address, string name = "Ann")
+    {
+        ((FakeManager)(object)_manager).Penalties = new PenaltyService(((Factory)typeof(ClientService)
+            .GetField("_contextFactory", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(clients)!), new ApplicationConfiguration());
+        var client = await clients.GetUnique(735575, Data.Models.Reference.Game.T6);
+        client.CurrentAlias = new Data.Models.EFAlias { AliasId = client.CurrentAliasId, LinkId = client.AliasLinkId, Name = name };
+        (client.CurrentServer, client.ClientNumber, client.State) = (_servers[0], 0, EFClient.ClientState.Connected);
+        _servers[0].Clients.Add(client);
+        if (address is not null) await client.OnJoin(address.ConvertToIP(), false);
+        return client;
+    }
+
+    private async Task Listed(params string[] names)
+    {
+        foreach (var name in names)
+        {
+            await Process(_servers[0], new GameEvent
+            {
+                Type = GameEvent.EventType.Update, Owner = _servers[0], Origin = new EFClient
+                {
+                    NetworkId = _servers[0].Clients[0].NetworkId, ClientNumber = 0,
+                    CurrentAlias = new Data.Models.EFAlias { Name = name, IPAddress = "1.2.3.4".ConvertToIP() }
+                }
+            });
+        }
+    }
+
+    private Task Says(string name) => Process(_servers[0], new SharedLibraryCore.Events.Game.ClientMessageEvent
+    {
+        Type = GameEvent.EventType.Say, Owner = _servers[0], Origin = _servers[0].Clients[0], Source = GameEvent.EventSource.Log,
+        Data = "hello", ClientName = name, ClientSlotNumber = 0
+    });
+
     private async Task<(Factory, ClientService)> Database(SqliteConnection connection, bool linking = false)
     {
         await connection.OpenAsync();
@@ -921,6 +1087,61 @@ public class GroupTests : IDisposable
         Assert.Equal(("Net", "2 servers", 36, 3), (card.Name, card.DisplayMap, card.MaxClients, card.ClientCount));
         Assert.Equal([7, 8, 9], card.Players.Select(player => player.ClientId).Order());
         Assert.Equal([1, 1, 9, 9], card.ChatHistory.Select(chat => chat.Time.Minute));
+    }
+
+    [Fact]
+    public async Task What_happened_on_a_network_stays_until_someone_joins_it_empty()
+    {
+        await Update();
+        foreach (var server in _servers) SetProxiedPlayers(server, new ServerNetworks([_groups], NullLogger<ServerNetworks>.Instance));
+        var (alpha, bravo) = (_servers[0], _servers[1]);
+        void Happen(Server server, int count) => server.ChatHistory.AddRange(Enumerable.Range(0, count).Select(i => new ChatInfo { ClientId = i }));
+        void Trim(Server server) => ProxiedPlayers.PropertyType.GetMethod("TrimChatHistory")!.Invoke(ProxiedPlayers.GetValue(server), []);
+        void Connecting(Server server, EFClient client) => ProxiedPlayers.PropertyType.GetMethod("OnConnecting")!.Invoke(ProxiedPlayers.GetValue(server), [client]);
+
+        // the only one is on their way to the other server
+        Happen(alpha, 7);
+        Trim(alpha);
+        Assert.Equal([2, 3, 4, 5, 6], alpha.ChatHistory.Select(chat => chat.ClientId));
+
+        var ann = Player(bravo);
+        ann.MoveInfo = new ClientMove { Network = _groups.GetNetworks()[0], From = _groups.GetNetworks()[0].Servers[0], To = _groups.GetNetworks()[0].Servers[1] };
+        Connecting(bravo, ann);
+        Trim(alpha);
+        Assert.Equal(5, alpha.ChatHistory.Count);
+
+        // someone new, while another is on
+        bravo.Clients.Add(ann);
+        Connecting(alpha, new EFClient { NetworkId = 99 });
+        Assert.Equal(5, alpha.ChatHistory.Count);
+
+        // and as the first
+        bravo.Clients.Clear();
+        Happen(bravo, 3);
+        Connecting(bravo, new EFClient { NetworkId = 99 });
+        Assert.Empty(alpha.ChatHistory);
+        Assert.Empty(bravo.ChatHistory);
+    }
+
+    [Theory]
+    [InlineData(-2, true)]
+    [InlineData(3, true)]
+    [InlineData(-90, false)] // that was another time
+    public void Someone_who_was_moved_has_not_left_the_network(int seconds, bool isMove)
+    {
+        var at = new DateTime(2026, 1, 1, 0, 10, 0);
+        var alpha = Info("127.0.0.1:29861", 1);
+        var bravo = Info("127.0.0.1:29862", 1);
+        alpha.ChatHistory = [Left(7, seconds), Left(8, 0)];
+        bravo.ChatHistory = [Left(7, 1), new ChatInfo { ClientId = 7, Message = "CONNECTED", MovedFrom = "alpha", MovedTo = "bravo", Time = at }];
+
+        var card = ServerNetworkMerge.Merge(new ServerNetwork { Id = Id, Name = "Net", Servers = [Item("alpha", _servers[0]), Item("bravo", _servers[1])] },
+            [alpha, bravo], TimeSpan.FromMinutes(5));
+        Assert.Equal(isMove, !card.ChatHistory.Contains(alpha.ChatHistory[0]));
+        Assert.Contains(alpha.ChatHistory[1], card.ChatHistory);
+        Assert.Equal(bravo.ChatHistory, card.ChatHistory.Where(bravo.ChatHistory.Contains).OrderBy(chat => chat.MovedFrom is not null));
+
+        ChatInfo Left(int id, int after) => new() { ClientId = id, Message = "DISCONNECTED", Time = at.AddSeconds(after) };
     }
 
     [Fact]

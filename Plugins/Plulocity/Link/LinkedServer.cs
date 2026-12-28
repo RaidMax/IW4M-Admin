@@ -280,6 +280,15 @@ public sealed class LinkedServer : IDisposable
             yield return new Departure(gone);
         }
 
+        // they can change it at any time. Bots are known by theirs
+        foreach (var player in state.Players.Where(player => player is { Bot: false, Name.Length: > 0 }))
+        {
+            if (_visits.TryGetValue(player.Connection, out var visit))
+            {
+                visit.Name = player.Name;
+            }
+        }
+
         foreach (var player in state.Players.Where(player => player.Connection != 0 && !_visits.ContainsKey(player.Connection)))
         {
             var visit = new PlayerJoined

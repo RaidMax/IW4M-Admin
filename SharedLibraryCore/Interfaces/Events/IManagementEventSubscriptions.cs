@@ -66,6 +66,12 @@ public interface IManagementEventSubscriptions
     static event Func<ClientPermissionChangeEvent, CancellationToken, Task> ClientPermissionChanged;
 
     /// <summary>
+    /// Raised when a client changes their name while they are on a server
+    /// <value><see cref="ClientNameChangeEvent"/></value>
+    /// </summary>
+    static event Func<ClientNameChangeEvent, CancellationToken, Task> ClientNameChanged;
+
+    /// <summary>
     /// Raised when a client logs in to the webfront or ingame
     /// <value><see cref="LoginEvent"/></value>
     /// </summary>
@@ -108,6 +114,8 @@ public interface IManagementEventSubscriptions
                 ClientPenaltyAdministered?.InvokeAsync(clientPenaltyEvent, token) ?? Task.CompletedTask,
             ClientPermissionChangeEvent clientPermissionChangeEvent => ClientPermissionChanged?.InvokeAsync(
                 clientPermissionChangeEvent, token) ?? Task.CompletedTask,
+            ClientNameChangeEvent clientNameChangeEvent => ClientNameChanged?.InvokeAsync(
+                clientNameChangeEvent, token) ?? Task.CompletedTask,
             ClientExecuteCommandEvent clientExecuteCommandEvent => ClientCommandExecuted?.InvokeAsync(
                 clientExecuteCommandEvent, token) ?? Task.CompletedTask,
             LogoutEvent logoutEvent => ClientLoggedOut?.InvokeAsync(logoutEvent, token) ?? Task.CompletedTask,
@@ -132,6 +140,7 @@ public interface IManagementEventSubscriptions
         ClientPenaltyRevoked = null;
         ClientCommandExecuted = null;
         ClientPermissionChanged = null;
+        ClientNameChanged = null;
         ClientLoggedIn = null;
         ClientLoggedOut = null;
         ClientPersistentIdReceived = null;

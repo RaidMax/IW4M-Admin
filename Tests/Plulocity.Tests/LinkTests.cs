@@ -120,7 +120,7 @@ public class LinkTests : IDisposable
     public async Task What_makes_no_sense_does_not_stop_the_rest()
     {
         await _test.StartAsync();
-        _proxy.Happen("alpha", "player.joined", new PlayerJoined { Connection = 4, Id = "0", Name = "Nobody", Slot = 1 });
+        _proxy.Happen("alpha", "player.joined", new PlayerJoined { Connection = 4, Id = "00", Name = "Nobody", Slot = 1 });
         _proxy.Happen("alpha", "player.joined", new LogLine { Line = [0xFF, 0xFF, 0xFF] });
         _proxy.Happen("alpha", "player.joined", Ann(5));
         Assert.Equal("Ann", Assert.Single(await EventsAsync()).Origin.Name);
@@ -215,6 +215,44 @@ public class LinkTests : IDisposable
         Assert.Equal("!new", Assert.Single(await EventsAsync()).Data);
     }
 
+    [Fact]
+    public async Task Players_the_game_has_no_id_for_are_told_apart_by_their_names()
+    {
+        await _test.StartAsync();
+        _proxy.Happen("alpha", "player.joined", new PlayerJoined { Connection = 4, Id = "0", Name = "Bob", Slot = 1 });
+        _proxy.Happen("alpha", "player.joined", new PlayerJoined { Connection = 5, Id = "0", Name = "Ann", Slot = 2 });
+        _proxy.Log("alpha", "  0:02 say;0;2;Ann;hello");
+        var events = await EventsAsync();
+        Assert.Equal(["Bob", "Ann"], events.Take(2).Select(item => item.Origin.Name));
+        Assert.NotEqual(events[0].Origin.NetworkId, events[1].Origin.NetworkId);
+        Assert.Equal(events[1].Origin.NetworkId, events[2].Origin.NetworkId);
+    }
+
+    [Fact]
+    public async Task Status_has_the_name_that_a_player_goes_by_now()
+    {
+        await _test.StartAsync();
+        _proxy.Happen("alpha", "player.joined", Ann());
+        _proxy.Happen("alpha", "player.joined", new PlayerJoined { Connection = 6, Name = "Bot", Slot = 3, Bot = true });
+        await EventsAsync();
+        Assert.Equal(["Ann", "Bot"], await Names());
+        _proxy.Tell("alpha", state => state.Players =
+        [
+            new Person { Connection = 5, Id = "70", Name = "Jeff", Slot = 2 }, new Person { Connection = 6, Name = "Other", Slot = 3, Bot = true }
+        ]);
+        await FakeNetwork.Until(() => _test.Link.Find("alpha")!.Latest!.Players.Count == 2);
+        Assert.DoesNotContain(await EventsAsync(), item => item.Type == GameEvent.EventType.PreDisconnect);
+        Assert.Equal(["Bot", "Jeff"], await Names()); // a bot is known by its name, so that stays
+
+        _proxy.Tell("alpha", state => state.Players[0].Name = "");
+        await FakeNetwork.Until(() => _test.Link.Find("alpha")!.Latest!.Players[0].Name == "");
+        await EventsAsync();
+        Assert.Equal(["Bot", "Jeff"], await Names());
+
+        async Task<IEnumerable<string>> Names() =>
+            (await Connection.GetStatusAsync(CancellationToken.None))!.Clients.Select(client => client.Name).Order();
+    }
+
     // ---- what is asked and told ----
 
     [Fact]
@@ -295,7 +333,7 @@ public class LinkTests : IDisposable
         Assert.Equal(expected, settings is null ? null : string.Join(' ', settings.Select(pair => $"{pair.Key}={pair.Value}")));
     }
 
-    private sealed class Printing(params string[] lines) : IRConConnection
+    internal sealed class Printing(params string[] lines) : IRConConnection
     {
         public string? Asked { get; private set; }
         public TimeSpan? LastRtt => null;

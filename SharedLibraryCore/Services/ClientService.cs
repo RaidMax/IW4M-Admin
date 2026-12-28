@@ -579,8 +579,7 @@ namespace SharedLibraryCore.Services
             var name = originalName.CapClientName(EFAlias.MAX_NAME_LENGTH);
 
             var existingAliases = await context.Aliases
-                .Where(alias => alias.Name == name && alias.LinkId == entity.AliasLinkId ||
-                                alias.Name == name && alias.IPAddress != null && alias.IPAddress == ip)
+                .Where(alias => alias.Name == name && alias.LinkId == entity.AliasLinkId)
                 .ToListAsync();
             var defaultAlias = existingAliases.FirstOrDefault(alias => alias.IPAddress == null);
             var existingExactAlias =
@@ -595,7 +594,7 @@ namespace SharedLibraryCore.Services
                 return;
             }
 
-            if (existingExactAlias != null && entity.AliasLinkId == existingExactAlias.LinkId)
+            if (existingExactAlias != null)
             {
                 entity.CurrentAlias = existingExactAlias;
                 entity.CurrentAliasId = existingExactAlias.AliasId;

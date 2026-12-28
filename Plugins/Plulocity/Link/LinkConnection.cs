@@ -118,7 +118,7 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
     {
         try
         {
-            return isBot || id.Length == 0
+            return isBot || id.Length == 0 || id.IsBotGuid() // as the log parser does
                 ? name.GenerateGuidFromString()
                 : id.ConvertGuidToLong(server.EventParser?.Configuration.GuidNumberStyle ?? NumberStyles.HexNumber);
         }

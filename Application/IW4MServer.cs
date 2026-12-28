@@ -35,6 +35,7 @@ using IW4MAdmin.Application.Services;
 using IW4MAdmin.Plugins.Stats.Helpers;
 using Microsoft.EntityFrameworkCore;
 using SharedLibraryCore.Alerts;
+using SharedLibraryCore.Events.Game;
 using SharedLibraryCore.Events.Management;
 using SharedLibraryCore.Events.Server;
 using SharedLibraryCore.Interfaces.Events;
@@ -379,6 +380,11 @@ namespace IW4MAdmin
             {
                 ServerLogger.LogDebug("processing event of type {type}", E.Type);
 
+                if (E is ClientMessageEvent { Source: GameEvent.EventSource.Log } logged)
+                {
+                    await OnClientNamed(E.Origin, logged.ClientSlotNumber, logged.ClientName, GameEvent.EventSource.Log);
+                }
+
                 if (E.Type == GameEvent.EventType.ConnectionLost)
                 {
                     var exception = E.Extra as Exception;
@@ -448,11 +454,14 @@ namespace IW4MAdmin
                 {
                     if (E.Origin.State != ClientState.Connected)
                     {
+                        ProxiedPlayers.OnConnecting(E.Origin);
                         ChatHistory.Add(new ChatInfo
                         {
                             ClientId = E.Origin.ClientId,
                             Name = E.Origin.Name,
                             Message = "CONNECTED",
+                            MovedFrom = E.Origin.MoveInfo?.From.Name,
+                            MovedTo = E.Origin.MoveInfo?.To.Name,
                             Time = DateTime.UtcNow
                         });
 
@@ -898,19 +907,9 @@ namespace IW4MAdmin
                     E.Origin.UpdateTeam(E.Extra as string);
                 }
 
-                lock (ChatHistory)
+                if (ChatHistory.Count > ClientNum * 5)
                 {
-                    while (ChatHistory.Count > ClientNum * 5)
-                    {
-                        ChatHistory.RemoveAt(0);
-                    }
-                }
-
-                // the last client hasn't fully disconnected yet
-                // so there will still be at least 1 client left
-                if (ClientNum == 0)
-                {
-                    ChatHistory.Clear();
+                    ProxiedPlayers.TrimChatHistory();
                 }
 
                 return true;
@@ -1065,6 +1064,7 @@ namespace IW4MAdmin
 
             client.Ping = origin.Ping;
             client.Score = origin.Score;
+            await OnClientNamed(client, origin.ClientNumber, origin.Name, GameEvent.EventSource.Status);
 
             // update their IP if it hasn't been set yet
             if (client.IPAddress == null &&
@@ -1096,6 +1096,75 @@ namespace IW4MAdmin
                 await client.CanConnect(client.IPAddress, Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking);
             }
         }
+
+        /// <summary>
+        /// Takes over the name of someone who changed it while they are on. Status and the game log can spell the same
+        /// name differently, and either can be late, so a name is only new if its source had another one before
+        /// </summary>
+        private async Task OnClientNamed(EFClient client, int clientNumber, string name, GameEvent.EventSource source)
+        {
+            // bots, and players without an id of their own, are known by their name
+            if (client.IsBot || client.State != ClientState.Connected || client.ClientNumber != clientNumber ||
+                string.IsNullOrWhiteSpace(name))
+            {
+                return;
+            }
+
+            var lastName = client.GetAdditionalProperty<string>($"{source}Name");
+            client.SetAdditionalProperty($"{source}Name", name);
+
+            // some logs add to a name, such as a clan tag, and those are left to status
+            if (name == lastName || IsNameOf(client, name) ||
+                source == GameEvent.EventSource.Log && !IsNameOf(client, lastName))
+            {
+                return;
+            }
+
+            var oldName = WithoutColorReset(client.Name);
+            client.Name = WithoutColorReset(name).CapClientName(EFAlias.MAX_NAME_LENGTH);
+
+            // nobody has heard of them yet, and it is saved with their address
+            if (client.IPAddress is null && !client.HasJoinedWithoutAddress)
+            {
+                return;
+            }
+
+            ServerLogger.LogInformation("{Client} was called {OldName} before", client.ToString(), oldName);
+
+            ChatHistory.Add(new ChatInfo
+            {
+                ClientId = client.ClientId,
+                Name = client.Name,
+                OldName = oldName,
+                Message = string.Empty,
+                Time = DateTime.UtcNow
+            });
+
+            try
+            {
+                await Manager.GetClientService().UpdateAlias(client);
+            }
+            catch (Exception ex)
+            {
+                ServerLogger.LogError(ex, "Could not save the new name of {Client}", client.ToString());
+            }
+
+            Manager.QueueEvent(new ClientNameChangeEvent
+            {
+                Client = client,
+                Source = this,
+                OldName = oldName,
+                NewName = client.Name
+            });
+        }
+
+        private static bool IsNameOf(EFClient client, string name) => name is not null &&
+            (client.Name == name.CapClientName(EFAlias.MAX_NAME_LENGTH) ||
+             client.Name == WithoutColorReset(name).CapClientName(EFAlias.MAX_NAME_LENGTH) ||
+             WithoutColorReset(client.Name) == WithoutColorReset(name));
+
+        // status puts it after each name
+        private static string WithoutColorReset(string name) => name.EndsWith("^7") ? name[..^2].TrimEnd() : name;
 
         /// <summary>
         /// lists the connecting and disconnecting clients via RCon response

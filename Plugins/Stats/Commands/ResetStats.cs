@@ -23,7 +23,7 @@ namespace IW4MAdmin.Plugins.Stats.Commands
             Name = "resetstats";
             Description = translationLookup["PLUGINS_STATS_COMMANDS_RESET_DESC"];
             Alias = "rs";
-            Topic = CommandTopics.Ranks;
+            Category = CommandCategories.Ranks;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
             AllowImpersonation = true;

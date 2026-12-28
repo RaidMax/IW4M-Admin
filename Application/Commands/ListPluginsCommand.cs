@@ -22,7 +22,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "plugins";
             Description = _translationLookup["COMMANDS_PLUGINS_DESC"];
             Alias = "p";
-            Topic = CommandTopics.Manage;
+            Category = CommandCategories.Manage;
             Permission = EFClient.Permission.Administrator;
             RequiresTarget = false;
             _plugins = plugins;

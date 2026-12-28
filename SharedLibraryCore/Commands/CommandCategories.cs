@@ -1,10 +1,10 @@
 namespace SharedLibraryCore.Commands;
 
 /// <summary>
-///     Topics that the help command sorts commands by. Plugins can have others of their own.
+///     Categories that the help command sorts commands by. Plugins can have others of their own.
 ///     A command without one is listed under <see cref="Other" />
 /// </summary>
-public static class CommandTopics
+public static class CommandCategories
 {
     public const string Info = "info";
     public const string Chat = "chat";

@@ -20,7 +20,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "admins";
             Description = _translationLookup["COMMANDS_ADMINS_DESC"];
             Alias = "a";
-            Topic = CommandTopics.Info;
+            Category = CommandCategories.Info;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
         }

@@ -17,7 +17,7 @@ public class UnmuteCommand : Command
         Name = "unmute";
         Description = translationLookup["PLUGINS_MUTE_COMMANDS_UNMUTE_DESC"];
         Alias = "um";
-        Topic = CommandTopics.Punish;
+        Category = CommandCategories.Punish;
         Permission = EFClient.Permission.Moderator;
         RequiresTarget = true;
         SupportedGames = Plugin.SupportedGames;

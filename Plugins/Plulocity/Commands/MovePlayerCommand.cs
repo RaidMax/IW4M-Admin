@@ -21,7 +21,7 @@ public class MovePlayerCommand : Command
         Name = "moveplayer";
         Description = _translationLookup["PLUGINS_PLULOCITY_MOVE_DESC"];
         Alias = "mv";
-        Topic = CommandTopics.Players;
+        Category = CommandCategories.Players;
         Permission = EFClient.Permission.Moderator;
         RequiresTarget = true;
         Arguments =

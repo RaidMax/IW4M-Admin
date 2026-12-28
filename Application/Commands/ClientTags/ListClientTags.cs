@@ -20,7 +20,7 @@ namespace IW4MAdmin.Application.Commands.ClientTags
             Name = "listclienttags";
             Description = layout["COMMANDS_LIST_CLIENT_TAGS_DESC"];
             Alias = "lct";
-            Topic = CommandTopics.Manage;
+            Category = CommandCategories.Manage;
             Permission = EFClient.Permission.Owner;
             RequiresTarget = false;
             _metaService = metaService;

@@ -25,7 +25,7 @@ class MostKillsCommand : Command
         Name = "mostkills";
         Description = translationLookup["PLUGINS_STATS_COMMANDS_MOSTKILLS_DESC"];
         Alias = "mk";
-        Topic = CommandTopics.Ranks;
+        Category = CommandCategories.Ranks;
         Permission = EFClient.Permission.User;
 
         _contextFactory = contextFactory;

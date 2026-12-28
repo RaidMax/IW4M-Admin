@@ -212,7 +212,7 @@ public class BanSubnetCommand : Command
         Name = "bansubnet";
         Description = translationLookup["PLUGINS_SUBNETBAN_COMMANDS_BAN_DESC"];
         Alias = "bs";
-        Topic = CommandTopics.Punish;
+        Category = CommandCategories.Punish;
         Permission = EFClient.Permission.SeniorAdmin;
         RequiresTarget = false;
         _config = scriptConfig;
@@ -267,7 +267,7 @@ public class UnbanSubnetCommand : Command
         Name = "unbansubnet";
         Description = translationLookup["PLUGINS_SUBNETBAN_COMMANDS_UNBAN_DESC"];
         Alias = "ubs";
-        Topic = CommandTopics.Punish;
+        Category = CommandCategories.Punish;
         Permission = EFClient.Permission.SeniorAdmin;
         RequiresTarget = false;
         _config = scriptConfig;

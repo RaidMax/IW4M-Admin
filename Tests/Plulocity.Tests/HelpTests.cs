@@ -20,17 +20,17 @@ public class HelpTests(ITestOutputHelper output)
 
     private class Some : Command
     {
-        public Some(string name, string alias, string? topic, string description = "") : base(new CommandConfiguration(), new Texts()) =>
-            (Name, Alias, Topic, Description) = (name, alias, topic, description);
+        public Some(string name, string alias, string? category, string description = "") : base(new CommandConfiguration(), new Texts()) =>
+            (Name, Alias, Category, Description) = (name, alias, category, description);
 
         public override Task ExecuteAsync(GameEvent gameEvent) => Task.CompletedTask;
     }
 
     private static readonly List<IManagerCommand> Commands =
     [
-        new Some("noclip", "nc", CommandTopics.Fun, "fly through walls"), new Some("gotoplayer", "g2p", CommandTopics.Fun, "teleport to a player"),
-        new Some("kick", "k", CommandTopics.Punish, "kick a player"), new Some("players", "pl", CommandTopics.Info), new Some("mine", "mi", null), new Some("fun", "fn", null, "tells a joke"),
-        .. Enumerable.Range(0, 60).Select(i => new Some($"command{i:00}", $"c{i}", CommandTopics.Manage))
+        new Some("noclip", "nc", CommandCategories.Fun, "fly through walls"), new Some("gotoplayer", "g2p", CommandCategories.Fun, "teleport to a player"),
+        new Some("kick", "k", CommandCategories.Punish, "kick a player"), new Some("players", "pl", CommandCategories.Info), new Some("mine", "mi", null), new Some("fun", "fn", null, "tells a joke"),
+        .. Enumerable.Range(0, 60).Select(i => new Some($"command{i:00}", $"c{i}", CommandCategories.Manage))
     ];
 
     private IReadOnlyList<string> Help(string request)
@@ -43,7 +43,7 @@ public class HelpTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Alone_it_only_names_the_topics()
+    public void Alone_it_only_names_the_categories()
     {
         var lines = Help("");
         Assert.EndsWith("info, punish, fun, manage, other", lines[0]);
@@ -51,7 +51,7 @@ public class HelpTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void A_topic_shows_its_commands_a_page_at_a_time()
+    public void A_category_shows_its_commands_a_page_at_a_time()
     {
         Assert.Equal(["(Color::Yellow)fun(Color::White)", "gotoplayer, noclip"], Help("Fun"));
         var pages = new[] { Help("manage"), Help("manage 2"), Help("manage 3") };
@@ -69,11 +69,11 @@ public class HelpTests(ITestOutputHelper output)
         Assert.StartsWith("(Color::Yellow)!noclip(Color::White) (!nc): fly through walls", Help(request)[0]);
 
     [Fact]
-    public void A_topic_comes_before_a_command_of_the_same_name_unless_it_has_the_prefix()
+    public void A_category_comes_before_a_command_of_the_same_name_unless_it_has_the_prefix()
     {
         Assert.Equal("(Color::Yellow)fun(Color::White)", Help("fun")[0]);
         Assert.StartsWith("(Color::Yellow)!fun(Color::White) (!fn): tells a joke", Help("!fun")[0]);
-        Assert.StartsWith("(Color::Yellow)!players", Help("players")[0]); // no command here is in that topic
+        Assert.StartsWith("(Color::Yellow)!players", Help("players")[0]); // no command here is in that category
     }
 
     [Fact]

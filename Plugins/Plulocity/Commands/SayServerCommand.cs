@@ -21,7 +21,7 @@ public class SayServerCommand : Command
         Name = "sayserver";
         Description = _translationLookup["PLUGINS_PLULOCITY_SAY_DESC"];
         Alias = "ss";
-        Topic = CommandTopics.Chat;
+        Category = CommandCategories.Chat;
         Permission = EFClient.Permission.Moderator;
         RequiresTarget = false;
         Arguments =

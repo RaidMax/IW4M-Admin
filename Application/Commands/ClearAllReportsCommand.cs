@@ -14,7 +14,7 @@ public class ClearAllReportsCommand : Command
         Name = "clearallreports";
         Description = _translationLookup["COMMANDS_REPORTS_CLEAR_DESC"];
         Alias = "car";
-        Topic = CommandTopics.Players;
+        Category = CommandCategories.Players;
         Permission = EFClient.Permission.Administrator;
         RequiresTarget = false;
     }

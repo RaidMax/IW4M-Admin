@@ -22,7 +22,7 @@ namespace SharedLibraryCore.Interfaces
         /// <summary>
         ///     What the help command lists it under, or nothing for the rest
         /// </summary>
-        string Topic => null;
+        string Category => null;
 
         /// <summary>
         ///     Alternative name of the command

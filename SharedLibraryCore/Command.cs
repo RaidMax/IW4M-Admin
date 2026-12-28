@@ -74,9 +74,9 @@ namespace SharedLibraryCore
         public string Description { get; protected set; }
 
         /// <summary>
-        ///     What the help command lists it under, see <see cref="CommandTopics" />
+        ///     What the help command lists it under, see <see cref="CommandCategories" />
         /// </summary>
-        public virtual string Topic { get; protected set; }
+        public virtual string Category { get; protected set; }
 
         /// <summary>
         ///     Helper property to provide the syntax of the command

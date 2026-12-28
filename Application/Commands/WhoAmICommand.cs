@@ -18,7 +18,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "whoami";
             Description = _translationLookup["COMMANDS_WHO_DESC"];
             Alias = "who";
-            Topic = CommandTopics.Info;
+            Category = CommandCategories.Info;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
         }

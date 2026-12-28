@@ -42,8 +42,8 @@ public class GameInterfaceTests
     }
 
     [Fact]
-    public async Task Every_command_has_a_topic_in_the_help() =>
-        Assert.All(await CommandsAsync(), command => Assert.False(string.IsNullOrEmpty(command.Topic)));
+    public async Task Every_command_has_a_category_in_the_help() =>
+        Assert.All(await CommandsAsync(), command => Assert.False(string.IsNullOrEmpty(command.Category)));
 
     [Fact]
     public async Task Every_command_is_in_the_scripts()

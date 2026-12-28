@@ -25,7 +25,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "readmessage";
             Description = _translationLookup["COMMANDS_READ_MESSAGE_DESC"];
             Alias = "rm";
-            Topic = CommandTopics.Chat;
+            Category = CommandCategories.Chat;
             Permission = EFClient.Permission.User;
 
             _contextFactory = contextFactory;

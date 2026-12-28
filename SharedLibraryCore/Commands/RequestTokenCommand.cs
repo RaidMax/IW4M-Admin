@@ -16,7 +16,7 @@ namespace SharedLibraryCore.Commands
             Name = "requesttoken";
             Description = lookup["COMMANDS_GENERATETOKEN_DESC"];
             Alias = "rt";
-            Topic = CommandTopics.Info;
+            Category = CommandCategories.Info;
             Permission = EFClient.Permission.Trusted;
             RequiresTarget = false;
         }

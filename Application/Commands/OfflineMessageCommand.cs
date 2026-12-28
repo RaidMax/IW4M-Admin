@@ -30,7 +30,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "offlinemessage";
             Description = _translationLookup["COMMANDS_OFFLINE_MESSAGE_DESC"];
             Alias = "om";
-            Topic = CommandTopics.Chat;
+            Category = CommandCategories.Chat;
             Permission = EFClient.Permission.Moderator;
             RequiresTarget = true;
 

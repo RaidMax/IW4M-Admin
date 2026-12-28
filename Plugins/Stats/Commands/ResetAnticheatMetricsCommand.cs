@@ -27,7 +27,7 @@ namespace Stats.Commands
             Name = "resetanticheat";
             Description = translationLookup["PLUGINS_STATS_COMMANDS_RESETAC_DESC"];
             Alias = "rsa";
-            Topic = CommandTopics.Manage;
+            Category = CommandCategories.Manage;
             Permission = EFClient.Permission.Owner;
             RequiresTarget = true;
 

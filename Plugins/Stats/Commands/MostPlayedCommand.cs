@@ -65,7 +65,7 @@ namespace IW4MAdmin.Plugins.Stats.Commands
             Name = "mostplayed";
             Description = translationLookup["PLUGINS_STATS_COMMANDS_MOSTPLAYED_DESC"];
             Alias = "mp";
-            Topic = CommandTopics.Ranks;
+            Category = CommandCategories.Ranks;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
 

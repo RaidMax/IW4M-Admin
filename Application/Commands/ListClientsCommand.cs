@@ -19,7 +19,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "list";
             Description = _translationLookup["COMMANDS_LIST_DESC"];
             Alias = "l";
-            Topic = CommandTopics.Players;
+            Category = CommandCategories.Players;
             Permission = EFClient.Permission.Moderator;
             RequiresTarget = false;
         }

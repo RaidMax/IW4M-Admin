@@ -29,7 +29,7 @@ namespace SharedLibraryCore.Commands
             Name = "quit";
             Description = _translationLookup["COMMANDS_QUIT_DESC"];
             Alias = "q";
-            Topic = CommandTopics.Manage;
+            Category = CommandCategories.Manage;
             Permission = Permission.Owner;
             RequiresTarget = false;
         }
@@ -51,7 +51,7 @@ namespace SharedLibraryCore.Commands
             Name = "restart";
             Description = _translationLookup["COMMANDS_RESTART_DESC"];
             Alias = "res";
-            Topic = CommandTopics.Manage;
+            Category = CommandCategories.Manage;
             Permission = Permission.Owner;
             RequiresTarget = false;
         }
@@ -74,7 +74,7 @@ namespace SharedLibraryCore.Commands
             Name = "owner";
             Description = _translationLookup["COMMANDS_OWNER_DESC"];
             Alias = "iamgod";
-            Topic = CommandTopics.Info;
+            Category = CommandCategories.Info;
             Permission = Permission.User;
             RequiresTarget = false;
         }
@@ -113,7 +113,7 @@ namespace SharedLibraryCore.Commands
             Name = "warn";
             Description = _translationLookup["COMMANDS_WARN_DESC"];
             Alias = "w";
-            Topic = CommandTopics.Punish;
+            Category = CommandCategories.Punish;
             Permission = Permission.Trusted;
             RequiresTarget = true;
             Arguments = new[]
@@ -155,7 +155,7 @@ namespace SharedLibraryCore.Commands
             Name = "warnclear";
             Description = _translationLookup["COMMANDS_WARNCLEAR_DESC"];
             Alias = "wc";
-            Topic = CommandTopics.Punish;
+            Category = CommandCategories.Punish;
             Permission = Permission.Trusted;
             RequiresTarget = true;
             Arguments = new[]
@@ -192,7 +192,7 @@ namespace SharedLibraryCore.Commands
             Name = "kick";
             Description = _translationLookup["COMMANDS_KICK_DESC"];
             Alias = "k";
-            Topic = CommandTopics.Punish;
+            Category = CommandCategories.Punish;
             Permission = Permission.Moderator;
             RequiresTarget = true;
             Arguments = new[]
@@ -244,7 +244,7 @@ namespace SharedLibraryCore.Commands
             Name = "tempban";
             Description = _translationLookup["COMMANDS_TEMPBAN_DESC"];
             Alias = "tb";
-            Topic = CommandTopics.Punish;
+            Category = CommandCategories.Punish;
             Permission = Permission.Administrator;
             RequiresTarget = true;
             Arguments = new[]
@@ -317,7 +317,7 @@ namespace SharedLibraryCore.Commands
             Name = "ban";
             Description = _translationLookup["COMMANDS_BAN_DESC"];
             Alias = "b";
-            Topic = CommandTopics.Punish;
+            Category = CommandCategories.Punish;
             Permission = Permission.SeniorAdmin;
             RequiresTarget = true;
             Arguments = new[]
@@ -367,7 +367,7 @@ namespace SharedLibraryCore.Commands
             Name = "unban";
             Description = _translationLookup["COMMANDS_UNBAN_DESC"];
             Alias = "ub";
-            Topic = CommandTopics.Punish;
+            Category = CommandCategories.Punish;
             Permission = Permission.SeniorAdmin;
             RequiresTarget = true;
             Arguments = new[]
@@ -425,7 +425,7 @@ namespace SharedLibraryCore.Commands
             Name = "fastrestart";
             Description = _translationLookup["COMMANDS_FASTRESTART_DESC"];
             Alias = "fr";
-            Topic = CommandTopics.Server;
+            Category = CommandCategories.Server;
             Permission = Permission.Moderator;
             RequiresTarget = false;
         }
@@ -452,7 +452,7 @@ namespace SharedLibraryCore.Commands
             Name = "maprotate";
             Description = _translationLookup["COMMANDS_MAPROTATE_DESC"];
             Alias = "mr";
-            Topic = CommandTopics.Server;
+            Category = CommandCategories.Server;
             Permission = Permission.Administrator;
             RequiresTarget = false;
         }
@@ -481,7 +481,7 @@ namespace SharedLibraryCore.Commands
             Name = "setlevel";
             Description = _translationLookup["COMMANDS_SETLEVEL_DESC"];
             Alias = "sl";
-            Topic = CommandTopics.Players;
+            Category = CommandCategories.Players;
             Permission = Permission.Moderator;
             RequiresTarget = true;
             Arguments = new[]
@@ -625,7 +625,7 @@ namespace SharedLibraryCore.Commands
             Name = "usage";
             Description = _translationLookup["COMMANDS_USAGE_DESC"];
             Alias = "us";
-            Topic = CommandTopics.Manage;
+            Category = CommandCategories.Manage;
             Permission = Permission.Moderator;
             RequiresTarget = false;
         }
@@ -649,7 +649,7 @@ namespace SharedLibraryCore.Commands
             Name = "uptime";
             Description = _translationLookup["COMMANDS_UPTIME_DESC"];
             Alias = "up";
-            Topic = CommandTopics.Manage;
+            Category = CommandCategories.Manage;
             Permission = Permission.Moderator;
             RequiresTarget = false;
         }
@@ -675,7 +675,7 @@ namespace SharedLibraryCore.Commands
             Name = "map";
             Description = _translationLookup["COMMANDS_MAP_DESC"];
             Alias = "m";
-            Topic = CommandTopics.Server;
+            Category = CommandCategories.Server;
             Permission = Permission.Administrator;
             RequiresTarget = false;
             Arguments = new[]
@@ -718,7 +718,7 @@ namespace SharedLibraryCore.Commands
             Name = "rules";
             Description = _translationLookup["COMMANDS_RULES_DESC"];
             Alias = "r";
-            Topic = CommandTopics.Info;
+            Category = CommandCategories.Info;
             Permission = Permission.User;
             RequiresTarget = false;
         }
@@ -767,7 +767,7 @@ namespace SharedLibraryCore.Commands
             Name = "flag";
             Description = _translationLookup["COMMANDS_FLAG_DESC"];
             Alias = "fp";
-            Topic = CommandTopics.Players;
+            Category = CommandCategories.Players;
             Permission = Permission.Moderator;
             RequiresTarget = true;
             Arguments = new[]
@@ -817,7 +817,7 @@ namespace SharedLibraryCore.Commands
             Name = "unflag";
             Description = _translationLookup["COMMANDS_UNFLAG_DESC"];
             Alias = "uf";
-            Topic = CommandTopics.Players;
+            Category = CommandCategories.Players;
             Permission = Permission.Moderator;
             RequiresTarget = true;
             Arguments = new[]
@@ -867,7 +867,7 @@ namespace SharedLibraryCore.Commands
             Name = "mask";
             Description = _translationLookup["COMMANDS_MASK_DESC"];
             Alias = "ma";
-            Topic = CommandTopics.Manage;
+            Category = CommandCategories.Manage;
             Permission = Permission.Moderator;
             RequiresTarget = false;
         }
@@ -900,7 +900,7 @@ namespace SharedLibraryCore.Commands
             Name = "baninfo";
             Description = _translationLookup["COMMANDS_BANINFO_DESC"];
             Alias = "bi";
-            Topic = CommandTopics.Players;
+            Category = CommandCategories.Players;
             Permission = Permission.Moderator;
             RequiresTarget = true;
             Arguments = new[]
@@ -950,7 +950,7 @@ namespace SharedLibraryCore.Commands
             Name = "rcon";
             Description = _translationLookup["COMMANDS_RCON_DESC"];
             Alias = "rcon";
-            Topic = CommandTopics.Server;
+            Category = CommandCategories.Server;
             Permission = Permission.Owner;
             RequiresTarget = false;
             Arguments = new[]
@@ -987,7 +987,7 @@ namespace SharedLibraryCore.Commands
             Name = "getexternalip";
             Description = _translationLookup["COMMANDS_IP_DESC"];
             Alias = "ip";
-            Topic = CommandTopics.Info;
+            Category = CommandCategories.Info;
             Permission = Permission.User;
             RequiresTarget = false;
         }
@@ -1012,7 +1012,7 @@ namespace SharedLibraryCore.Commands
             Name = "prune";
             Description = _translationLookup["COMMANDS_PRUNE_DESC"];
             Alias = "pa";
-            Topic = CommandTopics.Manage;
+            Category = CommandCategories.Manage;
             Permission = Permission.Owner;
             RequiresTarget = false;
             _contextFactory = contextFactory;
@@ -1077,7 +1077,7 @@ namespace SharedLibraryCore.Commands
             Name = "setpassword";
             Description = _translationLookup["COMMANDS_SETPASSWORD_DESC"];
             Alias = "sp";
-            Topic = CommandTopics.Info;
+            Category = CommandCategories.Info;
             Permission = Permission.Moderator;
             RequiresTarget = false;
             AllowImpersonation = true;
@@ -1120,7 +1120,7 @@ namespace SharedLibraryCore.Commands
             Name = "ping";
             Description = _translationLookup["COMMANDS_PING_DESC"];
             Alias = "pi";
-            Topic = CommandTopics.Info;
+            Category = CommandCategories.Info;
             Permission = Permission.User;
             RequiresTarget = false;
             Arguments = new[]
@@ -1166,7 +1166,7 @@ namespace SharedLibraryCore.Commands
             Name = "setgravatar";
             Description = _translationLookup["COMMANDS_GRAVATAR_DESC"];
             Alias = "sg";
-            Topic = CommandTopics.Info;
+            Category = CommandCategories.Info;
             Permission = Permission.User;
             RequiresTarget = false;
             Arguments = new[]
@@ -1207,7 +1207,7 @@ namespace SharedLibraryCore.Commands
             Name = "nextmap";
             Description = _translationLookup["COMMANDS_NEXTMAP_DESC"];
             Alias = "nm";
-            Topic = CommandTopics.Info;
+            Category = CommandCategories.Info;
             Permission = Permission.User;
             RequiresTarget = false;
         }

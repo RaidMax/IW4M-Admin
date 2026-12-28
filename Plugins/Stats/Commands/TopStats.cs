@@ -48,7 +48,7 @@ namespace IW4MAdmin.Plugins.Stats.Commands
             Name = "topstats";
             Description = translationLookup["PLUGINS_STATS_COMMANDS_TOP_DESC"];
             Alias = "ts";
-            Topic = CommandTopics.Ranks;
+            Category = CommandCategories.Ranks;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
 

@@ -11,7 +11,7 @@ using SharedLibraryCore.Interfaces;
 namespace IW4MAdmin.Application.Commands
 {
     /// <summary>
-    /// Shows the topics that there are commands for, the commands of one topic, or how to use one command
+    /// Shows the categories that there are commands for, the commands of one category, or how to use one command
     /// </summary>
     public class HelpCommand : Command
     {
@@ -19,10 +19,10 @@ namespace IW4MAdmin.Application.Commands
         private const int LinesPerPage = 3;
 
         // the most common first, and those of plugins before the rest
-        private static readonly string[] TopicOrder =
+        private static readonly string[] CategoryOrder =
         [
-            CommandTopics.Info, CommandTopics.Chat, CommandTopics.Ranks, CommandTopics.Players, CommandTopics.Punish,
-            CommandTopics.Server, CommandTopics.Fun, CommandTopics.Zombies, CommandTopics.Manage
+            CommandCategories.Info, CommandCategories.Chat, CommandCategories.Ranks, CommandCategories.Players, CommandCategories.Punish,
+            CommandCategories.Server, CommandCategories.Fun, CommandCategories.Zombies, CommandCategories.Manage
         ];
 
         public HelpCommand(CommandConfiguration config, ITranslationLookup translationLookup) :
@@ -31,7 +31,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "help";
             Description = translationLookup["COMMANDS_HELP_DESC"];
             Alias = "h";
-            Topic = CommandTopics.Info;
+            Category = CommandCategories.Info;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
             Arguments = new[]
@@ -56,23 +56,23 @@ namespace IW4MAdmin.Application.Commands
         }
 
         /// <summary>What to answer</summary>
-        /// <param name="request">nothing, a topic with or without a page, or a command</param>
+        /// <param name="request">nothing, a category with or without a page, or a command</param>
         /// <param name="commands">those that the player can use here</param>
         public IReadOnlyList<string> GetHelp(string request, IReadOnlyCollection<IManagerCommand> commands)
         {
             var prefix = _config?.CommandPrefix ?? "!";
             var words = request.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var topics = commands.GroupBy(TopicOf, StringComparer.OrdinalIgnoreCase)
-                .OrderBy(topic => Array.IndexOf(TopicOrder, topic.Key) is var index and >= 0 ? index : TopicOrder.Length)
-                .ThenBy(topic => topic.Key == CommandTopics.Other)
-                .ThenBy(topic => topic.Key)
+            var categories = commands.GroupBy(CategoryOf, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(category => Array.IndexOf(CategoryOrder, category.Key) is var index and >= 0 ? index : CategoryOrder.Length)
+                .ThenBy(category => category.Key == CommandCategories.Other)
+                .ThenBy(category => category.Key)
                 .ToList();
 
             if (words.Length == 0)
             {
                 return
                 [
-                    .. Lines(topics.Select(topic => NameOf(topic.Key)),
+                    .. Lines(categories.Select(category => NameOf(category.Key)),
                         Text("COMMANDS_HELP_TOPICS", "Commands by topic:") + " "),
                     Text("COMMANDS_HELP_TOPICS_HINT",
                             "Type (Color::Yellow){{prefix}}{{help}} <topic>(Color::White) for its commands, or (Color::Yellow){{prefix}}{{help}} <command>(Color::White) for how to use one")
@@ -84,7 +84,7 @@ namespace IW4MAdmin.Application.Commands
             var isCommand = words[0].StartsWith(prefix) && words[0].Length > prefix.Length;
             var search = isCommand ? words[0][prefix.Length..] : words[0];
 
-            if (!isCommand && topics.FirstOrDefault(topic => Same(topic.Key, search) || Same(NameOf(topic.Key), search)) is
+            if (!isCommand && categories.FirstOrDefault(category => Same(category.Key, search) || Same(NameOf(category.Key), search)) is
                     { } wanted)
             {
                 return GetPage(wanted.Key, wanted, words.Length > 1 && int.TryParse(words[1], out var page) ? page : 1, prefix);
@@ -111,12 +111,12 @@ namespace IW4MAdmin.Application.Commands
                 : Lines(similar, Text("COMMANDS_HELP_SIMILAR", "Did you mean:") + " ").Take(LinesPerPage).ToList();
         }
 
-        private List<string> GetPage(string topic, IEnumerable<IManagerCommand> commands, int page, string prefix)
+        private List<string> GetPage(string category, IEnumerable<IManagerCommand> commands, int page, string prefix)
         {
             var lines = Lines(commands.Select(command => command.Name).Order(), "");
             var pages = (lines.Count + LinesPerPage - 1) / LinesPerPage;
             page = Math.Clamp(page, 1, pages);
-            var header = $"(Color::Yellow){NameOf(topic)}(Color::White)";
+            var header = $"(Color::Yellow){NameOf(category)}(Color::White)";
 
             if (pages > 1)
             {
@@ -126,7 +126,7 @@ namespace IW4MAdmin.Application.Commands
             if (page < pages)
             {
                 header += " - " + Text("COMMANDS_HELP_NEXT_PAGE", "more with (Color::Yellow){{command}}(Color::White)")
-                    .FormatExt($"{prefix}{Name} {NameOf(topic)} {page + 1}");
+                    .FormatExt($"{prefix}{Name} {NameOf(category)} {page + 1}");
             }
 
             return [header, .. lines.Skip((page - 1) * LinesPerPage).Take(LinesPerPage)];
@@ -156,10 +156,10 @@ namespace IW4MAdmin.Application.Commands
             return lines;
         }
 
-        private static string TopicOf(IManagerCommand command) =>
-            string.IsNullOrWhiteSpace(command.Topic) ? CommandTopics.Other : command.Topic;
+        private static string CategoryOf(IManagerCommand command) =>
+            string.IsNullOrWhiteSpace(command.Category) ? CommandCategories.Other : command.Category;
 
-        private string NameOf(string topic) => Text($"COMMANDS_HELP_TOPIC_{topic.ToUpper()}", topic);
+        private string NameOf(string category) => Text($"COMMANDS_HELP_TOPIC_{category.ToUpper()}", category);
 
         /// <summary>English for texts that the translations do not have yet</summary>
         private string Text(string key, string english) =>

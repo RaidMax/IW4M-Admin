@@ -44,12 +44,22 @@ public class CsPluginCompiler
 
         var sourceCode = await File.ReadAllTextAsync(absolutePath);
 
+        return CompileFromSource(sourceCode, Path.GetFileName(absolutePath), loadContext);
+    }
+
+    /// <summary>
+    /// Compiles .cs source code that isn't on disk and loads the assembly into the given context.
+    /// </summary>
+    /// <param name="sourceCode">Contents of the .cs file</param>
+    /// <param name="fileName">Name of the .cs file, which the assembly is named after</param>
+    /// <param name="loadContext">The AssemblyLoadContext to load into</param>
+    /// <returns>The compiled and loaded assembly</returns>
+    public Assembly CompileFromSource(string sourceCode, string fileName, CsPluginLoadContext loadContext)
+    {
         // Comment out #:package directives used for IntelliSense (not valid C# syntax)
         sourceCode = PreprocessSource(sourceCode);
 
-        var assemblyName = Path.GetFileNameWithoutExtension(absolutePath);
-
-        return CompileSource(sourceCode, assemblyName, loadContext);
+        return CompileSource(sourceCode, Path.GetFileNameWithoutExtension(fileName), loadContext);
     }
 
     /// <summary>

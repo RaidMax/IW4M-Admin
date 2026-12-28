@@ -212,6 +212,38 @@ namespace IW4MAdmin.Application.Plugin
                 return Enumerable.Empty<string>();
             }
         }
+
+        /// <inheritdoc />
+        public IReadOnlyList<(string FileName, string SourceCode)> DiscoverRemoteCsPlugins()
+        {
+            if (string.IsNullOrWhiteSpace(appConfig.SubscriptionId))
+            {
+                return [];
+            }
+
+            try
+            {
+                _pluginSubscription ??= masterApi
+                    .GetPluginSubscription(appConfig.Id, appConfig.SubscriptionId).Result;
+
+                var plugins = _pluginSubscription.Where(sub => sub.Type == PluginType.CSharpScript).ToList();
+                var sources = remoteAssemblyHandler.DecryptScripts(plugins.Select(sub => sub.Content).ToArray());
+
+                return plugins.Zip(sources, (plugin, source) => (
+                        string.IsNullOrWhiteSpace(plugin.Name) ? "StorePlugin.cs" : Path.GetFileName(plugin.Name),
+                        // unlike File.ReadAllText, decoding the bytes keeps the byte order mark
+                        source.TrimStart('\uFEFF')))
+                    // content that fails to decrypt (already logged) comes back as zeros
+                    .Where(plugin => plugin.Item2.Trim('\0').Length > 0)
+                    .ToList();
+            }
+
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not load remote .cs plugins");
+                return [];
+            }
+        }
     }
 
     public enum PluginType

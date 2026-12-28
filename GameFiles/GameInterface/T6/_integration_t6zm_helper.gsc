@@ -16,7 +16,13 @@ Init()
     level.integrationZombies.setHealth    = maps\mp\zombies\_zm::ai_calculate_health;
     level.integrationZombies.getEnemies   = maps\mp\zombies\_zm_utility::get_round_enemy_array;
     level.integrationZombies.setFlag      = common_scripts\utility::flag_set;
+    level.integrationZombies.setIgnored   = ::SetIgnored;
     level.integrationZombies.doorsNeedUse = false;
+}
+
+SetIgnored( isIgnored )
+{
+    self.ignoreme = isIgnored;
 }
 
 OnPlayerConnect()

@@ -105,7 +105,13 @@ SetupZombies()
     level.integrationZombies.setHealth   = GetFunction( "maps/_zombiemode", "ai_calculate_health" );
     level.integrationZombies.doorsNeedUse = false;
     level.integrationZombies.getEnemies  = ::GetEnemies;
+    level.integrationZombies.setIgnored  = ::SetIgnored;
     level.integrationZombies.setFlag     = GetFunction( "common_scripts/utility", "flag_set" );
+}
+
+SetIgnored( isIgnored )
+{
+    self.ignoreme = isIgnored;
 }
 
 GetEnemies()

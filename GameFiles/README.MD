@@ -47,7 +47,7 @@ If you use a mod already, put them into its folder. If it has a `_callbacksetup.
 
 **Changing the scripts:** `Shared/make_scripts.py` makes those of Call of Duty, Call of Duty 2 and Black Ops III from the shared ones and the `_game` file in each folder. Run it after every change. Black Ops III's also have to be compiled again.
 
-Some commands differ by game: only MW2 and MW3 have `!vision`, and `!speed`, `!perk` and `!killstreak` need Call of Duty 4 or later. The commands for zombies are for owners, as they change what a match counts.
+Some commands differ by game: only MW2 and MW3 have `!vision`, and `!speed`, `!perk` and `!killstreak` need Call of Duty 4 or later. The commands for zombies are for owners, as they change what a match counts. Zombies ignore a player who is hidden or in noclip.
 
 Full documentation: [GameInterface Wiki](https://github.com/RaidMax/IW4M-Admin/wiki/GameInterface)
 

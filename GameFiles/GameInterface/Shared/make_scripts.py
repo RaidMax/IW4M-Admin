@@ -102,7 +102,7 @@ def put_together(parts, head, new_syntax, renamed):
 
 
 def old(folder, renamed):
-    """Neither has anything to make a player faster, or to throw them, for which a blow has to do"""
+    """Neither has anything to make a player faster, or to throw them, so they are lifted"""
     text = put_together(PARTS + [("game", f"{folder}/_integration_{folder.lower()}_game.gsc")], OLD_HEAD, False, renamed)
     text, n = re.subn(r'(?m)^    commands_AddDefaultCommand\( "SetSpeed"[^\n]*\n', "", text)
     assert n == 1

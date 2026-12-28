@@ -873,9 +873,11 @@ function shared__GetTeamCounts()
     counts["allies"] = 0;
     counts["axis"] = 0;
 
-    for ( i = 0; i < level.players.size; i++ )
+    players = base_GetAllPlayers();
+
+    for ( i = 0; i < players.size; i++ )
     {
-        team = level.players[i] [[level.overrideMethods[level.commonFunctions.getClientTeam]]]();
+        team = players[i] [[level.overrideMethods[level.commonFunctions.getClientTeam]]]();
 
         if ( team == "allies" || team == "axis" )
         {
@@ -1410,7 +1412,9 @@ function shared_OnPlayerFirstSpawn()
 
 function shared_OnTeamSizeChanged()
 {
-    if ( level.players.size < 3 )
+    players = base_GetAllPlayers();
+
+    if ( players.size < 3 )
     {
         base_LogDebug( "not enough clients to autobalance" );
         return;
@@ -1577,7 +1581,7 @@ function shared_GetClosestPerformanceClientForTeam( sourceTeam, excluded )
     }
 
     teamPerformances = shared_GetTeamPerformances();
-    players = level.players;
+    players = base_GetAllPlayers();
     choice = undefined;
     closest = 9999999;
 
@@ -1705,7 +1709,7 @@ function shared_GetSmallerTeam( minDiff )
 
 function shared_GetTeamPerformances( ignoredClient )
 {
-    players = level.players;
+    players = base_GetAllPlayers();
     
     team1 = 0;
     team2 = 0;
@@ -1932,6 +1936,7 @@ function commands_StateOf()
         state = SpawnStruct();
         state.isGod = false;
         state.isHidden = false;
+        state.isIgnored = false;
         state.isNoClipped = false;
         state.isLocked = false;
         state.isInvulnerable = false;
@@ -1988,6 +1993,13 @@ function commands_UpdateVisible()
     }
 
     self [[level.overrideMethods[level.commonFunctions.setThirdPerson]]]( isHidden );
+
+    // zombies would still find somebody they cannot see
+    if ( state.isIgnored != isHidden && IsDefined( level.integrationZombies ) && IsDefined( level.integrationZombies.setIgnored ) )
+    {
+        state.isIgnored = isHidden;
+        self [[level.integrationZombies.setIgnored]]( isHidden );
+    }
 }
 
 //////////////////////////////////

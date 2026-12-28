@@ -148,6 +148,7 @@ StateOf()
         state = SpawnStruct();
         state.isGod = false;
         state.isHidden = false;
+        state.isIgnored = false;
         state.isNoClipped = false;
         state.isLocked = false;
         state.isInvulnerable = false;
@@ -204,6 +205,13 @@ UpdateVisible()
     }
 
     self [[level.overrideMethods[level.commonFunctions.setThirdPerson]]]( isHidden );
+
+    // zombies would still find somebody they cannot see
+    if ( state.isIgnored != isHidden && IsDefined( level.integrationZombies ) && IsDefined( level.integrationZombies.setIgnored ) )
+    {
+        state.isIgnored = isHidden;
+        self [[level.integrationZombies.setIgnored]]( isHidden );
+    }
 }
 
 //////////////////////////////////

@@ -168,9 +168,11 @@ _GetTeamCounts()
     counts["allies"] = 0;
     counts["axis"] = 0;
 
-    for ( i = 0; i < level.players.size; i++ )
+    players = scripts\_integration_base::GetAllPlayers();
+
+    for ( i = 0; i < players.size; i++ )
     {
-        team = level.players[i] [[level.overrideMethods[level.commonFunctions.getClientTeam]]]();
+        team = players[i] [[level.overrideMethods[level.commonFunctions.getClientTeam]]]();
 
         if ( team == "allies" || team == "axis" )
         {
@@ -705,7 +707,9 @@ OnPlayerFirstSpawn()
 
 OnTeamSizeChanged()
 {
-    if ( level.players.size < 3 )
+    players = scripts\_integration_base::GetAllPlayers();
+
+    if ( players.size < 3 )
     {
         scripts\_integration_base::LogDebug( "not enough clients to autobalance" );
         return;
@@ -872,7 +876,7 @@ GetClosestPerformanceClientForTeam( sourceTeam, excluded )
     }
 
     teamPerformances = GetTeamPerformances();
-    players = level.players;
+    players = scripts\_integration_base::GetAllPlayers();
     choice = undefined;
     closest = 9999999;
 
@@ -1000,7 +1004,7 @@ GetSmallerTeam( minDiff )
 
 GetTeamPerformances( ignoredClient )
 {
-    players = level.players;
+    players = scripts\_integration_base::GetAllPlayers();
     
     team1 = 0;
     team2 = 0;

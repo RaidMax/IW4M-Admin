@@ -21,5 +21,19 @@ function autoexec start()
     level.integrationZombies.getEnemies   = &zombie_utility::get_round_enemy_array;
     level.integrationZombies.gotoRound    = &zm_utility::zombie_goto_round;
     level.integrationZombies.setFlag      = &flag::set;
+    level.integrationZombies.setIgnored   = &SetIgnored;
     level.integrationZombies.doorsNeedUse = false;
+}
+
+// The game counts who wants a player to be ignored, so this must not set it itself
+function SetIgnored( isIgnored )
+{
+    if ( isIgnored )
+    {
+        self zm_utility::increment_ignoreme();
+    }
+    else
+    {
+        self zm_utility::decrement_ignoreme();
+    }
 }

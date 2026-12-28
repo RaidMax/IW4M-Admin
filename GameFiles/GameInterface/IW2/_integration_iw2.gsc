@@ -864,9 +864,11 @@ shared__GetTeamCounts()
     counts["allies"] = 0;
     counts["axis"] = 0;
 
-    for ( i = 0; i < level.players.size; i++ )
+    players = base_GetAllPlayers();
+
+    for ( i = 0; i < players.size; i++ )
     {
-        team = level.players[i] [[level.overrideMethods[level.commonFunctions.getClientTeam]]]();
+        team = players[i] [[level.overrideMethods[level.commonFunctions.getClientTeam]]]();
 
         if ( team == "allies" || team == "axis" )
         {
@@ -1401,7 +1403,9 @@ shared_OnPlayerFirstSpawn()
 
 shared_OnTeamSizeChanged()
 {
-    if ( level.players.size < 3 )
+    players = base_GetAllPlayers();
+
+    if ( players.size < 3 )
     {
         base_LogDebug( "not enough clients to autobalance" );
         return;
@@ -1568,7 +1572,7 @@ shared_GetClosestPerformanceClientForTeam( sourceTeam, excluded )
     }
 
     teamPerformances = shared_GetTeamPerformances();
-    players = level.players;
+    players = base_GetAllPlayers();
     choice = undefined;
     closest = 9999999;
 
@@ -1696,7 +1700,7 @@ shared_GetSmallerTeam( minDiff )
 
 shared_GetTeamPerformances( ignoredClient )
 {
-    players = level.players;
+    players = base_GetAllPlayers();
     
     team1 = 0;
     team2 = 0;
@@ -1922,6 +1926,7 @@ commands_StateOf()
         state = SpawnStruct();
         state.isGod = false;
         state.isHidden = false;
+        state.isIgnored = false;
         state.isNoClipped = false;
         state.isLocked = false;
         state.isInvulnerable = false;
@@ -1978,6 +1983,13 @@ commands_UpdateVisible()
     }
 
     self [[level.overrideMethods[level.commonFunctions.setThirdPerson]]]( isHidden );
+
+    // zombies would still find somebody they cannot see
+    if ( state.isIgnored != isHidden && IsDefined( level.integrationZombies ) && IsDefined( level.integrationZombies.setIgnored ) )
+    {
+        state.isIgnored = isHidden;
+        self [[level.integrationZombies.setIgnored]]( isHidden );
+    }
 }
 
 //////////////////////////////////
@@ -2642,13 +2654,39 @@ game_EndRoundImpl( event, data )
     ExitLevel( false );
 }
 
-// Only a blow throws a player. It is a strong one, so it must not be what they die of
+// There is nothing to throw a player with, and a blow does not move them everywhere, so they are lifted and let go
 game_Throw()
 {
-    health = self.health;
-    self.health = 100000;
-    self finishPlayerDamage( self, self, 300, 0, "MOD_PROJECTILE", "panzerfaust_mp", self.origin, ( RandomIntRange( -5, 6 ) / 10, RandomIntRange( -5, 6 ) / 10, 1 ), "none", 0 );
-    self.health = health;
+    if ( IsDefined( self.integrationState ) && self.integrationState.isNoClipped )
+    {
+        return;
+    }
+
+    self thread game_Lift();
+}
+
+game_Lift()
+{
+    // not through a ceiling
+    top = BulletTrace( self.origin + ( 0, 0, 50 ), self.origin + ( 0, 0, 200 ), false, self );
+    height = top["position"][2] - self.origin[2] - 80;
+
+    if ( height < 10 )
+    {
+        return;
+    }
+
+    carrier = Spawn( "script_origin", self.origin );
+    self LinkTo( carrier );
+    carrier MoveTo( self.origin + ( 0, 0, height ), 0.25, 0, 0.15 );
+    wait ( 0.25 );
+
+    if ( IsDefined( self ) )
+    {
+        self Unlink();
+    }
+
+    carrier Delete();
 }
 
 game_Positive( number )

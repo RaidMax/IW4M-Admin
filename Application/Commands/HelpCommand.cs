@@ -73,9 +73,9 @@ namespace IW4MAdmin.Application.Commands
                 return
                 [
                     .. Lines(categories.Select(category => NameOf(category.Key)),
-                        Text("COMMANDS_HELP_TOPICS", "Commands by topic:") + " "),
-                    Text("COMMANDS_HELP_TOPICS_HINT",
-                            "Type (Color::Yellow){{prefix}}{{help}} <topic>(Color::White) for its commands, or (Color::Yellow){{prefix}}{{help}} <command>(Color::White) for how to use one")
+                        Text("COMMANDS_HELP_CATEGORIES", "Commands by category:") + " "),
+                    Text("COMMANDS_HELP_CATEGORIES_HINT",
+                            "Type (Color::Yellow){{prefix}}{{help}} <category>(Color::White) for its commands, or (Color::Yellow){{prefix}}{{help}} <command>(Color::White) for how to use one")
                         .FormatExt(prefix, Name)
                 ];
             }
@@ -159,7 +159,7 @@ namespace IW4MAdmin.Application.Commands
         private static string CategoryOf(IManagerCommand command) =>
             string.IsNullOrWhiteSpace(command.Category) ? CommandCategories.Other : command.Category;
 
-        private string NameOf(string category) => Text($"COMMANDS_HELP_TOPIC_{category.ToUpper()}", category);
+        private string NameOf(string category) => Text($"COMMANDS_HELP_CATEGORY_{category.ToUpper()}", category);
 
         /// <summary>English for texts that the translations do not have yet</summary>
         private string Text(string key, string english) =>

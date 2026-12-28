@@ -47,7 +47,7 @@ public class HelpTests(ITestOutputHelper output)
     {
         var lines = Help("");
         Assert.EndsWith("info, punish, fun, manage, other", lines[0]);
-        Assert.Equal("Type (Color::Yellow)!help <topic>(Color::White) for its commands, or (Color::Yellow)!help <command>(Color::White) for how to use one", lines[1]);
+        Assert.Equal("Type (Color::Yellow)!help <category>(Color::White) for its commands, or (Color::Yellow)!help <command>(Color::White) for how to use one", lines[1]);
     }
 
     [Fact]

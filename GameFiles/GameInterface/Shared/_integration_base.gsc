@@ -20,6 +20,7 @@ Setup()
     level.commonFunctions                           = spawnstruct();
     level.commonFunctions.setDvar                   = "SetDvarIfUninitialized";
     level.commonFunctions.getPlayerFromClientNum    = "GetPlayerFromClientNum";
+    level.commonFunctions.getAllPlayers             = "GetAllPlayers";
     level.commonFunctions.waittillNotifyOrTimeout   = "WaittillNotifyOrTimeout";
     level.commonFunctions.getInboundData            = "GetInboundData";
     level.commonFunctions.getOutboundData           = "GetOutboundData";
@@ -27,8 +28,10 @@ Setup()
     level.commonFunctions.setOutboundData           = "SetOutboundData";
 
     level.overrideMethods = [];
-    level.overrideMethods[level.commonFunctions.setDvar]                = scripts\_integration_base::NotImplementedFunction;
-    level.overrideMethods[level.commonFunctions.getPlayerFromClientNum] = ::_GetPlayerFromClientNum;
+    level.overrideMethods[level.commonFunctions.setDvar]                 = ::_SetDvarIfEmpty;
+    level.overrideMethods[level.commonFunctions.getPlayerFromClientNum]  = ::_GetPlayerFromClientNum;
+    level.overrideMethods[level.commonFunctions.getAllPlayers]           = ::_GetAllPlayers;
+    level.overrideMethods[level.commonFunctions.waittillNotifyOrTimeout] = ::_WaittillNotifyOrTimeout;
     level.overrideMethods[level.commonFunctions.getInboundData]  = ::_GetInboundData;
     level.overrideMethods[level.commonFunctions.getOutboundData] = ::_GetOutboundData;
     level.overrideMethods[level.commonFunctions.setInboundData]  = ::_SetInboundData;
@@ -100,44 +103,38 @@ Setup()
     }
 
     // start long running tasks
-    thread MonitorEvents();
     thread MonitorBus();
 }
 
-MonitorEvents()
+// Runs on a thread of its own for each event, so that several can arrive at once
+ProcessEvent( event )
 {
-    level endon( level.eventTypes.gameEnd );
+    LogDebug( "Processing Event " + event.type + "-" + event.subtype );
 
-    for ( ;; ) 
+    eventHandler = level.eventCallbacks[event.type];
+
+    if ( IsDefined( eventHandler ) )
     {
-        level waittill( level.eventTypes.eventAvailable, event );
- 
-        LogDebug( "Processing Event " + event.type + "-" + event.subtype );
-
-        eventHandler = level.eventCallbacks[event.type];
-
-        if ( IsDefined( eventHandler ) )
-        {
-            if ( IsDefined( event.entity ) )
-            {
-                event.entity [[eventHandler]]( event );
-            }
-            else
-            {
-                [[eventHandler]]( event );
-            }
-        }
-
         if ( IsDefined( event.entity ) )
         {
-            LogDebug( "Notify client for " + event.type );
-            event.entity notify( event.type, event );
+            event.entity [[eventHandler]]( event );
         }
         else
         {
-            LogDebug( "Notify level for " + event.type );
-            level notify( event.type, event );
+            [[eventHandler]]( event );
         }
+    }
+
+    // the player may have left while the handler ran
+    if ( IsDefined( event.entity ) )
+    {
+        LogDebug( "Notify client for " + event.type );
+        event.entity notify( event.type, event );
+    }
+    else
+    {
+        LogDebug( "Notify level for " + event.type );
+        level notify( event.type, event );
     }
 }
 
@@ -159,20 +156,66 @@ _SetDvarIfUninitialized( dvarName, dvarValue )
     [[level.overrideMethods[level.commonFunctions.setDvar]]]( dvarName, dvarValue );
 }
 
+_SetDvarIfEmpty( dvarName, dvarValue )
+{
+    if ( GetDvar( dvarName ) == "" )
+    {
+        SetDvar( dvarName, dvarValue );
+    }
+}
+
+_WaittillNotifyOrTimeout( _notify, timeout )
+{
+    self endon( _notify );
+    wait ( timeout );
+}
+
+// zombies on World at War have no usable name
+PlayerName( player )
+{
+    if ( IsDefined( player.playername ) )
+    {
+        return player.playername;
+    }
+
+    return player.name;
+}
+
+// Answers whoever used the command. There is nobody to answer if it came from the web front
+Reply( event, message )
+{
+    LogDebug( "Reply: " + message );
+
+    if ( IsDefined( event ) && IsDefined( event.origin ) && IsPlayer( event.origin ) )
+    {
+        event.origin IPrintLnBold( message );
+    }
+}
+
+_GetAllPlayers()
+{
+    return level.players;
+}
+
+GetAllPlayers()
+{
+    return [[level.overrideMethods[level.commonFunctions.getAllPlayers]]]();
+}
+
 _GetPlayerFromClientNum( clientNum )
 {
-    assertEx( clientNum >= 0, "clientNum cannot be negative" );
-
     if ( clientNum < 0 )
     {
         return undefined;
     }
 
-    for ( i = 0; i < level.players.size; i++ )
+    players = GetAllPlayers();
+
+    for ( i = 0; i < players.size; i++ )
     {
-        if ( level.players[i] getEntityNumber() == clientNum )
+        if ( players[i] getEntityNumber() == clientNum )
         {
-            return level.players[i];
+            return players[i];
         }
     }
     
@@ -278,13 +321,13 @@ RegisterLogger( logger )
 
 RequestClientMeta( metaKey )
 {
-    getClientMetaEvent = BuildEventRequest( true, level.eventTypes.clientDataRequested, "Meta", self, metaKey );
+    getClientMetaEvent = BuildTextRequest( true, level.eventTypes.clientDataRequested, "Meta", self, metaKey );
     thread QueueEvent( getClientMetaEvent, level.eventTypes.clientDataRequested, self );
 }
 
 RequestClientBasicData()
 {
-    getClientDataEvent = BuildEventRequest( true, level.eventTypes.clientDataRequested, "None", self, "" );
+    getClientDataEvent = BuildTextRequest( true, level.eventTypes.clientDataRequested, "None", self, "" );
     thread QueueEvent( getClientDataEvent, level.eventTypes.clientDataRequested, self );
 }
 
@@ -325,13 +368,22 @@ SetClientMeta( metaKey, metaValue, clientId, direction )
     thread QueueEvent( setClientMetaEvent, level.eventTypes.setClientDataRequested, self );
 }
 
-BuildEventRequest( responseExpected, eventType, eventSubtype, entOrId, data ) 
+BuildEventRequest( responseExpected, eventType, eventSubtype, entOrId, data )
 {
     if ( !IsDefined( data ) )
     {
         data = "";
     }
+    else
+    {
+        data = BuildDataString( data );
+    }
 
+    return BuildTextRequest( responseExpected, eventType, eventSubtype, entOrId, data );
+}
+
+BuildTextRequest( responseExpected, eventType, eventSubtype, entOrId, text )
+{
     if ( !IsDefined( eventSubtype ) )
     {
         eventSubtype = "None";
@@ -349,16 +401,13 @@ BuildEventRequest( responseExpected, eventType, eventSubtype, entOrId, data )
 
     request = "0";
 
-    if ( responseExpected ) 
+    if ( responseExpected )
     {
         request = "1";
     }
 
-    data = BuildDataString( data );
     groupSeparator = GetSubStr( GetDvar( "GroupSeparatorChar" ), 0, 1 );
-    request = request + groupSeparator + eventType + groupSeparator + eventSubtype + groupSeparator + entOrId + groupSeparator + data;
-
-    return request;
+    return request + groupSeparator + eventType + groupSeparator + eventSubtype + groupSeparator + entOrId + groupSeparator + text;
 }
 
 MonitorBus()
@@ -373,7 +422,7 @@ MonitorBus()
 
     for( ;; )
     {
-        wait ( 0.1 );
+        wait ( 0.05 );
 
         // check to see if IW4MAdmin is ready to receive more data
         inVal = [[level.busMethods[level.commonFunctions.getInboundData]]]( level.eventBus.inLocation );
@@ -383,19 +432,23 @@ MonitorBus()
             level notify( "bus_ready" );
         }
 
-        eventString = [[level.busMethods[level.commonFunctions.getOutboundData]]]( level.eventBus.outLocation );
-
-        if ( !IsDefined( eventString ) || eventString == "" ) 
+        // dvars and files hold one event, but messages can wait in line
+        for ( i = 0; i < 20; i++ )
         {
-            continue;
+            eventString = [[level.busMethods[level.commonFunctions.getOutboundData]]]( level.eventBus.outLocation );
+
+            if ( !IsDefined( eventString ) || eventString == "" )
+            {
+                break;
+            }
+
+            LogDebug( "-> " + eventString );
+
+            [[level.busMethods[level.commonFunctions.SetOutboundData]]]( level.eventBus.outLocation, "" );
+
+            groupSeparator = GetSubStr( GetDvar( "GroupSeparatorChar" ), 0, 1 );
+            NotifyEvent( strtok( eventString, groupSeparator ) );
         }
-
-        LogDebug( "-> " + eventString );
-
-        groupSeparator = GetSubStr( GetDvar( "GroupSeparatorChar" ), 0, 1 );
-        NotifyEvent( strtok( eventString, groupSeparator ) );
-
-        [[level.busMethods[level.commonFunctions.SetOutboundData]]]( level.eventBus.outLocation, "" );
     }
 }
 
@@ -523,6 +576,7 @@ NotifyEvent( eventInfo )
 
     event.entity = client;
     level notify( level.eventTypes.eventAvailable, event );
+    thread ProcessEvent( event );
 }
 
 AddClientCommand( commandName, shouldRunAsTarget, callback, shouldOverwrite )
@@ -542,7 +596,6 @@ AddClientCommand( commandName, shouldRunAsTarget, callback, shouldOverwrite )
 
 OnClientDataReceived( event )
 {
-    assertEx( isDefined( self ), "player entity is not defined");
     clientData = self.pers[level.clientDataKey];
 
     if ( event.subtype == "Fail" ) 
@@ -578,38 +631,43 @@ OnClientDataReceived( event )
 
 OnExecuteCommand( event ) 
 {
-    data = event.data;
-    response = "";
-
     command = level.clientCommandCallbacks[event.subtype];
-    runAsTarget = level.clientCommandRusAsTarget[event.subtype];
-    executionContextEntity = event.origin;
-    
-    if ( runAsTarget ) 
+
+    if ( !IsDefined( command ) )
     {
-        executionContextEntity = event.target;
+        LogDebug( "Unknown Client command->" +  event.subtype );
+        Reply( event, "That command is not available in this game or mode" );
+        return;
     }
 
-    if ( IsDefined( command ) ) 
+    executionContextEntity = event.origin;
+
+    if ( level.clientCommandRusAsTarget[event.subtype] ) 
     {
-        if ( IsDefined( executionContextEntity ) )
+        executionContextEntity = event.target;
+
+        if ( !IsDefined( executionContextEntity ) )
         {
-            response = executionContextEntity thread [[command]]( event, data );
+            Reply( event, "That player is not in the game" );
+            return;
         }
-        else
-        {
-            thread [[command]]( event );
-        }
+    }
+
+    response = "";
+
+    if ( IsDefined( executionContextEntity ) )
+    {
+        response = executionContextEntity thread [[command]]( event, event.data );
     }
     else
     {
-        LogDebug( "Unknown Client command->" +  event.subtype );
+        response = level thread [[command]]( event, event.data );
     }
 
-    // send back the response to the origin, but only if they're not the target
-    if ( IsDefined( response ) && response != "" && IsPlayer( event.origin ) && event.origin != event.target ) 
+    // A command that waits cannot return anything, and uses Reply instead
+    if ( IsDefined( response ) && IsString( response ) && response != "" ) 
     {
-        event.origin IPrintLnBold( response );
+        Reply( event, response );
     }
 }
 

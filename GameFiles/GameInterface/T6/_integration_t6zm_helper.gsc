@@ -5,6 +5,18 @@ Init()
     level.regulargamemessages.waittime = 6;
 
     thread OnPlayerConnect();
+
+    // for _integration_commands_zm
+    level.integrationZombies = spawnstruct();
+    level.integrationZombies.revive       = maps\mp\zombies\_zm_laststand::auto_revive;
+    level.integrationZombies.respawn      = maps\mp\zombies\_zm::spectator_respawn;
+    level.integrationZombies.addPoints    = maps\mp\zombies\_zm_score::add_to_player_score;
+    level.integrationZombies.givePerk     = maps\mp\zombies\_zm_perks::give_perk;
+    level.integrationZombies.dropPowerup  = maps\mp\zombies\_zm_powerups::specific_powerup_drop;
+    level.integrationZombies.setHealth    = maps\mp\zombies\_zm::ai_calculate_health;
+    level.integrationZombies.getEnemies   = maps\mp\zombies\_zm_utility::get_round_enemy_array;
+    level.integrationZombies.setFlag      = common_scripts\utility::flag_set;
+    level.integrationZombies.doorsNeedUse = false;
 }
 
 OnPlayerConnect()

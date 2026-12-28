@@ -22,14 +22,25 @@ Setup()
     level.commonFunctions.isBot                             = "IsBot";
     level.commonFunctions.getXuid                           = "GetXuid";
     
-    level.overrideMethods[level.commonFunctions.changeTeam]                        = scripts\_integration_base::NotImplementedFunction;
-    level.overrideMethods[level.commonFunctions.getTeamCounts]                     = scripts\_integration_base::NotImplementedFunction;
-    level.overrideMethods[level.commonFunctions.getTeamBased]                      = scripts\_integration_base::NotImplementedFunction;
-    level.overrideMethods[level.commonFunctions.getMaxClients]                     = scripts\_integration_base::NotImplementedFunction;
-    level.overrideMethods[level.commonFunctions.getClientTeam]                     = scripts\_integration_base::NotImplementedFunction;
-    level.overrideMethods[level.commonFunctions.getClientKillStreak]               = scripts\_integration_base::NotImplementedFunction;
-    level.overrideMethods[level.commonFunctions.backupRestoreClientKillStreakData] = scripts\_integration_base::NotImplementedFunction;
-    level.overrideMethods[level.commonFunctions.waitTillAnyTimeout]                = scripts\_integration_base::NotImplementedFunction;
+    // for _integration_commands
+    level.commonFunctions.getWeapons         = "GetWeapons";
+    level.commonFunctions.setInvulnerable    = "SetInvulnerable";
+    level.commonFunctions.hurt               = "Hurt";
+    level.commonFunctions.setThirdPerson     = "SetThirdPerson";
+    level.commonFunctions.setNoClip          = "SetNoClip";
+    level.commonFunctions.carryPlayer        = "CarryPlayer";
+    level.commonFunctions.showAlert          = "ShowAlert";
+    level.commonFunctions.givePerk           = "GivePerk";
+
+    // most games work the same way, and the others bring their own
+    level.overrideMethods[level.commonFunctions.changeTeam]                        = ::_ChangeTeam;
+    level.overrideMethods[level.commonFunctions.getTeamCounts]                     = ::_GetTeamCounts;
+    level.overrideMethods[level.commonFunctions.getTeamBased]                      = ::_GetTeamBased;
+    level.overrideMethods[level.commonFunctions.getMaxClients]                     = ::_GetMaxClients;
+    level.overrideMethods[level.commonFunctions.getClientTeam]                     = ::_GetClientTeam;
+    level.overrideMethods[level.commonFunctions.getClientKillStreak]               = ::_GetClientKillStreak;
+    level.overrideMethods[level.commonFunctions.backupRestoreClientKillStreakData] = ::_BackupRestoreClientKillStreakData;
+    level.overrideMethods[level.commonFunctions.waitTillAnyTimeout]                = ::_WaitTillAnyTimeout;
     level.overrideMethods[level.commonFunctions.getXuid]                           = scripts\_integration_base::NotImplementedFunction;
     level.overrideMethods[level.commonFunctions.isBot]                             = scripts\_integration_base::NotImplementedFunction;
     
@@ -100,6 +111,118 @@ _IsBot( player )
     return [[level.overrideMethods[level.commonFunctions.isBot]]]( player );
 }
 
+// Waits for one of the notifies, and returns its name, or that of a timeout
+_WaitTillAnyTimeout( timeOut, string1, string2, string3, string4, string5 )
+{
+    waiter = SpawnStruct();
+    waiter thread ForwardNotify( self, string1 );
+    waiter thread ForwardNotify( self, string2 );
+    waiter thread ForwardNotify( self, string3 );
+    waiter thread ForwardNotify( self, string4 );
+    waiter thread ForwardNotify( self, string5 );
+    waiter thread ForwardTimeout( timeOut );
+    waiter waittill( "forwarded", result );
+    return result;
+}
+
+ForwardNotify( entity, name )
+{
+    if ( !IsDefined( name ) )
+    {
+        return;
+    }
+
+    self endon( "forwarded" );
+    entity waittill( name );
+    self notify( "forwarded", name );
+}
+
+ForwardTimeout( timeOut )
+{
+    self endon( "forwarded" );
+    wait ( timeOut );
+    self notify( "forwarded", level.eventBus.timeoutKey );
+}
+
+_ChangeTeam( team )
+{
+    switch ( team )
+    {
+        case "allies":
+            self [[level.allies]]();
+            break;
+
+        case "axis":
+            self [[level.axis]]();
+            break;
+
+        case "spectator":
+            self [[level.spectator]]();
+            break;
+    }
+}
+
+_GetTeamCounts()
+{
+    counts = [];
+    counts["allies"] = 0;
+    counts["axis"] = 0;
+
+    for ( i = 0; i < level.players.size; i++ )
+    {
+        team = level.players[i] [[level.overrideMethods[level.commonFunctions.getClientTeam]]]();
+
+        if ( team == "allies" || team == "axis" )
+        {
+            counts[team]++;
+        }
+    }
+
+    return counts;
+}
+
+_GetTeamBased()
+{
+    return IsDefined( level.teamBased ) && level.teamBased;
+}
+
+_GetMaxClients()
+{
+    return GetDvarInt( "sv_maxclients" );
+}
+
+_GetClientTeam()
+{
+    if ( IsDefined( self.pers["team"] ) && ( self.pers["team"] == "allies" || self.pers["team"] == "axis" ) )
+    {
+        return self.pers["team"];
+    }
+
+    return "none";
+}
+
+_GetClientKillStreak()
+{
+    if ( IsDefined( self.pers["cur_kill_streak"] ) )
+    {
+        return int( self.pers["cur_kill_streak"] );
+    }
+
+    return 0;
+}
+
+_BackupRestoreClientKillStreakData( restore )
+{
+    if ( !restore )
+    {
+        self.pers["killstreak_backup"] = self.pers["cur_kill_streak"];
+    }
+    else if ( IsDefined( self.pers["killstreak_backup"] ) )
+    {
+        self.pers["cur_kill_streak"] = self.pers["killstreak_backup"];
+    }
+}
+
 OnPlayerConnect()
 {
     level endon( level.eventTypes.gameEnd );
@@ -124,12 +247,7 @@ OnPlayerConnect()
         player thread OnPlayerJoinedSpectators();
         player thread PlayerTrackingOnInterval();
 
-        if ( GetDvarInt( level.commonKeys.autoBalance ) != 1 || !IsDefined( [[level.overrideMethods[level.commonFunctions.getTeamBased]]]() ) ) 
-        {
-            continue;
-        }
-        
-        if ( ![[level.overrideMethods[level.commonFunctions.getTeamBased]]]() ) 
+        if ( GetDvarInt( level.commonKeys.autoBalance ) != 1 || ![[level.overrideMethods[level.commonFunctions.getTeamBased]]]() ) 
         {
             continue;
         }
@@ -176,6 +294,13 @@ PlayerTrackingOnInterval()
 {
     self endon( level.eventTypes.disconnect );
 
+    // Some games count the shots of a whole career, so only what comes on top counts. Kept between rounds
+    if ( !IsDefined( self.pers["integrationShotCount"] ) )
+    {
+        self waittill( level.eventTypes.spawned );
+        self.pers["integrationShotCount"] = GetShotCount();
+    }
+
     for ( ;; )
     {
         wait ( 120 );
@@ -184,6 +309,23 @@ PlayerTrackingOnInterval()
             self SaveTrackingMetrics();
         }
     }
+}
+
+GetShotCount()
+{
+    if ( !IsDefined( level.overrideMethods[level.commonFunctions.getTotalShotsFired] ) )
+    {
+        return 0;
+    }
+
+    count = self [[level.overrideMethods[level.commonFunctions.getTotalShotsFired]]]();
+
+    if ( !IsDefined( count ) )
+    {
+        return 0;
+    }
+
+    return int( count );
 }
 
 SaveTrackingMetrics()
@@ -195,23 +337,13 @@ SaveTrackingMetrics()
 
     scripts\_integration_base::LogDebug( "Saving tracking metrics for " + self.persistentClientId );
     
-    if ( !IsDefined( self.lastShotCount ) )
-    {
-        self.lastShotCount = 0;
-    }
-
-    currentShotCount = self [[level.overrideMethods["GetTotalShotsFired"]]]();
-    change = currentShotCount - self.lastShotCount;
-    self.lastShotCount = currentShotCount;
+    currentShotCount = GetShotCount();
+    change = currentShotCount - self.pers["integrationShotCount"];
+    self.pers["integrationShotCount"] = currentShotCount;
 
     scripts\_integration_base::LogDebug( "Total Shots Fired increased by " + change );
 
-    if ( !IsDefined( change ) )
-    {
-        change = 0;
-    }
-    
-    if ( change == 0 )
+    if ( change <= 0 )
     {
         return;
     }
@@ -433,6 +565,12 @@ OnUrlRequestCompletedCallback( event )
 
     webNotify = level.notifyEntities[int( notifyEnt )];
     
+    if ( !IsDefined( webNotify ) )
+    {
+        scripts\_integration_base::LogDebug( "Url request " + notifyEnt + " completed after its timeout" );
+        return;
+    }
+
     if ( !IsDefined( webNotify.response ) )
     {
         webNotify.response = response;
@@ -579,7 +717,19 @@ OnTeamSizeChanged()
         return;
     }
     
+    SwapOneClient();
+}
+
+// Moves whoever fits best to the smaller team, and returns if there was somebody
+SwapOneClient()
+{
     toSwap = FindClientToSwap();
+
+    if ( !IsDefined( toSwap ) )
+    {
+        return false;
+    }
+
     curentTeam = toSwap [[level.overrideMethods[level.commonFunctions.getClientTeam]]]();
     otherTeam = level.commonKeys.team1;
 
@@ -603,7 +753,13 @@ OnTeamSizeChanged()
     scripts\_integration_base::LogDebug( "swapping " + toSwap.name + " from " + curentTeam + " to " + otherTeam );
     toSwap [[level.overrideMethods[level.commonFunctions.changeTeam]]]( otherTeam );
     wait ( 0.1 ); // give the killstreak on team switch clear event time to execute
-    toSwap [[level.overrideMethods[level.commonFunctions.backupRestoreClientKillStreakData]]]( true );
+
+    if ( IsDefined( toSwap ) )
+    {
+        toSwap [[level.overrideMethods[level.commonFunctions.backupRestoreClientKillStreakData]]]( true );
+    }
+
+    return true;
 }
 
 FindClientToSwap()
@@ -652,7 +808,14 @@ GetBestSwapCandidate( team )
 
     for ( i = 0; i < maxClients; i++ )
     {
-        candidates[i] = GetClosestPerformanceClientForTeam( team, candidates );
+        candidate = GetClosestPerformanceClientForTeam( team, candidates );
+
+        if ( !IsDefined( candidate ) )
+        {
+            break;
+        }
+
+        candidates[i] = candidate;
     }
 
     candidate = undefined;
@@ -757,7 +920,11 @@ GetClosestPerformanceClientForTeam( sourceTeam, excluded )
         }
     }
 
-    scripts\_integration_base::LogDebug( choice.name + " is the best candidate to swap" + " with closest=" + closest );
+    if ( IsDefined( choice ) )
+    {
+        scripts\_integration_base::LogDebug( choice.name + " is the best candidate to swap" + " with closest=" + closest );
+    }
+
     return choice;
 }
 

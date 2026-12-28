@@ -15,6 +15,8 @@ Init()
 
 Setup()
 {
+    waittillframeend;
+
     level waittill( level.notifyTypes.sharedFunctionsInitialized );
 
     UseForBus( level.commonFunctions.getInboundData,  ::GetInboundData );

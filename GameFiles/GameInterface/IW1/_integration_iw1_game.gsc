@@ -198,6 +198,7 @@ KeysOf( data )
     known[17] = "method";
     known[18] = "body";
     known[19] = "headers";
+    known[20] = "version";
     keys = [];
 
     for ( i = 0; i < known.size; i++ )

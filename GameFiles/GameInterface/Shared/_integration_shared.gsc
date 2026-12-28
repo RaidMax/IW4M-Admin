@@ -357,6 +357,7 @@ OnBusModeRequestedCallback( event )
 {
     data = [];
     data["mode"] = GetDvar( level.commonKeys.busMode );
+    data["version"] = "3"; // of these scripts. IW4MAdmin goes by it if they do not know all of its commands
     data["directory"] = GetDvar( level.commonKeys.busDir );
     data["inLocation"] = level.eventBus.inLocation;
     data["outLocation"] = level.eventBus.outLocation;

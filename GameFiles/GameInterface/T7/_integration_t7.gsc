@@ -1062,6 +1062,7 @@ function shared_OnBusModeRequestedCallback( event )
 {
     data = [];
     data["mode"] = GetDvarString( level.commonKeys.busMode );
+    data["version"] = "3"; // of these scripts. IW4MAdmin goes by it if they do not know all of its commands
     data["directory"] = GetDvarString( level.commonKeys.busDir );
     data["inLocation"] = level.eventBus.inLocation;
     data["outLocation"] = level.eventBus.outLocation;

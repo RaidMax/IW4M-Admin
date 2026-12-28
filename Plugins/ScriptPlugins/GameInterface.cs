@@ -165,8 +165,10 @@ public sealed class GameInterfacePlugin : IPluginV2
         if (_state.GetServerState(matchStartEvent.Server.Id) is not { UsesMessages: false } state) return Task.CompletedTask;
 
         state.BusMode = "rcon";
-        QueueEventMessage(matchStartEvent.Server, true, "GetBusModeRequested", null, null, null,
-            new Dictionary<string, string>());
+
+        // with nobody on, nothing is sent, and one is enough for all the maps until somebody comes
+        var request = FormatEventMessage(true, "GetBusModeRequested", null, -1, -1, []);
+        if (!state.CommandQueue.Contains(request)) state.CommandQueue.Enqueue(request);
         return Task.CompletedTask;
     }
 
@@ -657,6 +659,19 @@ public sealed class GameInterfacePlugin : IPluginV2
         if (_state.GetServerState(server.Id) is not { UsesMessages: false } state) return;
 
         if (eventData.Data is not Dictionary<string, string> dataDict) return;
+
+        if (state.HasFormerScripts != !dataDict.ContainsKey("version"))
+        {
+            state.HasFormerScripts = !state.HasFormerScripts;
+
+            if (state.HasFormerScripts)
+            {
+                _logger.LogWarning(
+                    "[GameInterface] the scripts on {Server} are older than this plugin, so they lack the newer commands. Update them from GameFiles/GameInterface",
+                    server.Id);
+            }
+        }
+
         if (!dataDict.TryGetValue("directory", out var directory) || !dataDict.TryGetValue("mode", out var mode))
             return;
 
@@ -861,6 +876,10 @@ public class ServerState(Server server)
 
     // How the server's scripts exchange data, if not by messages
     public string BusMode { get; set; } = "rcon";
+
+    /// <summary>Set if the server's scripts are from before they told their version</summary>
+    public bool HasFormerScripts { get; set; }
+
     public string BusDir { get; set; } = "";
     public string BusFileIn { get; set; } = "";
     public string BusFileOut { get; set; } = "";
@@ -958,6 +977,13 @@ public abstract class GameInterfaceCommand : Command
         }
     }
 
+    // all that the scripts could do before they told their version
+    private static readonly HashSet<string> FormerScriptCommands =
+    [
+        "GiveWeapon", "TakeWeapons", "SwitchTeams", "Hide", "Alert", "Goto", "Kill", "SetSpectator", "LockControls",
+        "PlayerToMe", "NoClip"
+    ];
+
     /// <summary>What the scripts know the command as</summary>
     protected abstract string ScriptCommand { get; }
 
@@ -978,6 +1004,17 @@ public abstract class GameInterfaceCommand : Command
         if (_state.GetServerState(gameEvent.Owner.Id) is not { Enabled: true } serverState)
         {
             gameEvent.Origin.Tell(Utilities.CurrentLocalization.LocalizationIndex["PLUGINS_GAMEINTERFACE_NOT_ENABLED"]);
+            return Task.CompletedTask;
+        }
+
+        // those ignore what they do not know, so nobody would get an answer
+        if (serverState.HasFormerScripts && !FormerScriptCommands.Contains(ScriptCommand))
+        {
+            const string outdated = "PLUGINS_GAMEINTERFACE_OUTDATED";
+            var text = Utilities.CurrentLocalization.LocalizationIndex[outdated];
+            gameEvent.Origin.Tell(text == outdated
+                ? "The game interface scripts on this server are too old for this command and need to be updated"
+                : text);
             return Task.CompletedTask;
         }
 

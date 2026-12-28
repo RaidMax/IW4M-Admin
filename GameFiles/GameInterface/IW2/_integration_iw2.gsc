@@ -1053,6 +1053,7 @@ shared_OnBusModeRequestedCallback( event )
 {
     data = [];
     data["mode"] = getCvar( level.commonKeys.busMode );
+    data["version"] = "3"; // of these scripts. IW4MAdmin goes by it if they do not know all of its commands
     data["directory"] = getCvar( level.commonKeys.busDir );
     data["inLocation"] = level.eventBus.inLocation;
     data["outLocation"] = level.eventBus.outLocation;
@@ -2723,6 +2724,7 @@ game_KeysOf( data )
     known[17] = "method";
     known[18] = "body";
     known[19] = "headers";
+    known[20] = "version";
     keys = [];
 
     for ( i = 0; i < known.size; i++ )

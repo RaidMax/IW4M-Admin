@@ -92,6 +92,25 @@ public class GameInterfaceTests
         Assert.NotNull(plugin.GetType("ServerState")!.GetProperty("BusMode"));
     }
 
+    [Fact]
+    public void What_tools_install_is_all_there()
+    {
+        var gameFiles = Path.GetDirectoryName(Scripts)!;
+        using var list = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(gameFiles, "install.json")));
+        var sources = list.RootElement.GetProperty("games").EnumerateObject()
+            .SelectMany(game => new[] { "files", "plulocity" }.Where(kind => game.Value.TryGetProperty(kind, out _)).SelectMany(kind => game.Value.GetProperty(kind).EnumerateObject()))
+            .Select(file => file.Value.GetString()!).ToHashSet();
+        Assert.All(sources, source => Assert.True(File.Exists(Path.Combine(gameFiles, source)), source));
+
+        // not for Plutainer's games, optional, or made into something else
+        string[] others = ["_integration_iw6.gsc", "example_module.gsc", "_integration_t6_file_bus.gsc", "_integration_iw1_game.gsc", "_integration_iw2_game.gsc"];
+        var missing = new[] { "GameInterface", "ZombieStats" }.SelectMany(folder => Directory.EnumerateFiles(Path.Combine(gameFiles, folder), "*.gs?", SearchOption.AllDirectories))
+            .Select(file => Path.GetRelativePath(gameFiles, file).Replace('\\', '/'))
+            .Where(file => !sources.Contains(file) && !others.Contains(Path.GetFileName(file)))
+            .Where(file => !File.Exists(Path.Combine(gameFiles, file.Replace(".gsc", ".compiled.gsc"))) && !file.EndsWith("_integration_t7_game.gsc"));
+        Assert.Empty(missing);
+    }
+
     [Theory]
     [InlineData("IW1/_integration_iw1.gsc"), InlineData("IW2/_integration_iw2.gsc"), InlineData("T7/_integration_t7.gsc")]
     public void The_made_scripts_are_up_to_date(string made)

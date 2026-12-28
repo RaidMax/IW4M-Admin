@@ -45,6 +45,10 @@ If you use a mod already, put them into its folder. If it has a `_callbacksetup.
 
 **Black Ops III** needs the files that end in `.compiled.gsc`. Take `.compiled` out of the names: `_integration_t7.gsc` for both modes, and `_integration_t7mp.gsc` or `_integration_t7zm.gsc`.
 
+**Servers on [Plutainer](https://github.com/Ayymoss/Plutainer)** can install all of this by themselves, with `PLUTAINER_IW4MADMIN_SCRIPTS`. They go by `install.json`, which lists what each game needs and where. Whoever adds, renames or moves a script has to change it there too.
+
+**Scripts from before version 3.0** still work, but only know the commands of that time. For the others, IW4MAdmin tells players that the scripts need an update.
+
 **Changing the scripts:** `Shared/make_scripts.py` makes those of Call of Duty, Call of Duty 2 and Black Ops III from the shared ones and the `_game` file in each folder. Run it after every change. Black Ops III's also have to be compiled again.
 
 Some commands differ by game: only MW2 and MW3 have `!vision`, and `!speed`, `!perk` and `!killstreak` need Call of Duty 4 or later. The commands for zombies are for owners, as they change what a match counts. Zombies ignore a player who is hidden or in noclip.

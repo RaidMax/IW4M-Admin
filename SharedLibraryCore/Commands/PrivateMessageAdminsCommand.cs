@@ -15,6 +15,7 @@ namespace SharedLibraryCore.Commands
             Name = "privatemessageadmin";
             Description = lookup["COMMANDS_PMADMINS_DESC"];
             Alias = "pma";
+            Topic = CommandTopics.Chat;
             Permission = EFClient.Permission.Moderator;
             SupportedGames = new[] { Game.IW4, Game.IW5 };
         }

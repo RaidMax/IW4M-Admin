@@ -3,6 +3,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using System.Collections.Generic;
 using Data.Abstractions;
 using Data.Models.Client.Stats;
@@ -64,6 +65,7 @@ namespace IW4MAdmin.Plugins.Stats.Commands
             Name = "mostplayed";
             Description = translationLookup["PLUGINS_STATS_COMMANDS_MOSTPLAYED_DESC"];
             Alias = "mp";
+            Topic = CommandTopics.Ranks;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
 

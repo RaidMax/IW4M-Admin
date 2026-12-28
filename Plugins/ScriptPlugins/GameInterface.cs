@@ -933,6 +933,7 @@ public abstract class GameInterfaceCommand : Command
         ForgetFormerGames(config);
         Name = name;
         Alias = alias;
+        Topic = CommandTopics.Fun;
         Description = description;
         Permission = permission;
         SupportedGames = games ?? AllScriptGames;
@@ -1097,6 +1098,7 @@ public class SwitchTeamCommand(CommandConfiguration config, ITranslationLookup t
     : GameInterfaceCommand(config, translationLookup, state, "switchteam", "st", "switches specified player to the opposite team",
         Data.Models.Client.EFClient.Permission.Administrator, AllScriptGames, true)
 {
+    public override string Topic => CommandTopics.Players;
     protected override string ScriptCommand => "SwitchTeams";
 }
 
@@ -1104,6 +1106,7 @@ public class BalanceTeamsCommand(CommandConfiguration config, ITranslationLookup
     : GameInterfaceCommand(config, translationLookup, state, "balance", "bal", "moves players until the teams are balanced",
         Data.Models.Client.EFClient.Permission.Administrator)
 {
+    public override string Topic => CommandTopics.Server;
     protected override string ScriptCommand => "BalanceTeams";
 }
 
@@ -1239,6 +1242,7 @@ public class SetSpectatorCommand(CommandConfiguration config, ITranslationLookup
     : GameInterfaceCommand(config, translationLookup, state, "setspectator", "spec", "sets a player as spectator",
         Data.Models.Client.EFClient.Permission.Administrator, AllScriptGames, true)
 {
+    public override string Topic => CommandTopics.Players;
     protected override string ScriptCommand => "SetSpectator";
 }
 
@@ -1246,6 +1250,7 @@ public class SpectateCommand(CommandConfiguration config, ITranslationLookup tra
     : GameInterfaceCommand(config, translationLookup, state, "spectate", "spt", "makes you a spectator who watches a player",
         Data.Models.Client.EFClient.Permission.Administrator, AllScriptGames, true)
 {
+    public override string Topic => CommandTopics.Players;
     protected override string ScriptCommand => "Spectate";
 }
 
@@ -1253,6 +1258,7 @@ public class EndRoundCommand(CommandConfiguration config, ITranslationLookup tra
     : GameInterfaceCommand(config, translationLookup, state, "endround", "er", "ends the round as if its time was up",
         Data.Models.Client.EFClient.Permission.Administrator)
 {
+    public override string Topic => CommandTopics.Server;
     protected override string ScriptCommand => "EndRound";
 }
 
@@ -1297,6 +1303,7 @@ public class GivePointsCommand(CommandConfiguration config, ITranslationLookup t
     : GameInterfaceCommand(config, translationLookup, state, "points", "pts", "gives a player points in zombies, or takes them if below 0",
         Data.Models.Client.EFClient.Permission.Owner, ZombiesGames, true, Required("points"))
 {
+    public override string Topic => CommandTopics.Zombies;
     protected override string ScriptCommand => "GivePoints";
 
     protected override Dictionary<string, string>? GetData(GameEvent gameEvent) =>
@@ -1309,6 +1316,7 @@ public class SpawnPowerupCommand(CommandConfiguration config, ITranslationLookup
     : GameInterfaceCommand(config, translationLookup, state, "powerup", "pup", "drops a powerup at a player in zombies",
         Data.Models.Client.EFClient.Permission.Owner, ZombiesGames, true, Required("powerup name"))
 {
+    public override string Topic => CommandTopics.Zombies;
     protected override string ScriptCommand => "SpawnPowerup";
 
     protected override Dictionary<string, string>? GetData(GameEvent gameEvent) =>
@@ -1319,6 +1327,7 @@ public class ReviveCommand(CommandConfiguration config, ITranslationLookup trans
     : GameInterfaceCommand(config, translationLookup, state, "revive", "rv", "revives a player in zombies",
         Data.Models.Client.EFClient.Permission.Owner, ZombiesGames, true)
 {
+    public override string Topic => CommandTopics.Zombies;
     protected override string ScriptCommand => "Revive";
 }
 
@@ -1326,6 +1335,7 @@ public class RespawnCommand(CommandConfiguration config, ITranslationLookup tran
     : GameInterfaceCommand(config, translationLookup, state, "respawn", "rsp", "brings back a player who is out until the next round in zombies",
         Data.Models.Client.EFClient.Permission.Owner, ZombiesGames, true)
 {
+    public override string Topic => CommandTopics.Zombies;
     protected override string ScriptCommand => "Respawn";
 }
 
@@ -1333,6 +1343,7 @@ public class TurnOnPowerCommand(CommandConfiguration config, ITranslationLookup 
     : GameInterfaceCommand(config, translationLookup, state, "power", "pwr", "turns on the power in zombies",
         Data.Models.Client.EFClient.Permission.Owner, ZombiesGames)
 {
+    public override string Topic => CommandTopics.Zombies;
     protected override string ScriptCommand => "TurnOnPower";
 }
 
@@ -1340,6 +1351,7 @@ public class OpenDoorsCommand(CommandConfiguration config, ITranslationLookup tr
     : GameInterfaceCommand(config, translationLookup, state, "opendoors", "od", "opens all doors in zombies",
         Data.Models.Client.EFClient.Permission.Owner, ZombiesGames)
 {
+    public override string Topic => CommandTopics.Zombies;
     protected override string ScriptCommand => "OpenDoors";
 }
 
@@ -1347,6 +1359,7 @@ public class SetRoundCommand(CommandConfiguration config, ITranslationLookup tra
     : GameInterfaceCommand(config, translationLookup, state, "round", "rnd", "goes to a round in zombies",
         Data.Models.Client.EFClient.Permission.Owner, ZombiesGames, false, Required("round"))
 {
+    public override string Topic => CommandTopics.Zombies;
     protected override string ScriptCommand => "SetRound";
 
     protected override Dictionary<string, string>? GetData(GameEvent gameEvent) =>

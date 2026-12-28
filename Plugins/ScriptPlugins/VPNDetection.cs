@@ -475,6 +475,7 @@ public class WhitelistVpnCommand : Command
         Name = "whitelistvpn";
         Description = "whitelists a player's client id from VPN detection";
         Alias = "wv";
+        Topic = CommandTopics.Players;
         Permission = EFClient.Permission.SeniorAdmin;
         RequiresTarget = true;
         Arguments =
@@ -514,6 +515,7 @@ public class DisallowVpnCommand : Command
         Name = "disallowvpn";
         Description = "disallows a player from connecting with a VPN";
         Alias = "dv";
+        Topic = CommandTopics.Players;
         Permission = EFClient.Permission.SeniorAdmin;
         RequiresTarget = true;
         Arguments =

@@ -21,6 +21,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "alias";
             Description = _translationLookup["COMMANDS_ALIAS_DESC"];
             Alias = "known";
+            Topic = CommandTopics.Players;
             Permission = EFClient.Permission.Moderator;
             RequiresTarget = true;
             Arguments = new[]

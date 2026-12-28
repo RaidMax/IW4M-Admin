@@ -18,6 +18,7 @@ public class MuteInfoCommand : Command
         Name = "muteinfo";
         Description = translationLookup["PLUGINS_MUTE_COMMANDS_MUTEINFO_DESC"];
         Alias = "mi";
+        Topic = CommandTopics.Punish;
         Permission = EFClient.Permission.Moderator;
         RequiresTarget = true;
         SupportedGames = Plugin.SupportedGames;

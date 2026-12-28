@@ -1,6 +1,7 @@
 ﻿using System.Threading.Tasks;
 using Data.Models.Client;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Interfaces;
 
@@ -13,6 +14,7 @@ public class ClearAllReportsCommand : Command
         Name = "clearallreports";
         Description = _translationLookup["COMMANDS_REPORTS_CLEAR_DESC"];
         Alias = "car";
+        Topic = CommandTopics.Players;
         Permission = EFClient.Permission.Administrator;
         RequiresTarget = false;
     }

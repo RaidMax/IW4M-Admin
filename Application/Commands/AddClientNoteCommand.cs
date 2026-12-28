@@ -19,6 +19,7 @@ public class AddClientNoteCommand : Command
         Name = "addnote";
         Description = _translationLookup["COMMANDS_ADD_CLIENT_NOTE_DESCRIPTION"];
         Alias = "an";
+        Topic = CommandTopics.Players;
         Permission = EFClient.Permission.Moderator;
         RequiresTarget = true;
         Arguments = new[]

@@ -18,6 +18,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "say";
             Description = _translationLookup["COMMANDS_SAY_DESC"];
             Alias = "s";
+            Topic = CommandTopics.Chat;
             Permission = EFClient.Permission.Moderator;
             RequiresTarget = false;
             Arguments = new[]

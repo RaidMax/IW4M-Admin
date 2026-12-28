@@ -42,6 +42,10 @@ public class GameInterfaceTests
     }
 
     [Fact]
+    public async Task Every_command_has_a_topic_in_the_help() =>
+        Assert.All(await CommandsAsync(), command => Assert.False(string.IsNullOrEmpty(command.Topic)));
+
+    [Fact]
     public async Task Every_command_is_in_the_scripts()
     {
         var added = Directory.EnumerateFiles(Scripts, "*.gsc", SearchOption.AllDirectories).Select(File.ReadAllText).ToList();

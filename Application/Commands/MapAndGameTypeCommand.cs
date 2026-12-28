@@ -24,6 +24,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "mapandgametype";
             Description = _translationLookup["COMMANDS_MAG_DESCRIPTION"];
             Alias = "mag";
+            Topic = CommandTopics.Server;
             Permission = EFClient.Permission.Administrator;
             RequiresTarget = false;
             Arguments = new[]

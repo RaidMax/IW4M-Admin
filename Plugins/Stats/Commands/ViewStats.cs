@@ -23,6 +23,7 @@ namespace IW4MAdmin.Plugins.Stats.Commands
             Name = "stats";
             Description = translationLookup["PLUGINS_STATS_COMMANDS_VIEW_DESC"];
             Alias = "xlrstats";
+            Topic = CommandTopics.Ranks;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
             Arguments = new []

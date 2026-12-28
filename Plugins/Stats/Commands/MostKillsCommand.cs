@@ -3,6 +3,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using System.Collections.Generic;
 using Data.Abstractions;
 using Data.Models.Client.Stats;
@@ -24,6 +25,7 @@ class MostKillsCommand : Command
         Name = "mostkills";
         Description = translationLookup["PLUGINS_STATS_COMMANDS_MOSTKILLS_DESC"];
         Alias = "mk";
+        Topic = CommandTopics.Ranks;
         Permission = EFClient.Permission.User;
 
         _contextFactory = contextFactory;

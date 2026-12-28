@@ -1,6 +1,7 @@
 ﻿using System.Linq;
 using System.Threading.Tasks;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using System.Collections.Generic;
 using IW4MAdmin.Plugins.Stats.Helpers;
 using SharedLibraryCore.Configuration;
@@ -47,6 +48,7 @@ namespace IW4MAdmin.Plugins.Stats.Commands
             Name = "topstats";
             Description = translationLookup["PLUGINS_STATS_COMMANDS_TOP_DESC"];
             Alias = "ts";
+            Topic = CommandTopics.Ranks;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
 

@@ -20,6 +20,7 @@ namespace IW4MAdmin.Application.Commands.ClientTags
             Name = "removeclienttag";
             Description = layout["COMMANDS_REMOVE_CLIENT_TAG_DESC"];
             Alias = "rct";
+            Topic = CommandTopics.Manage;
             Permission = EFClient.Permission.Owner;
             RequiresTarget = false;
             Arguments = new[]

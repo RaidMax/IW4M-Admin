@@ -5,6 +5,7 @@ using Data.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Interfaces;
 using EFClient = Data.Models.Client.EFClient;
@@ -24,6 +25,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "readmessage";
             Description = _translationLookup["COMMANDS_READ_MESSAGE_DESC"];
             Alias = "rm";
+            Topic = CommandTopics.Chat;
             Permission = EFClient.Permission.User;
 
             _contextFactory = contextFactory;

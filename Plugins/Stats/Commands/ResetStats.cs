@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Interfaces;
@@ -22,6 +23,7 @@ namespace IW4MAdmin.Plugins.Stats.Commands
             Name = "resetstats";
             Description = translationLookup["PLUGINS_STATS_COMMANDS_RESET_DESC"];
             Alias = "rs";
+            Topic = CommandTopics.Ranks;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
             AllowImpersonation = true;

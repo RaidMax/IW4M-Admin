@@ -20,6 +20,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "reports";
             Description = _translationLookup["COMMANDS_REPORTS_DESC"];
             Alias = "reps";
+            Topic = CommandTopics.Players;
             Permission = EFClient.Permission.Moderator;
             RequiresTarget = false;
             Arguments = new[]

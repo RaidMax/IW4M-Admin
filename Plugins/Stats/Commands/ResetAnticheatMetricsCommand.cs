@@ -8,6 +8,7 @@ using IW4MAdmin.Plugins.Stats.Cheat;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Interfaces;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
@@ -26,6 +27,7 @@ namespace Stats.Commands
             Name = "resetanticheat";
             Description = translationLookup["PLUGINS_STATS_COMMANDS_RESETAC_DESC"];
             Alias = "rsa";
+            Topic = CommandTopics.Manage;
             Permission = EFClient.Permission.Owner;
             RequiresTarget = true;
 

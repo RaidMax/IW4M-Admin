@@ -19,6 +19,7 @@ namespace SharedLibraryCore.Commands
             Name = "unlinkclient";
             Description = lookup["COMMANDS_UNLINK_CLIENT_DESC"];
             Alias = "uc";
+            Topic = CommandTopics.Players;
             Permission = EFClient.Permission.Administrator;
             RequiresTarget = true;
         }

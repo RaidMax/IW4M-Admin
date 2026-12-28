@@ -2,6 +2,7 @@
 using System.Threading.Tasks;
 using Data.Models.Client;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Interfaces;
 
@@ -18,6 +19,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "list";
             Description = _translationLookup["COMMANDS_LIST_DESC"];
             Alias = "l";
+            Topic = CommandTopics.Players;
             Permission = EFClient.Permission.Moderator;
             RequiresTarget = false;
         }

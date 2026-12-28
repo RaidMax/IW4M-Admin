@@ -17,6 +17,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "privatemessage";
             Description = _translationLookup["COMMANDS_PM_DESC"];
             Alias = "pm";
+            Topic = CommandTopics.Chat;
             Permission = EFClient.Permission.User;
             RequiresTarget = true;
             Arguments = new[]

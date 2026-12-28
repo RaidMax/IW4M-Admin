@@ -1,7 +1,6 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 using Data.Models.Client;
 using SharedLibraryCore;
@@ -12,16 +11,27 @@ using SharedLibraryCore.Interfaces;
 namespace IW4MAdmin.Application.Commands
 {
     /// <summary>
-    /// Prints help information
+    /// Shows the topics that there are commands for, the commands of one topic, or how to use one command
     /// </summary>
     public class HelpCommand : Command
     {
+        private const int LineLength = 90;
+        private const int LinesPerPage = 3;
+
+        // the most common first, and those of plugins before the rest
+        private static readonly string[] TopicOrder =
+        [
+            CommandTopics.Info, CommandTopics.Chat, CommandTopics.Ranks, CommandTopics.Players, CommandTopics.Punish,
+            CommandTopics.Server, CommandTopics.Fun, CommandTopics.Zombies, CommandTopics.Manage
+        ];
+
         public HelpCommand(CommandConfiguration config, ITranslationLookup translationLookup) :
             base(config, translationLookup)
         {
             Name = "help";
             Description = translationLookup["COMMANDS_HELP_DESC"];
             Alias = "h";
+            Topic = CommandTopics.Info;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
             Arguments = new[]
@@ -36,60 +46,128 @@ namespace IW4MAdmin.Application.Commands
 
         public override async Task ExecuteAsync(GameEvent gameEvent)
         {
-            var searchTerm = gameEvent.Data.Trim();
-            var availableCommands = gameEvent.Owner.Manager.Commands.Distinct().Where(command =>
+            var commands = gameEvent.Owner.Manager.Commands.Distinct().Where(command =>
                     command.SupportedGames == null || !command.SupportedGames.Any() ||
                     command.SupportedGames.Contains(gameEvent.Owner.GameName))
-                .Where(command => gameEvent.Origin.Level >= command.Permission);
+                .Where(command => gameEvent.Origin.Level >= command.Permission)
+                .ToList();
 
-            if (searchTerm.Length > 2)
-            {
-                var matchingCommand = availableCommands.FirstOrDefault(command =>
-                    command.Name.Equals(searchTerm, StringComparison.InvariantCultureIgnoreCase) ||
-                    command.Alias.Equals(searchTerm, StringComparison.InvariantCultureIgnoreCase));
-
-                if (matchingCommand != null)
-                {
-                    gameEvent.Origin.Tell(_translationLookup["COMMANDS_HELP_SEARCH_RESULT"]
-                        .FormatExt(matchingCommand.Name, matchingCommand.Alias));
-                    gameEvent.Origin.Tell(matchingCommand.Syntax);
-                }
-
-                else
-                {
-                    gameEvent.Origin.Tell(_translationLookup["COMMANDS_HELP_NOTFOUND"]);
-                }
-            }
-
-            else
-            {
-                var commandStrings = availableCommands.Select((command, index) =>
-                    new
-                    {
-                        response = $" {_translationLookup["COMMANDS_HELP_LIST_FORMAT"].FormatExt(command.Name)} ",
-                        index
-                    });
-
-                var helpResponse = new StringBuilder();
-                var messageList = new List<string>();
-
-                foreach (var item in commandStrings)
-                {
-                    helpResponse.Append(item.response);
-                    
-                    if (item.index == 0 || item.index % 4 != 0)
-                    {
-                        continue;
-                    }
-
-                    messageList.Add(helpResponse.ToString());
-                    helpResponse = new StringBuilder();
-                }
-
-                messageList.Add(helpResponse.ToString());
-
-                await gameEvent.Origin.TellAsync(messageList);
-            }
+            await gameEvent.Origin.TellAsync(GetHelp(gameEvent.Data ?? "", commands));
         }
+
+        /// <summary>What to answer</summary>
+        /// <param name="request">nothing, a topic with or without a page, or a command</param>
+        /// <param name="commands">those that the player can use here</param>
+        public IReadOnlyList<string> GetHelp(string request, IReadOnlyCollection<IManagerCommand> commands)
+        {
+            var prefix = _config?.CommandPrefix ?? "!";
+            var words = request.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var topics = commands.GroupBy(TopicOf, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(topic => Array.IndexOf(TopicOrder, topic.Key) is var index and >= 0 ? index : TopicOrder.Length)
+                .ThenBy(topic => topic.Key == CommandTopics.Other)
+                .ThenBy(topic => topic.Key)
+                .ToList();
+
+            if (words.Length == 0)
+            {
+                return
+                [
+                    .. Lines(topics.Select(topic => NameOf(topic.Key)),
+                        Text("COMMANDS_HELP_TOPICS", "Commands by topic:") + " "),
+                    Text("COMMANDS_HELP_TOPICS_HINT",
+                            "Type (Color::Yellow){{prefix}}{{help}} <topic>(Color::White) for its commands, or (Color::Yellow){{prefix}}{{help}} <command>(Color::White) for how to use one")
+                        .FormatExt(prefix, Name)
+                ];
+            }
+
+            // with the prefix it can only be a command
+            var isCommand = words[0].StartsWith(prefix) && words[0].Length > prefix.Length;
+            var search = isCommand ? words[0][prefix.Length..] : words[0];
+
+            if (!isCommand && topics.FirstOrDefault(topic => Same(topic.Key, search) || Same(NameOf(topic.Key), search)) is
+                    { } wanted)
+            {
+                return GetPage(wanted.Key, wanted, words.Length > 1 && int.TryParse(words[1], out var page) ? page : 1, prefix);
+            }
+
+            if (commands.FirstOrDefault(command => Same(command.Name, search) || Same(command.Alias, search)) is { } match)
+            {
+                return
+                [
+                    $"(Color::Yellow){prefix}{match.Name}(Color::White) ({prefix}{match.Alias}): {match.Description}",
+                    match.Syntax
+                ];
+            }
+
+            var similar = commands.Where(command => Has(command.Name, search)).OrderBy(command => command.Name)
+                .Concat(commands.Where(command => search.Length > 2 && Has(command.Description, search))
+                    .OrderBy(command => command.Name))
+                .Distinct()
+                .Select(command => command.Name)
+                .ToList();
+
+            return similar.Count == 0
+                ? [_translationLookup["COMMANDS_HELP_NOTFOUND"]]
+                : Lines(similar, Text("COMMANDS_HELP_SIMILAR", "Did you mean:") + " ").Take(LinesPerPage).ToList();
+        }
+
+        private List<string> GetPage(string topic, IEnumerable<IManagerCommand> commands, int page, string prefix)
+        {
+            var lines = Lines(commands.Select(command => command.Name).Order(), "");
+            var pages = (lines.Count + LinesPerPage - 1) / LinesPerPage;
+            page = Math.Clamp(page, 1, pages);
+            var header = $"(Color::Yellow){NameOf(topic)}(Color::White)";
+
+            if (pages > 1)
+            {
+                header += $" {page}/{pages}";
+            }
+
+            if (page < pages)
+            {
+                header += " - " + Text("COMMANDS_HELP_NEXT_PAGE", "more with (Color::Yellow){{command}}(Color::White)")
+                    .FormatExt($"{prefix}{Name} {NameOf(topic)} {page + 1}");
+            }
+
+            return [header, .. lines.Skip((page - 1) * LinesPerPage).Take(LinesPerPage)];
+        }
+
+        /// <summary>As many names on a line as can be read in a game's chat</summary>
+        private static List<string> Lines(IEnumerable<string> names, string start)
+        {
+            var lines = new List<string>();
+            var line = start;
+            var isEmpty = true;
+
+            foreach (var name in names)
+            {
+                if (!isEmpty && line.Length + 2 + name.Length > LineLength)
+                {
+                    lines.Add(line);
+                    line = "";
+                    isEmpty = true;
+                }
+
+                line += isEmpty ? name : $", {name}";
+                isEmpty = false;
+            }
+
+            lines.Add(line);
+            return lines;
+        }
+
+        private static string TopicOf(IManagerCommand command) =>
+            string.IsNullOrWhiteSpace(command.Topic) ? CommandTopics.Other : command.Topic;
+
+        private string NameOf(string topic) => Text($"COMMANDS_HELP_TOPIC_{topic.ToUpper()}", topic);
+
+        /// <summary>English for texts that the translations do not have yet</summary>
+        private string Text(string key, string english) =>
+            _translationLookup[key] is { Length: > 0 } text && text != key ? text : english;
+
+        private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+        private static bool Has(string text, string part) =>
+            text?.Contains(part, StringComparison.OrdinalIgnoreCase) is true;
     }
 }

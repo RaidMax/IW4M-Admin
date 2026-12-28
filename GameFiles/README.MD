@@ -24,6 +24,7 @@ Core integration layer between IW4MAdmin and GSC. Required for all IW4MAdmin fun
 | `_integration_iw5.gsc` | Modern Warfare 3 (IW5) | MP |
 | `_integration_iw6.gsc` | Ghosts (IW6) | MP |
 | `_integration_t6_file_bus.gsc` | Black Ops II (T6) | File bus transport |
+| `_integration_message_bus.gsc` | T4, T5, T6, IW5 and IW4x behind Plulocity | Messages instead of dvars. Optional, and only for servers with Plulocity's agent |
 | `example_module.gsc` | — | Template for custom modules |
 
 Full documentation: [GameInterface Wiki](https://github.com/RaidMax/IW4M-Admin/wiki/GameInterface)

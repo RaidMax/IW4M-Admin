@@ -29,7 +29,7 @@ using Game = SharedLibraryCore.Server.Game;
 
 /// <summary>
 /// Game Interface Plugin - Provides bidirectional communication between IW4MAdmin and
-/// game server GSC scripts via dvars or file-based bus.
+/// game server GSC scripts via dvars, a file-based bus, or messages where the server's connection carries them.
 /// </summary>
 public sealed class GameInterfacePlugin : IPluginV2
 {
@@ -58,6 +58,7 @@ public sealed class GameInterfacePlugin : IPluginV2
 
     private const string InDvar = "sv_iw4madmin_in";
     private const string OutDvar = "sv_iw4madmin_out";
+    private const string MessageChannel = "iw4madmin";
     private const string IntegrationEnabledDvar = "sv_iw4madmin_integration_enabled";
     private const char GroupSeparator = '\x1d';
     private const char RecordSeparator = '\x1e';
@@ -150,6 +151,7 @@ public sealed class GameInterfacePlugin : IPluginV2
         {
             _logger.LogInformation("[GameInterface] cleaning up server state for removed server {ServerId}", serverId);
             serverState.Stop();
+            serverState.StopListening();
             _state.RemoveServerState(serverId);
         }
 
@@ -158,6 +160,9 @@ public sealed class GameInterfacePlugin : IPluginV2
 
     private Task OnMatchStart(MatchStartEvent matchStartEvent, CancellationToken token)
     {
+        // the scripts on the next map use them as well
+        if (_state.GetServerState(matchStartEvent.Server.Id) is { UsesMessages: true }) return Task.CompletedTask;
+
         _state.BusMode = "rcon";
         QueueEventMessage(matchStartEvent.Server, true, "GetBusModeRequested", null, null, null,
             new Dictionary<string, string>());
@@ -170,8 +175,10 @@ public sealed class GameInterfacePlugin : IPluginV2
 
     private void InitializeServer(Server server)
     {
+        _state.GetServerState(server.Id)?.StopListening();
         var state = new ServerState(server);
         _state.SetServerState(server.Id, state);
+        state.Listen(MessageChannel);
         _logger.LogDebug("[GameInterface] initializing game interface for {ServerId}", server.Id);
         StartLoop(server, state);
     }
@@ -206,6 +213,13 @@ public sealed class GameInterfacePlugin : IPluginV2
             // Clear any stale dvar state from a previous session
             await SetDvarValueAsync(server, InDvar, "", token);
 
+            // Only scripts that use messages answer this. Until one does, it is dvars or files
+            if (state.Messages is not null)
+            {
+                await state.Messages.SendScriptMessageAsync(MessageChannel,
+                    FormatEventMessage(true, "GetBusModeRequested", null, -1, -1, null), token);
+            }
+
             // Request bus mode and available commands from the game
             QueueEventMessage(server, true, "GetBusModeRequested", null, null, null,
                 new Dictionary<string, string>());
@@ -215,6 +229,13 @@ public sealed class GameInterfacePlugin : IPluginV2
             // Phase 2: Main polling loop
             while (!token.IsCancellationRequested)
             {
+                if (!state.IncomingMessages.IsEmpty || state.UsesMessages)
+                {
+                    await ExchangeMessagesAsync(server, state, token);
+                    await Task.Delay(MessageInterval, token);
+                    continue;
+                }
+
                 await Task.Delay(CalculateDelay(server), token);
 
                 if (server.ConnectedClients.Count == 0 && !Utilities.IsDevelopment)
@@ -238,6 +259,36 @@ public sealed class GameInterfacePlugin : IPluginV2
         finally
         {
             _logger.LogDebug("[GameInterface] loop exited for {ServerId}", server.Id);
+        }
+    }
+
+    // nothing is asked of the server for this
+    private static readonly TimeSpan MessageInterval = TimeSpan.FromMilliseconds(50);
+
+    private async Task ExchangeMessagesAsync(Server server, ServerState state, CancellationToken token)
+    {
+        try
+        {
+            while (state.IncomingMessages.TryDequeue(out var input))
+            {
+                _logger.LogDebug("[GameInterface] received message from {ServerId}: {Input}", server.Id, input);
+                state.UsesMessages = true;
+                await ProcessEventMessageAsync(input, server, token);
+            }
+
+            while (state.UsesMessages && state.CommandQueue.TryDequeue(out var outgoing))
+            {
+                await state.Messages!.SendScriptMessageAsync(MessageChannel, outgoing, token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("[GameInterface] messages could not be exchanged with {ServerId}: {Exception}",
+                server.Id, ex.ToString());
         }
     }
 
@@ -333,7 +384,7 @@ public sealed class GameInterfacePlugin : IPluginV2
                 HandleRegisterCommandRequested(eventData);
                 break;
             case "GetBusModeRequested":
-                HandleGetBusModeRequested(eventData);
+                HandleGetBusModeRequested(eventData, server);
                 break;
         }
     }
@@ -501,7 +552,9 @@ public sealed class GameInterfacePlugin : IPluginV2
 
             _logger.LogDebug("[GameInterface] web response length={Length}", responseString.Length);
 
-            var quoteReplace = server.GameCode == Reference.Game.T6 ? "\\\\\\\"" : "\\\"";
+            // a message arrives as it is, but a dvar goes through the console
+            var quoteReplace = _state.GetServerState(server.Id) is { UsesMessages: true } ? "\""
+                : server.GameCode == Reference.Game.T6 ? "\\\\\\\"" : "\\\"";
 
             var cleaned = responseString
                 .Replace("\"", quoteReplace, StringComparison.Ordinal)
@@ -583,8 +636,11 @@ public sealed class GameInterfacePlugin : IPluginV2
         }
     }
 
-    private void HandleGetBusModeRequested(GameInterfaceEvent eventData)
+    private void HandleGetBusModeRequested(GameInterfaceEvent eventData, IGameServer server)
     {
+        // that it came as a message says it all, and the other servers may use something else
+        if (_state.GetServerState(server.Id) is { UsesMessages: true }) return;
+
         if (eventData.Data is not Dictionary<string, string> dataDict) return;
         if (!dataDict.TryGetValue("directory", out var directory) || !dataDict.TryGetValue("mode", out var mode))
             return;
@@ -782,7 +838,10 @@ public class GameInterfaceState
     public void StopAll()
     {
         foreach (var state in _servers.Values)
+        {
             state.Stop();
+            state.StopListening();
+        }
     }
 }
 
@@ -793,6 +852,30 @@ public class ServerState(Server server)
     public ConcurrentQueue<string> CommandQueue { get; } = new();
     public CancellationTokenSource? LoopCts { get; set; }
     public Task? LoopTask { get; set; }
+
+    /// <summary>Set if the server's connection carries messages. Its scripts may still use dvars</summary>
+    public IScriptMessageConnection? Messages { get; } = server.Connection as IScriptMessageConnection;
+
+    public ConcurrentQueue<string> IncomingMessages { get; } = new();
+    public bool UsesMessages { get; set; }
+
+    private Action<string, string>? _listener;
+
+    public void Listen(string onChannel)
+    {
+        if (Messages is null) return;
+
+        _listener = (channel, text) =>
+        {
+            if (channel == onChannel) IncomingMessages.Enqueue(text);
+        };
+        Messages.ScriptMessageReceived += _listener;
+    }
+
+    public void StopListening()
+    {
+        if (Messages is not null) Messages.ScriptMessageReceived -= _listener;
+    }
 
     public void Stop()
     {

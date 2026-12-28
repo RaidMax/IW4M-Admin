@@ -821,7 +821,7 @@ namespace SharedLibraryCore
         public static async Task<Dvar<T>> GetDvarAsync<T>(this Server server, string dvarName,
             T fallbackValue = default, CancellationToken token = default)
         {
-            return await server.RconParser.GetDvarAsync(server.RemoteConnection, dvarName, fallbackValue, token);
+            return await server.Connection.GetDvarAsync(dvarName, fallbackValue, token);
         }
         
         public static async Task<Dvar<T>> GetDvarAsync<T>(this Server server, string dvarName,
@@ -861,7 +861,7 @@ namespace SharedLibraryCore
         public static async Task SetDvarAsync(this Server server, string dvarName, object dvarValue,
             CancellationToken token, Action<DateTime> onPacketSent)
         {
-            await server.RconParser.SetDvarAsync(server.RemoteConnection, dvarName, dvarValue, token, onPacketSent);
+            await server.Connection.SetDvarAsync(dvarName, dvarValue, token, onPacketSent);
         }
 
         public static async Task SetDvarAsync(this Server server, string dvarName, object dvarValue)
@@ -872,7 +872,7 @@ namespace SharedLibraryCore
         public static async Task<string[]> ExecuteCommandAsync(this Server server, string commandName,
             CancellationToken token)
         {
-            var response = await server.RconParser.ExecuteCommandAsync(server.RemoteConnection, commandName, token);
+            var response = await server.Connection.ExecuteCommandAsync(commandName, token);
 
             server.Manager.QueueEvent(new ServerCommandExecuteEvent
             {
@@ -894,8 +894,13 @@ namespace SharedLibraryCore
         {
             try
             {
-                var response = await server.RconParser.GetStatusAsync(server.RemoteConnection, token);
-                
+                var response = await server.Connection.GetStatusAsync(token);
+
+                if (response is null)
+                {
+                    return null;
+                }
+
                 server.Manager.QueueEvent(new ServerStatusReceiveEvent
                 {
                     Server = server,

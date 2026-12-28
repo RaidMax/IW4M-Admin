@@ -7,6 +7,7 @@ using SharedLibraryCore.Dtos;
 using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
+using SharedLibraryCore.RCon;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -885,7 +886,10 @@ namespace IW4MAdmin
                 {
                     if (!Utilities.IsDevelopment && E.Data != null) // hides broadcast when in development mode
                     {
-                        await E.Owner.ExecuteCommandAsync(E.Data);
+                        // plugins can raise one with nothing but the command for it
+                        await (E.Message is null
+                            ? E.Owner.ExecuteCommandAsync(E.Data)
+                            : E.Owner.Connection.SayAsync(E.Message, CancellationToken.None));
                     }
                 }
                 
@@ -1102,7 +1106,7 @@ namespace IW4MAdmin
         /// <returns></returns>
         async Task<List<EFClient>[]> PollPlayersAsync(CancellationToken token)
         {
-            if (DateTime.Now - (MatchEndTime ?? MatchStartTime) < TimeSpan.FromSeconds(15))
+            if (!Connection.IsLive && DateTime.Now - (MatchEndTime ?? MatchStartTime) < TimeSpan.FromSeconds(15))
             {
                 ServerLogger.LogDebug("Skipping status poll attempt because the match ended recently");
                 return null;
@@ -1508,6 +1512,21 @@ namespace IW4MAdmin
             _lastPlayerCount = DateTime.Now;
         }
 
+        /// <summary>Over RCON, unless a plugin has another way to this server</summary>
+        private async Task<IGameServerConnection> ConnectAsync()
+        {
+            foreach (var provider in _serviceProvider.GetServices<IGameServerConnectionProvider>())
+            {
+                if (await provider.ConnectAsync(this, ServerConfig, Manager.CancellationToken) is { } connection)
+                {
+                    return connection;
+                }
+            }
+
+            return new RConServerConnection(this,
+                RConConnectionFactory.CreateConnection(ResolvedIpEndPoint, Password, RconParser.RConEngine));
+        }
+
         public async Task Initialize()
         {
             try
@@ -1536,8 +1555,9 @@ namespace IW4MAdmin
             RconParser ??= Manager.AdditionalRConParsers[0];
             EventParser ??= Manager.AdditionalEventParsers[0];
 
-            RemoteConnection?.Dispose();
-            RemoteConnection = RConConnectionFactory.CreateConnection(ResolvedIpEndPoint, Password, RconParser.RConEngine);
+            Connection?.Dispose();
+            Connection = await ConnectAsync();
+            RemoteConnection = Connection.RemoteConnection;
             RemoteConnection.SetConfiguration(RconParser);
 
             var version = await this.GetMappedDvarValueOrDefaultAsync<string>("version", token: Manager.CancellationToken);
@@ -1633,7 +1653,9 @@ namespace IW4MAdmin
             
             UpdateMap(mapname);
 
-            if (RconParser.CanGenerateLogPath && string.IsNullOrEmpty(ServerConfig.ManualLogPath))
+            var logReader = Connection.CreateLogReader(EventParser);
+
+            if (logReader is null && RconParser.CanGenerateLogPath && string.IsNullOrEmpty(ServerConfig.ManualLogPath))
             {
                 if (logsync.Value == 0)
                 {
@@ -1652,8 +1674,13 @@ namespace IW4MAdmin
 
             CustomCallback = await ScriptLoaded();
 
+            if (logReader is not null)
+            {
+                LogPath = "";
+            }
+
             // they've manually specified the log path
-            if (!string.IsNullOrEmpty(ServerConfig.ManualLogPath) || !RconParser.CanGenerateLogPath)
+            else if (!string.IsNullOrEmpty(ServerConfig.ManualLogPath) || !RconParser.CanGenerateLogPath)
             {
                 LogPath = ServerConfig.ManualLogPath;
 
@@ -1687,11 +1714,16 @@ namespace IW4MAdmin
                 }
             }
 
-            ServerLogger.LogInformation("Generated game log path is {logPath}", LogPath);
-            LogEvent = new GameLogEventDetection( _serviceProvider.GetRequiredService<ILogger<GameLogEventDetection>>(), 
-                this, 
-                GenerateUriForLog(LogPath, ServerConfig.GameLogServerUrl?.AbsoluteUri), gameLogReaderFactory,
-                _serviceProvider.GetRequiredService<TimeProvider>());
+            if (logReader is null)
+            {
+                ServerLogger.LogInformation("Generated game log path is {logPath}", LogPath);
+                logReader = gameLogReaderFactory.CreateGameLogReader(
+                    GenerateUriForLog(LogPath, ServerConfig.GameLogServerUrl?.AbsoluteUri), EventParser);
+            }
+
+            LogEvent?.Dispose(); // this runs again when a server was offline the first time
+            LogEvent = new GameLogEventDetection(_serviceProvider.GetRequiredService<ILogger<GameLogEventDetection>>(),
+                this, logReader, _serviceProvider.GetRequiredService<TimeProvider>());
 
             await _serverCache.InitializeAsync();
             _ = Task.Run(() => LogEvent.PollForChanges());
@@ -1833,13 +1865,10 @@ namespace IW4MAdmin
 
                 Manager.AddEvent(gameEvent);
 
-                var formattedKick = string.Format(RconParser.Configuration.CommandPrefixes.Kick, 
-                    activeClient.TemporalClientNumber, 
-                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, 
-                        newPenalty, 
-                        previousPenalty));
                 ServerLogger.LogDebug("Executing tempban kick command for {ActiveClient}", activeClient.ToString());
-                await activeClient.CurrentServer.ExecuteCommandAsync(formattedKick);
+                await activeClient.CurrentServer.Connection.KickAsync(activeClient,
+                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, newPenalty, previousPenalty),
+                    CancellationToken.None);
             }
 
             Manager.QueueEvent(new ClientPenaltyEvent
@@ -1880,11 +1909,10 @@ namespace IW4MAdmin
 
             if (activeClient.IsIngame)
             {
-                var formattedKick = string.Format(RconParser.Configuration.CommandPrefixes.Kick,
-                    activeClient.TemporalClientNumber,
-                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, newPenalty));
                 ServerLogger.LogDebug("Executing tempban kick command for {ActiveClient}", activeClient.ToString());
-                await activeClient.CurrentServer.ExecuteCommandAsync(formattedKick);
+                await activeClient.CurrentServer.Connection.KickAsync(activeClient,
+                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, newPenalty),
+                    CancellationToken.None);
             }
             
             Manager.QueueEvent(new ClientPenaltyEvent
@@ -1922,11 +1950,9 @@ namespace IW4MAdmin
             if (activeClient.IsIngame)
             {
                 ServerLogger.LogDebug("Attempting to kicking newly banned client {ActiveClient}", activeClient.ToString());
-                
-                var formattedString = string.Format(RconParser.Configuration.CommandPrefixes.Kick, 
-                    activeClient.TemporalClientNumber, 
-                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, newPenalty));
-                await activeClient.CurrentServer.ExecuteCommandAsync(formattedString);
+                await activeClient.CurrentServer.Connection.KickAsync(activeClient,
+                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, newPenalty),
+                    CancellationToken.None);
             }
             
             Manager.QueueEvent(new ClientPenaltyEvent

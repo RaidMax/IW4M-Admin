@@ -15,6 +15,7 @@ using SharedLibraryCore.Dtos;
 using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
+using SharedLibraryCore.RCon;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
 
 namespace SharedLibraryCore
@@ -177,6 +178,21 @@ namespace SharedLibraryCore
         public bool CustomCallback { get; protected set; }
         public bool IsLegacyGameIntegrationEnabled => CustomCallback;
         public string WorkingDirectory { get; protected set; }
+        /// <summary>What to put before messages that are shown without a name</summary>
+        public string MessagePrefix => CustomSayEnabled ? $"{CustomSayName}: " : "";
+
+        /// <summary>How this server is asked and told things</summary>
+        public IGameServerConnection Connection
+        {
+            get => _connection ??= RemoteConnection is null ? null : new RConServerConnection(this, RemoteConnection);
+            protected set => _connection = value;
+        }
+
+        private IGameServerConnection _connection;
+
+        /// <summary>
+        /// For plugins that use RCON directly. Others should use <see cref="Connection"/>, as not every server has RCON
+        /// </summary>
         public IRConConnection RemoteConnection { get; protected set; }
         public IRConParser RconParser { get; set; }
         public ServerLatencyMetrics LatencyMetrics { get; set; }
@@ -281,17 +297,14 @@ namespace SharedLibraryCore
         /// <param name="sender">Client that initiated the broadcast</param>
         public GameEvent Broadcast(string message, EFClient sender = null)
         {
-            var hasRawSupport = RconParser.Configuration.CommandPrefixes.Say.Contains("raw");
-            var formattedMessage = string.Format(RconParser.Configuration.CommandPrefixes.Say ?? "",
-                $"{(CustomSayEnabled && hasRawSupport ? $"{CustomSayName}: " : "")}{message}");
-            
             ServerLogger.LogDebug("All-> {Message}",
                 message.FormatMessageForEngine(RconParser.Configuration).StripColors());
 
             var e = new GameEvent
             {
                 Type = GameEvent.EventType.Broadcast,
-                Data = formattedMessage,
+                Message = message,
+                Data = RConServerConnection.FormatSay(this, message),
                 Owner = this,
                 Origin = sender
             };
@@ -334,19 +347,10 @@ namespace SharedLibraryCore
         {
             if (!Utilities.IsDevelopment)
             {
-                var temporalClientId = targetClient.GetAdditionalProperty<string>("ConnectionClientId");
-                var parsedClientId = string.IsNullOrEmpty(temporalClientId) ? (int?)null : int.Parse(temporalClientId);
-                var clientNumber = parsedClientId ?? targetClient.ClientNumber;
-
-                var hasRawSupport = RconParser.Configuration.CommandPrefixes.Tell.Contains("raw");
-                var formattedMessage = string.Format(RconParser.Configuration.CommandPrefixes.Tell,
-                    clientNumber,
-                    $"{(CustomSayEnabled && hasRawSupport ? $"{CustomSayName}: " : "")}{message}");
-                
                 if (targetClient.ClientNumber > -1 && message.Length > 0 &&
                     targetClient.Level != Data.Models.Client.EFClient.Permission.Console)
                 {
-                    await this.ExecuteCommandAsync(formattedMessage);
+                    await Connection.TellAsync(targetClient, message, CancellationToken.None);
                 }
             }
             else
@@ -481,6 +485,7 @@ namespace SharedLibraryCore
         {
             EventProcessing?.Dispose();
             OnRemoteCommandResponse?.Dispose();
+            _connection?.Dispose();
             RemoteConnection?.Dispose();
         }
     }

@@ -4,6 +4,7 @@
     "Places are from Plutonium's folder if they begin with storage/, and from the game's otherwise. {mod} is the mod that the server uses, or the one under mod.",
     "files: place to source, from this folder. plulocity: more of them, only for servers behind a Plulocity proxy.",
     "look: where the game may load a script from, and so where an older copy can be. yields: another file in this place is the owner's, and has to stay.",
+    "unmodded: used in place of files and look for a server that has no mod. set: what such a server has to be started with, and what the game has itself, which must be set again if the scripts go, as the game saves it.",
     "former: names that these scripts had earlier, or that are only for some servers."
   ],
   "former": [
@@ -204,7 +205,6 @@
       ]
     },
     "cod2": {
-      "mod": "mods/iw4madmin",
       "look": [
         "mods"
       ],
@@ -214,7 +214,22 @@
       },
       "yields": [
         "{mod}/maps/mp/gametypes/_callbacksetup.gsc"
-      ]
+      ],
+      "unmodded": {
+        "look": [
+          "main/scripts"
+        ],
+        "files": {
+          "main/scripts/_integration_iw2.gsc": "GameInterface/IW2/_integration_iw2.gsc",
+          "main/maps/mp/gametypes/_iw4madmin_callbacks.gsc": "GameInterface/IW2/_callbacksetup.gsc"
+        },
+        "set": {
+          "fs_callbacks": [
+            "maps/mp/gametypes/_iw4madmin_callbacks",
+            "maps/mp/gametypes/_callbacksetup"
+          ]
+        }
+      }
     },
     "cod2x": {
       "mod": "mods/iw4madmin",

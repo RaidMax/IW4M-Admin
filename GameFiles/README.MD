@@ -39,6 +39,8 @@ Each game needs the files of its own folder, and most need those of `Shared` as 
 3. Call of Duty and United Offensive only: copy the game's library into `mods/iw4madmin` too. It is `game.mp.i386.so` from `main`, or `game.mp.uo.i386.so` from `uo`.
 4. Start the server with `+set fs_game mods/iw4madmin`.
 
+The server browser shows a server with a mod folder as modded. Call of Duty 2 with zk_libcod can do without: put `_integration_iw2.gsc` into `main/scripts`, `_callbacksetup.gsc` as `_iw4madmin_callbacks.gsc` into `main/maps/mp/gametypes`, and start the server with `+set fs_callbacks maps/mp/gametypes/_iw4madmin_callbacks`.
+
 If you use a mod already, put them into its folder. If it has a `_callbacksetup.gsc`, add the line with `thread` to that one instead.
 
 **CoD4x** loads loose scripts if they end in `.gsx`. Rename the files, and put `_callbacksetup.gsx` into `main/maps/mp/gametypes` and the others into `main/scripts`. For the message bus, or scripts of your own, add a line for each to `_callbacksetup.gsx`.

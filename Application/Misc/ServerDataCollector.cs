@@ -81,7 +81,9 @@ namespace IW4MAdmin.Application.Misc
 
         private async Task<IEnumerable<EFServerSnapshot>> BuildCollectionData(CancellationToken token)
         {
+            // Snapshots require a real map. A lobby may still hold the previous match's map.
             var data = await Task.WhenAll(_manager.GetServers()
+                .Where(server => !server.IsInLobby)
                 .Select(async server => new EFServerSnapshot
                 {
                     CapturedAt = DateTime.UtcNow,

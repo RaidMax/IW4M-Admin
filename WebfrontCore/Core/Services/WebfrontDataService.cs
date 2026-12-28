@@ -125,7 +125,7 @@ public class WebfrontDataService : IWebfrontDataService
                 Name = server.Hostname,
                 Id = server.Id,
                 Port = server.ListenPort,
-                Map = server.CurrentMap?.Alias,
+                Map = server.MapDisplayName,
                 Game = (Reference.Game)server.GameName,
                 ClientCount = server.ClientNum,
                 MaxClients = server.MaxClients,
@@ -206,7 +206,7 @@ public class WebfrontDataService : IWebfrontDataService
             Name = server.Hostname,
             Id = server.Id,
             Port = server.ListenPort,
-            Map = server.CurrentMap?.Alias,
+            Map = server.MapDisplayName,
             Game = (Reference.Game)server.GameName,
             ClientCount = server.ClientNum,
             MaxClients = server.MaxClients,
@@ -688,7 +688,7 @@ public class WebfrontDataService : IWebfrontDataService
 
         return Task.FromResult<ScoreboardInfo?>(new ScoreboardInfo
         {
-            MapName = server.CurrentMap.ToString(),
+            MapName = server.MapDisplayName,
             ServerName = server.Hostname,
             ServerId = server.Id,
             GameCode = server.GameCode,

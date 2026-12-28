@@ -128,6 +128,8 @@ namespace SharedLibraryCore
 
         public string GamePassword { get; protected set; }
         public int PrivateClientSlots { get; protected set; }
+        public bool IsInLobby { get; protected set; }
+        public string MapDisplayName => IsInLobby ? "Lobby" : CurrentMap?.Alias;
         public Map CurrentMap { get; set; }
         public Map Map => CurrentMap;
 

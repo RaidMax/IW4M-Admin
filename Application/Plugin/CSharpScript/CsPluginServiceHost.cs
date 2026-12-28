@@ -357,7 +357,6 @@ public class CsPluginServiceHost : ICsPluginServiceHost
             var rconParser = ActivatorUtilities.CreateInstance<DynamicRConParser>(_rootServiceProvider);
             var eventParser = ActivatorUtilities.CreateInstance<DynamicEventParser>(_rootServiceProvider);
             rconParser.Name = definition.Name;
-            rconParser.SupportsArenaLobby = definition.SupportsArenaLobby;
             eventParser.Name = definition.Name;
             definition.Configure(rconParser, eventParser);
 

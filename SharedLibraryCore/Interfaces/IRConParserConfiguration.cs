@@ -52,6 +52,9 @@ namespace SharedLibraryCore.Interfaces
         /// </summary>
         string ServerNotRunningResponse { get; set; }
 
+        /// <summary>Supported sv_lobby_mode values when the server is waiting for a match.</summary>
+        ISet<string> LobbyModes => null;
+
         /// <summary>
         ///     indicates if the application should wait for response from server
         ///     when executing a command

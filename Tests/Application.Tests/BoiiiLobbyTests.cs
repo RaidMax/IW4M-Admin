@@ -17,12 +17,13 @@ using Xunit;
 namespace Application.Tests;
 
 // Load the shipped scripts through the same compiler and registration path as the application.
-public class ArenaParsers : IAsyncLifetime
+public class BoiiiLobbyParsers : IAsyncLifetime
 {
     private readonly ServiceProvider _services = new ServiceCollection()
         .AddLogging()
         .AddSingleton(new ApplicationConfiguration())
         .AddSingleton(Substitute.For<IManager>())
+        .AddSingleton(Substitute.For<IPluginImporter>())
         .AddSingleton<IParserRegexFactory, ParserRegexFactory>()
         .AddTransient<IParserPatternMatcher, ParserPatternMatcher>()
         .AddSingleton<IGameScriptEventFactory, GameScriptEventFactory>()
@@ -48,7 +49,7 @@ public class ArenaParsers : IAsyncLifetime
     }
 }
 
-public class ArenaLobbyTests : IClassFixture<ArenaParsers>, IDisposable
+public class BoiiiLobbyTests : IClassFixture<BoiiiLobbyParsers>, IDisposable
 {
     private const string Boiii = "BOIII Parser";
     private const string Retail = "Black Ops 3 Parser";
@@ -63,8 +64,9 @@ public class ArenaLobbyTests : IClassFixture<ArenaParsers>, IDisposable
     private string _version = "BOIII";
     private string _running = "0";
     private string _mode = "arena";
+    private string _skipLobby = "0";
 
-    public ArenaLobbyTests(ArenaParsers parsers)
+    public BoiiiLobbyTests(BoiiiLobbyParsers parsers)
     {
         var settings = new ApplicationConfiguration { LatencyProbeIntervalMs = 0 };
         var manager = Substitute.For<IManager>();
@@ -106,7 +108,7 @@ public class ArenaLobbyTests : IClassFixture<ArenaParsers>, IDisposable
                 : ["Map: mp_live", "num score ping xuid name address qport"];
         }
 
-        if (query == "sv_lobby_mode" && _mode == null)
+        if ((query == "sv_lobby_mode" && _mode == null) || (query == "sv_skip_lobby" && _skipLobby == null))
         {
             return ["Unknown command"];
         }
@@ -116,6 +118,7 @@ public class ArenaLobbyTests : IClassFixture<ArenaParsers>, IDisposable
             "version" => _version,
             "sv_running" => _running,
             "sv_lobby_mode" => _mode,
+            "sv_skip_lobby" => _skipLobby,
             "mapname" => "mp_old",
             "com_maxclients" => "8",
             "sv_maxclients" => "18",
@@ -125,79 +128,93 @@ public class ArenaLobbyTests : IClassFixture<ArenaParsers>, IDisposable
     }
 
     [Theory]
-    [InlineData(Boiii, false, "0", "arena", false)]
-    [InlineData(Retail, true, "0", "arena", false)]
-    [InlineData(Boiii, true, "2", "arena", false)]
-    [InlineData(Boiii, true, "0", "mp", true)]
-    [InlineData(Boiii, true, "0", null, true)]
-    public async Task RejectsStoppedServerUnlessConfirmed(string parser, bool enabled, string running,
-        string mode, bool shouldCheckMode)
+    [InlineData(Retail, "0", "arena", "0", false)]
+    [InlineData(Boiii, "2", "arena", "0", false)]
+    [InlineData(Boiii, "0", "mp", "1", true)]
+    [InlineData(Boiii, "0", "arena", "1", true)]
+    [InlineData(Boiii, "0", "zm", null, true)]
+    [InlineData(Boiii, "0", "unknown", "0", true)]
+    [InlineData(Boiii, "0", null, "0", true)]
+    public async Task RejectsStoppedServerUnlessConfirmed(string parser, string running,
+        string mode, string skipLobby, bool shouldCheckMode)
     {
         _config.RConParserVersion = _config.EventParserVersion = parser;
-        _config.AllowArenaLobby = enabled;
         _running = running;
         _mode = mode;
+        _skipLobby = skipLobby;
         var error = await Assert.ThrowsAsync<ServerException>(_server.Initialize);
         Assert.Contains("SERVER_ERROR_NOT_RUNNING", error.Message);
         Assert.Equal(shouldCheckMode, _queries.Contains("sv_lobby_mode"));
     }
 
     [Fact]
-    public async Task ConflictingGameVersionCannotEnableArena()
+    public async Task ConflictingGameVersionCannotEnableLobby()
     {
         _config.RConParserVersion = _config.EventParserVersion = Boiii;
-        _config.AllowArenaLobby = true;
         _version = "IW4";
         await Assert.ThrowsAsync<ServerException>(_server.Initialize);
         Assert.DoesNotContain("sv_lobby_mode", _queries);
     }
 
-    [Fact]
-    public async Task LobbyAndMatchesAlternateWithoutRestart()
+    [Theory]
+    [InlineData("ArEnA")]
+    [InlineData("mp")]
+    [InlineData("zm")]
+    [InlineData("cp")]
+    [InlineData("cpzm")]
+    [InlineData("fr")]
+    [InlineData("doa")]
+    public async Task LobbyAndMatchesAlternateWithoutRestart(string mode)
     {
         _config.RConParserVersion = _config.EventParserVersion = Boiii;
-        _config.AllowArenaLobby = true;
-        _mode = "ArEnA";
+        _mode = mode;
         await _server.Initialize();
-        Assert.Equal("Arena Lobby", _server.CurrentMap.Name);
+        Assert.True(_server.IsInLobby);
+        Assert.Equal("Lobby", _server.MapDisplayName);
+        Assert.Empty(_server.CurrentMap.Name);
         Assert.Equal(8, _server.MaxClients);
         Assert.DoesNotContain("mapname", _queries);
         Assert.DoesNotContain("sv_maxclients", _queries);
         Assert.Single(_queries, q => q == "sv_running");
 
-        foreach (var running in new[] { "0", "1", "0", "1" })
+        Assert.True(await _server.ProcessUpdatesAsync(_stop.Token));
+        Assert.Empty(_server.CurrentMap.Name);
+        foreach (var running in new[] { "1", "0", "1" })
         {
-            _queries.Clear();
             _running = running;
             Assert.True(await _server.ProcessUpdatesAsync(_stop.Token));
-            Assert.Equal(running == "0" ? "Arena Lobby" : "mp_live", _server.CurrentMap.Name);
-            Assert.Equal(["sv_running", running == "0" ? "sv_lobby_mode" : "status"], _queries);
+            Assert.Equal(running == "0", _server.IsInLobby);
+            Assert.Equal(running == "0" ? "Lobby" : "mp_live", _server.MapDisplayName);
+            Assert.Equal("mp_live", _server.CurrentMap.Name);
         }
     }
 
     [Fact]
-    public async Task StartingDuringAMatchUsesNormalServerSettings()
+    public async Task MissingPlayerTableDoesNotHideAStoppedServer()
     {
         _config.RConParserVersion = _config.EventParserVersion = Boiii;
-        _config.AllowArenaLobby = true;
         _running = "1";
+        _mode = "mp";
+        _skipLobby = "1";
         await _server.Initialize();
-        Assert.Equal(18, _server.MaxClients);
-        Assert.DoesNotContain("sv_lobby_mode", _queries);
-        Assert.DoesNotContain("com_maxclients", _queries);
+
+        _running = "0";
+        Assert.False(await _server.ProcessUpdatesAsync(_stop.Token));
+        Assert.False(_server.IsInLobby);
     }
 
     [Theory]
     [InlineData(Boiii)]
     [InlineData(Retail)]
-    public async Task NormalPollingDoesNotProbeTheLobby(string parser)
+    public async Task ActiveServersUseNormalSettingsAndPollOnlyStatus(string parser)
     {
-        Assert.False(_config.AllowArenaLobby);
         _config.RConParserVersion = _config.EventParserVersion = parser;
-        _config.AllowArenaLobby = parser == Retail;
         _running = "1";
         await _server.Initialize();
+        Assert.False(_server.IsInLobby);
         Assert.Equal(18, _server.MaxClients);
+        Assert.DoesNotContain("sv_lobby_mode", _queries);
+        Assert.DoesNotContain("com_maxclients", _queries);
         _queries.Clear();
         Assert.True(await _server.ProcessUpdatesAsync(_stop.Token));
         Assert.Equal(["status"], _queries);

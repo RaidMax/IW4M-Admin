@@ -1000,10 +1000,7 @@ namespace IW4MAdmin
             }
  
             var currentClients = GetClientsAsList();
-            // BOIII omits the player table in the lobby and may report the previous map.
-            var statusResponse = await IsArenaLobbyAsync(token)
-                ? new StatusResponse { Map = ArenaLobbyMap, Clients = [] }
-                : await this.GetStatusAsync(token);
+            var statusResponse = await GetPlayerStatusAsync(token);
 
             if (statusResponse is null)
             {
@@ -1045,16 +1042,10 @@ namespace IW4MAdmin
                 cachedServer.EndPoint == server.Id || cachedServer.ServerId == server.EndPoint)).ServerId;
         }
 
-        private const string ArenaLobbyMap = "Arena Lobby";
+        private bool SupportsLobby => GameName == Game.T7 && RconParser.Configuration.LobbyModes is { Count: > 0 };
 
-        private async Task<bool> IsArenaLobbyAsync(CancellationToken token, Dvar<string> svRunning = null)
+        private async Task<bool> IsLobbyAsync(CancellationToken token, Dvar<string> svRunning = null)
         {
-            if (!ServerConfig.AllowArenaLobby || GameName != Game.T7 ||
-                RconParser is not DynamicRConParser { SupportsArenaLobby: true })
-            {
-                return false;
-            }
-
             svRunning ??= await this.GetDvarAsync<string>("sv_running", token: token);
             if (svRunning.Value != "0")
             {
@@ -1063,7 +1054,38 @@ namespace IW4MAdmin
 
             var mode = await this.GetDvarAsync("sv_lobby_mode", string.Empty, token);
             token.ThrowIfCancellationRequested();
-            return string.Equals(mode.Value, "arena", StringComparison.OrdinalIgnoreCase);
+            if (!RconParser.Configuration.LobbyModes.Contains(mode.Value))
+            {
+                return false;
+            }
+
+            var skipLobby = await this.GetDvarAsync("sv_skip_lobby", string.Empty, token);
+            token.ThrowIfCancellationRequested();
+            return skipLobby.Value == "0";
+        }
+
+        private async Task<IStatusResponse> GetPlayerStatusAsync(CancellationToken token)
+        {
+            // BOIII omits the player table in the lobby and may report the previous map.
+            if (IsInLobby && await IsLobbyAsync(token))
+            {
+                return new StatusResponse { Clients = [] };
+            }
+
+            try
+            {
+                return await this.GetStatusAsync(token);
+            }
+            catch (ServerException) when (!IsInLobby && SupportsLobby)
+            {
+                if (!await IsLobbyAsync(token))
+                {
+                    throw;
+                }
+
+                IsInLobby = true;
+                return new StatusResponse { Clients = [] };
+            }
         }
 
         private long BuildLegacyDatabaseId()
@@ -1085,12 +1107,13 @@ namespace IW4MAdmin
                 Name = mapName
             };
 
-            if (foundMap == CurrentMap)
+            if (foundMap == CurrentMap && !IsInLobby)
             {
                 return;
             }
 
             CurrentMap = foundMap;
+            IsInLobby = false;
             
             using(LogContext.PushProperty("Server", Id))
             {
@@ -1400,8 +1423,8 @@ namespace IW4MAdmin
                 ClientCount = ClientNum,
                 ConnectionInterrupted = Throttled || IsErrorState,
                 Time = DateTime.UtcNow,
-                Map = CurrentMap.Name,
-                MapAlias = CurrentMap.Alias
+                Map = IsInLobby ? string.Empty : CurrentMap.Name,
+                MapAlias = MapDisplayName
             });
             
             _lastPlayerCount = DateTime.Now;
@@ -1457,8 +1480,8 @@ namespace IW4MAdmin
 
             var svRunning = await this.GetMappedDvarValueOrDefaultAsync<string>("sv_running", token: Manager.CancellationToken);
 
-            var arenaLobby = await IsArenaLobbyAsync(Manager.CancellationToken, svRunning);
-            if (!arenaLobby && !string.IsNullOrEmpty(svRunning.Value) && svRunning.Value != "1")
+            IsInLobby = SupportsLobby && await IsLobbyAsync(Manager.CancellationToken, svRunning);
+            if (!IsInLobby && !string.IsNullOrEmpty(svRunning.Value) && svRunning.Value != "1")
             {
                 throw new ServerException(loc["SERVER_ERROR_NOT_RUNNING"].FormatExt(this.ToString()));
             }
@@ -1466,10 +1489,10 @@ namespace IW4MAdmin
             var infoResponse = RconParser.Configuration.CommandPrefixes.RConGetInfo != null ? await this.GetInfoAsync() : null;
 
             var hostname = (await this.GetMappedDvarValueOrDefaultAsync<string>("sv_hostname", "hostname", infoResponse, token: Manager.CancellationToken)).Value;
-            var mapname = arenaLobby
-                ? ArenaLobbyMap
+            var mapname = IsInLobby
+                ? null
                 : (await this.GetMappedDvarValueOrDefaultAsync<string>("mapname", infoResponse: infoResponse, token: Manager.CancellationToken)).Value;
-            var maxplayers = (await this.GetMappedDvarValueOrDefaultAsync<int>(arenaLobby ? "com_maxclients" : "sv_maxclients",
+            var maxplayers = (await this.GetMappedDvarValueOrDefaultAsync<int>(IsInLobby ? "com_maxclients" : "sv_maxclients",
                 infoResponse: infoResponse, token: Manager.CancellationToken)).Value;
             var gametype = (await this.GetMappedDvarValueOrDefaultAsync<string>("g_gametype", "gametype", infoResponse, token: Manager.CancellationToken)).Value;
             var basepath = await this.GetMappedDvarValueOrDefaultAsync<string>("fs_basepath", token: Manager.CancellationToken);
@@ -1531,7 +1554,14 @@ namespace IW4MAdmin
             GamePassword = gamePassword.Value;
             PrivateClientSlots = privateClients.Value;
             
-            UpdateMap(mapname);
+            if (IsInLobby)
+            {
+                CurrentMap = new Map { Name = string.Empty, Alias = string.Empty };
+            }
+            else
+            {
+                UpdateMap(mapname);
+            }
 
             if (RconParser.CanGenerateLogPath && string.IsNullOrEmpty(ServerConfig.ManualLogPath))
             {

@@ -114,6 +114,7 @@
     <File Path="GameFiles/GameInterface/_integration_t6.gsc" />
     <File Path="GameFiles/GameInterface/_integration_t6zm_helper.gsc" />
     <File Path="GameFiles/GameInterface/_integration_t6_file_bus.gsc" />
+    <File Path="GameFiles/GameInterface/_integration_message_bus.gsc" />
   </Folder>
   <Folder Name="/Solution Items/GameFiles/ZombieStats/">
     <File Path="GameFiles/ZombieStats/FEATURE_MATRIX.md" />

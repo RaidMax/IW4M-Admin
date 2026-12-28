@@ -1,7 +1,7 @@
 @* Which server of a network a player is on, beside their name. Admins move them by it. *@
 @if (Networks.Find(Model.ServerId) is { Network: var network } && Networks.ServerOf(Model.ServerId, Model.ClientId) is { } server)
 {
-    @if (network.CanMove)
+    @if (network.CanControl)
     {
         <AuthorizeView>
             <Authorized>

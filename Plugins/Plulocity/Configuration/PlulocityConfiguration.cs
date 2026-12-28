@@ -1,21 +1,20 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace IW4MAdmin.Plugins.Plulocity;
+namespace IW4MAdmin.Plugins.Plulocity.Configuration;
 
 public class PlulocityConfiguration
 {
     /// <summary>Kept in the file, for whoever edits it</summary>
     public string Help { get; set; } =
-        "List networks here to monitor their real servers and show them as one card. Do not add the network itself to " +
-        "IW4MAdmin's servers as well, or everyone counts twice. Each network needs Address (its admin view, such as " +
-        "10.0.0.1:28952) and Password (that of the view). With ServerPassword, the RCON password of its servers, " +
-        "IW4MAdmin monitors all of them by itself. Without it, only those that are in IW4MAdmin's own settings, and " +
-        "bans do not hold on the others. Servers is optional: the name of a server in the network, then its address if " +
-        "IW4MAdmin reaches it by another one than the proxy, such as \"hub\": \"hub:28960\". Or details, named as for " +
-        "IW4MAdmin's servers: \"hub\": { \"Address\": \"hub:28960\", \"Password\": \"\", \"PerformanceBucketCode\": \"\", " +
-        "\"Rules\": [] }. Statistics belong to an address, so give the old one to keep them. Changes to this file apply " +
-        "while IW4MAdmin runs. In a container, mount its folder rather than the file alone, or they are not noticed.";
+        "List your Plulocity networks here. Each needs only Link: the line that the proxy's command \"<network> tools\" " +
+        "shows, which starts with plulocity://. IW4MAdmin then monitors all servers of the network by itself, without " +
+        "RCON passwords or log files, and shows them as one card. They must not be in IW4MAdmin's own settings as well. " +
+        "Servers is optional and has details for single servers, by their names in the network: \"hub\": { " +
+        "\"PerformanceBucketCode\": \"\", \"CustomHostname\": \"\", \"Rules\": [], \"AutoMessages\": [] }. Statistics belong to the " +
+        "address that the proxy has for a server. To keep those from before, give the old one: \"hub\": \"10.0.0.1:28960\". " +
+        "Changes to this file apply while IW4MAdmin runs. In a container, mount its folder rather than the file alone, " +
+        "or they are not noticed. The line is a secret, as whoever has it controls the servers.";
 
     public NetworkConfiguration[] Networks { get; set; } = [];
 }
@@ -23,35 +22,24 @@ public class PlulocityConfiguration
 /// <summary>A network whose servers are monitored themselves</summary>
 public class NetworkConfiguration
 {
-    /// <summary>Address and port of the network's admin view</summary>
-    public string Address { get; set; } = "";
+    /// <summary>The line that the proxy shows for tools. A secret</summary>
+    public string Link { get; set; } = "";
 
-    public string Password { get; set; } = "";
-
-    /// <summary>RCON password of its servers. With it they are monitored without being in IW4MAdmin's settings</summary>
-    public string ServerPassword { get; set; } = "";
-
-    /// <summary>Name of the RCON parser for the servers. Empty for the usual one of the game</summary>
+    /// <summary>Name of the parser for the servers' log and texts. Empty for the usual one of the game</summary>
     public string Parser { get; set; } = "";
 
     /// <summary>What there is to say about single servers, by their names in the network</summary>
     [JsonConverter(typeof(NetworkServersConverter))]
     public Dictionary<string, NetworkServerConfiguration> Servers { get; set; } = [];
-
-    /// <summary>If any of its servers can be monitored without being in IW4MAdmin's settings</summary>
-    [JsonIgnore]
-    public bool AddsServers => !string.IsNullOrEmpty(ServerPassword) ||
-                               (Servers?.Values.Any(server => !string.IsNullOrEmpty(server.Password)) ?? false);
 }
 
 /// <summary>Details of a server in a network. All are optional, and named as in IW4MAdmin's own settings</summary>
 public class NetworkServerConfiguration
 {
-    /// <summary>Where IW4MAdmin monitors it, if that is not where the proxy reaches it</summary>
+    /// <summary>
+    /// What IW4MAdmin knows it by, if that is not to be the address that the proxy has for it. It never connects there
+    /// </summary>
     public string? Address { get; set; }
-
-    /// <summary>If it has another one than the rest</summary>
-    public string? Password { get; set; }
 
     public string? CustomHostname { get; set; }
     public string? PerformanceBucketCode { get; set; }

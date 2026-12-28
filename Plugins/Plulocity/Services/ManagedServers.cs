@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
+using IW4MAdmin.Plugins.Plulocity.Configuration;
+using IW4MAdmin.Plugins.Plulocity.Models;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
@@ -7,11 +9,11 @@ using SharedLibraryCore.Events.Server;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
 
-namespace IW4MAdmin.Plugins.Plulocity;
+namespace IW4MAdmin.Plugins.Plulocity.Services;
 
 /// <summary>
-/// Has the servers of networks monitored that are not in IW4MAdmin's own settings, for as long as they are in the
-/// network. Those that are in the settings are left to them.
+/// Has the servers of networks monitored for as long as they are in the network, unless IW4MAdmin's own settings have
+/// them too. Those are left to the settings, and only controlled through the network.
 /// </summary>
 public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfiguration appConfig, TimeProvider timeProvider)
 {
@@ -47,6 +49,12 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
 
     private readonly ConcurrentDictionary<string, Managed> _managed = new();
 
+    /// <summary>Servers that belong to another network already, by the names of both networks</summary>
+    public event Action<IManager, string, string, string>? HasSameAddress;
+
+    /// <summary>The network that a server at this address was added for, or null if it was not</summary>
+    public string? NetworkOf(ServerConfiguration server) => _managed.GetValueOrDefault(KeyOf(server))?.NetworkId;
+
     private static string KeyOf(ServerConfiguration server) => $"{server.IPAddress}:{server.Port}";
 
     /// <summary>The servers to monitor from the start, whether they are up or not</summary>
@@ -57,8 +65,9 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
 
         foreach (var item in network.Servers)
         {
-            if (Configure(manager, settings, network, item, proxy) is { } server && !await IsInSettingsAsync(server) &&
-                _managed.TryAdd(KeyOf(server), new Managed(networkId, item.Name, server, timeProvider.GetUtcNow())))
+            // those that are down are left until they are up, or one of them would keep IW4MAdmin from starting
+            if (IsUp(item) && Configure(manager, settings, network, item, proxy) is { } server && !await IsInSettingsAsync(server) &&
+                Claim(manager, networkId, network, item, server))
             {
                 servers.Add(server);
             }
@@ -66,6 +75,28 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
 
         return servers;
     }
+
+    private static bool IsUp(GameNetworkServer server) => server is { IsOnline: true, IsUnmanaged: false };
+
+    private bool Claim(IManager manager, string networkId, GameNetwork network, GameNetworkServer item, ServerConfiguration server)
+    {
+        var key = KeyOf(server);
+
+        if (_managed.TryAdd(key, new Managed(networkId, item.Name, server, timeProvider.GetUtcNow())))
+        {
+            return true;
+        }
+
+        if (IsTaken(networkId, key))
+        {
+            HasSameAddress?.Invoke(manager, network.Name, item.Name, key);
+        }
+
+        return false;
+    }
+
+    // Two proxies can have the same internal address for a server. Those are not one, and must not be mixed up.
+    private bool IsTaken(string networkId, string key) => _managed.TryGetValue(key, out var other) && other.NetworkId != networkId;
 
     /// <summary>
     /// Adds and removes servers after what the network and the settings say now
@@ -87,8 +118,14 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
             handled.Add(item.Name);
             var key = KeyOf(server);
 
+            if (IsTaken(networkId, key))
+            {
+                HasSameAddress?.Invoke(manager, network.Name, item.Name, key);
+                continue;
+            }
+
             // a new one that is down is left until it is up. This one is monitored already, or will be
-            if (_managed.ContainsKey(key) || item.IsOnline && !monitored.Contains(item.Name) && !await IsInSettingsAsync(server))
+            if (_managed.ContainsKey(key) || IsUp(item) && !monitored.Contains(item.Name) && !await IsInSettingsAsync(server))
             {
                 wanted.TryAdd(key, (item.Name, server));
             }
@@ -108,6 +145,13 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
 
             managed.Misses = 0;
 
+            // it is followed by its name
+            if (managed.Name != now.Name)
+            {
+                await RemoveAsync(manager, key, $"it is called {now.Name} now", token);
+                continue;
+            }
+
             if (NeedsRestart(managed.Configuration, now.Server))
             {
                 await RemoveAsync(manager, key, "its settings changed", token);
@@ -122,7 +166,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         foreach (var (key, (name, server)) in wanted)
         {
             if (_managed.TryGetValue(key, out var managed) && !monitored.Contains(name) &&
-                timeProvider.GetUtcNow() - managed.AddedAt > managed.NextRetry && network.Servers.Any(item => item.Name == name && item.IsOnline))
+                timeProvider.GetUtcNow() - managed.AddedAt > managed.NextRetry && network.Servers.Any(item => item.Name == name && IsUp(item)))
             {
                 managed.AddedAt = timeProvider.GetUtcNow();
                 managed.Retries++;
@@ -186,7 +230,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
     /// </summary>
     public Task OnMonitoringStarted(MonitorStartEvent startEvent, CancellationToken token)
     {
-        if (startEvent.Server is Server server && _managed.ContainsKey(server.Id))
+        if (startEvent.Server is Server { Connection: Link.LinkConnection } server)
         {
             server.JoinAddress ??= new ServerJoinAddress(null, null);
         }
@@ -195,17 +239,15 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
     }
 
     /// <summary>What IW4MAdmin needs to monitor a server, or null if that is not known or not wanted</summary>
-    private ServerConfiguration? Configure(IManager manager, NetworkConfiguration settings, GameNetwork network,
+    public static ServerConfiguration? Configure(IManager manager, NetworkConfiguration settings, GameNetwork network,
         GameNetworkServer server, IPEndPoint proxy)
     {
         var details = settings.Servers?.GetValueOrDefault(server.Name) ?? new NetworkServerConfiguration();
-        var password = string.IsNullOrEmpty(details.Password) ? settings.ServerPassword : details.Password;
         var address = string.IsNullOrEmpty(details.Address)
             ? KnownNetwork.GameEndPoint(server.GameAddress, proxy.Address)?.ToString()
             : details.Address;
 
-        if (string.IsNullOrEmpty(password) || address?.Split(':') is not [var host, var port] ||
-            !ushort.TryParse(port, out var number))
+        if (address?.Split(':') is not [var host, var port] || !ushort.TryParse(port, out var number))
         {
             return null;
         }
@@ -220,24 +262,19 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         {
             IPAddress = host,
             Port = number,
-            Password = password,
             RConParserVersion = parser.Name,
             EventParserVersion = parser.Name,
             CustomHostname = string.IsNullOrEmpty(details.CustomHostname) ? null : details.CustomHostname,
             PerformanceBucketCode = details.PerformanceBucketCode,
             Rules = details.Rules ?? [],
             AutoMessages = details.AutoMessages ?? [],
-            ReservedSlotNumber = details.ReservedSlotNumber,
-            // the proxy sends the log, and knows it by the server's name
-            ManualLogPath = $"file:///{Uri.EscapeDataString(server.Name)}",
-            GameLogServerUrl = new Uri($"http+stream://:{Uri.EscapeDataString(settings.Password)}@{proxy}/")
+            ReservedSlotNumber = details.ReservedSlotNumber
         };
     }
 
     private static bool NeedsRestart(ServerConfiguration before, ServerConfiguration now) =>
-        before.Password != now.Password || before.RConParserVersion != now.RConParserVersion ||
+        before.RConParserVersion != now.RConParserVersion ||
         before.PerformanceBucketCode != now.PerformanceBucketCode ||
-        before.GameLogServerUrl?.OriginalString != now.GameLogServerUrl?.OriginalString ||
         !before.AutoMessages.SequenceEqual(now.AutoMessages);
 
     /// <summary>If IW4MAdmin's own settings have this server, also by another name for the same address</summary>

@@ -13,7 +13,7 @@ else
                     class="bg-input-bg border border-input-border text-foreground text-sm rounded-lg focus:ring-2 focus:ring-primary/20 focus:border-primary focus:outline-none block w-full p-2.5">
                 @foreach (var server in _servers)
                 {
-                    <option value="@server.Name">@server.Name (@server.ClientNumbers.Count/@server.MaxClients) @Networks.Describe(Host, server)</option>
+                    <option value="@server.Name">@server.Name (@Networks.Find(NetworkId)?.CountOn(server).Clients/@server.MaxClients) @Networks.Describe(Host, server)</option>
                 }
             </select>
         </div>

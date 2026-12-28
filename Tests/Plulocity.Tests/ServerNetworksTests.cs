@@ -1,8 +1,7 @@
 using System.Reflection;
 using IW4MAdmin.Application.Misc;
 using IW4MAdmin.Application.Plugin.CSharpScript;
-using IW4MAdmin.Application.RConParsers;
-using IW4MAdmin.Plugins.Plulocity;
+using IW4MAdmin.Plugins.Plulocity.Link;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SharedLibraryCore;
@@ -14,7 +13,6 @@ using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
 using SharedLibraryCore.Interfaces.Events;
 using Xunit;
-using static Plulocity.Tests.PlulocityTests;
 
 namespace Plulocity.Tests;
 
@@ -22,45 +20,31 @@ namespace Plulocity.Tests;
 [Collection("Shares the global translations and events")]
 public class ServerNetworksTests : IDisposable
 {
-    private readonly Proxy _proxy;
-    private readonly IW4MAdmin.IW4MServer _view;
-    private readonly NetworkService _service = new(NullLogger<NetworkService>.Instance, new DefaultSettings());
+    private readonly FakeNetwork _proxy = new(("alpha", 1001), ("bravo", 1002));
+    private readonly TestNetwork _test;
     private readonly IServerNetworks _networks;
-    private string[] _on = ["alpha", "alpha"];
-    private string _moves = "";
+    private Server Alpha => _test.Servers[0];
 
     public ServerNetworksTests()
     {
-        _proxy = new Proxy(command => command == "plulocity" ? [List()] : ["{\"ok\":true}\n"]);
-        _view = Server(_proxy);
-        _view.EventParser = DispatchProxy.Create<IEventParser, GroupTests.Parser>();
-        var provider = new NetworkGroups(NullLogger<NetworkGroups>.Instance, new PlulocityConfiguration(), null!, _service, new ApplicationConfiguration(), null!, TimeProvider.System);
-        _networks = new ServerNetworks([new Broken(), provider], NullLogger<ServerNetworks>.Instance);
+        Utilities.CurrentLocalization = new SharedLibraryCore.Localization.Layout(new Dictionary<string, string> { ["WEBFRONT_PLULOCITY_SERVERS"] = "{{count}} servers" });
+        Utilities.DefaultLogger ??= NullLogger.Instance;
+        _test = new TestNetwork(_proxy);
+        _networks = new ServerNetworks([new Broken(), _test.Groups], NullLogger<ServerNetworks>.Instance);
     }
 
-    public void Dispose() => _proxy.Dispose();
-
-    private string List() => string.Join("\n", new[] { "alpha", "bravo" }.Select(name =>
-    {
-        var slots = _on.Select((server, slot) => (server, slot)).Where(item => item.server == name).Select(item => item.slot).ToList();
-        return $$"""{"server":"{{name}}","map":"mp_raid","slots":18,"online":true,"open":true,"players":[{{string.Join(',', slots)}}],"ids":[{{string.Join(',', slots.Select(slot => $"\"{100 + slot}\""))}}]}""";
-    }).Prepend("""{"plulocity":1,"name":"Net","can":["move","say","id","where"],"servers":2}""").Append(_moves)) + "\n";
-
-    private Task Poll() => _service.OnStatusReceived(new ServerStatusReceiveEvent
-        { Server = _view, Response = new StatusResponse { RawResponse = ["plulocity: 1"] } }, CancellationToken.None);
+    public void Dispose() => _test.Dispose();
 
     private EFClient Join(int slot, long id)
     {
         var client = new EFClient
         {
-            ClientId = (int)id, NetworkId = id, ClientNumber = slot, CurrentServer = _view, GameName = _view.GameCode,
+            ClientId = (int)id, NetworkId = id, ClientNumber = slot, CurrentServer = Alpha, GameName = Alpha.GameCode,
             CurrentAlias = new Data.Models.EFAlias { Name = "P" + id, IPAddress = 16909060 }
         };
-        _view.Clients.Add(client);
+        Alpha.Clients.Add(client);
         return client;
     }
-
-    private List<ClientMoveEvent> Moves => ((Manager)(object)_view.Manager).Events.OfType<ClientMoveEvent>().ToList();
 
     [Fact]
     public async Task Without_providers_there_is_nothing_and_nothing_fails()
@@ -69,7 +53,7 @@ public class ServerNetworksTests : IDisposable
         var client = Join(0, 100);
         var server = new ServerNetworkMember { ServerNetworkId = "x", Name = "alpha" };
         Assert.Empty(none.GetAll());
-        Assert.Null(none.Find(_view));
+        Assert.Null(none.Find(Alpha));
         Assert.Null(none.Locate(client));
         Assert.Equal(new ServerNetworkResult(false), await none.MoveAsync(client, server));
         Assert.Equal(new ServerNetworkResult(false), await none.SayAsync(server, "hello"));
@@ -77,59 +61,23 @@ public class ServerNetworksTests : IDisposable
     }
 
     [Fact]
-    public async Task A_network_monitored_as_one_server_can_be_used_beside_a_broken_provider()
+    public async Task A_network_can_be_used_beside_a_broken_provider()
     {
-        await Poll();
+        await _test.StartAsync();
         var client = Join(0, 100);
+        _proxy.Happen("alpha", "player.joined", new PlayerJoined { Connection = 9, Id = "100", Name = "P100" });
+        await _test.ReadAsync("alpha");
         var network = Assert.Single(_networks.GetAll());
-        Assert.Same(_view, network.Monitored);
-        Assert.Equal(network.Id, _networks.Find(_view)!.Id);
-        Assert.All(network.Servers, server => Assert.Null(server.Monitored));
-        Assert.Equal(("alpha", 2), (_networks.Locate(client)!.Name, _networks.Locate(client)!.ClientCount));
+        Assert.Null(network.Monitored);
+        Assert.Equal(network.Id, _networks.Find(Alpha)!.Id);
+        Assert.Equal(_test.Servers, network.Servers.Select(server => server.Monitored));
+        Assert.Equal(("alpha", 1), (_networks.Locate(client)!.Name, _networks.Locate(client)!.ClientCount));
 
         Assert.True((await _networks.MoveAsync(client, network.Servers[1])).Success);
-        Assert.Equal("plulocity move 0 bravo", _proxy.Received.Last());
+        Assert.Equal((9ul, "bravo"), (_proxy.Received.Last().Message.Read<Move>().Connection, _proxy.Received.Last().Message.Read<Move>().To));
         Assert.True((await _networks.SayAsync(network.Servers[1], "hello")).Success);
         Assert.False((await _networks.MoveAsync(client, network.Servers[1] with { Name = "nowhere" })).Success);
         Assert.False((await _networks.SayAsync(new ServerNetworkMember { ServerNetworkId = "broken", Name = "x" }, "hello")).Success);
-    }
-
-    [Fact]
-    public async Task A_move_behind_one_server_is_told_once()
-    {
-        var client = Join(0, 100);
-        Join(1, 101);
-        await Poll();
-        Assert.Empty(Moves);
-
-        await _networks.MoveAsync(client, _networks.GetAll()[0].Servers[1]);
-        _on = ["bravo", "alpha"];
-        await Poll();
-        await Poll();
-        var move = Assert.Single(Moves);
-        Assert.Same(client, move.Client);
-        Assert.Equal(("alpha", "bravo", false), (move.Move.From.Name, move.Move.To.Name, move.Move.IsRescue));
-
-        _on = ["alpha", "alpha"];
-        _moves = """{"moves":[{"id":"100","from":"bravo","to":"alpha","seconds":1,"rescued":true}]}""";
-        await Poll();
-        Assert.True(Moves[1].Move.IsRescue);
-        Assert.Equal(2, Moves.Count);
-    }
-
-    [Fact]
-    public async Task Someone_else_in_the_slot_has_not_moved()
-    {
-        Join(0, 999); // the proxy has 100 there
-        await Poll();
-        _on = ["bravo", "alpha"];
-        await Poll();
-        Assert.Empty(Moves);
-
-        _view.Clients.Clear();
-        Join(0, 100); // new, so there is nowhere they moved from
-        await Poll();
-        Assert.Empty(Moves);
     }
 
     [Theory]
@@ -138,9 +86,9 @@ public class ServerNetworksTests : IDisposable
     public async Task A_join_goes_on_if_a_provider_fails_or_never_answers(bool fails)
     {
         var networks = new ServerNetworks([new Broken { Hangs = !fails }], NullLogger<ServerNetworks>.Instance);
-        GroupTests.SetProxiedPlayers(_view, networks);
+        GroupTests.SetProxiedPlayers(Alpha, networks);
         var client = Join(0, 100);
-        await GroupTests.OnProxiedPlayers<Task>(_view, "OnArrivedAsync", client).WaitAsync(TimeSpan.FromSeconds(5));
+        await GroupTests.OnProxiedPlayers<Task>(Alpha, "OnArrivedAsync", client).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Null(client.MoveInfo);
     }
 
@@ -164,14 +112,14 @@ public class ServerNetworksTests : IDisposable
                 }
             }
             """;
-        Join(0, 100);
-        await Poll();
+        await _test.StartAsync();
+        var client = Join(0, 100);
         var type = new CsPluginCompiler(NullLogger<CsPluginCompiler>.Instance)
             .CompileFromSource(script, "Script.cs", new CsPluginLoadContext()).GetType("Script")!;
         var plugin = Activator.CreateInstance(type, _networks)!;
-        _on = ["bravo", "alpha"];
-        await Poll();
-        await IManagementEventSubscriptions.InvokeEventAsync(Moves.Single(), CancellationToken.None);
+        var network = _networks.GetAll().Single();
+        await IManagementEventSubscriptions.InvokeEventAsync(new ClientMoveEvent
+            { Client = client, Move = new ClientMove { Network = network, From = network.Servers[0], To = network.Servers[1] } }, CancellationToken.None);
         Assert.Equal(["bravo", "P100 alpha bravo"], (List<string>)type.GetField("Seen")!.GetValue(plugin)!);
 
         var fromJs = new IW4MAdmin.Application.Plugin.Script.ScriptPluginServiceResolver(

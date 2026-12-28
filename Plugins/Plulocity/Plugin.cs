@@ -1,4 +1,6 @@
 using IW4MAdmin.Plugins.Plulocity.Components;
+using IW4MAdmin.Plugins.Plulocity.Configuration;
+using IW4MAdmin.Plugins.Plulocity.Services;
 using Microsoft.Extensions.DependencyInjection;
 using SharedLibraryCore;
 using SharedLibraryCore.Interfaces;
@@ -8,7 +10,7 @@ using WebCommon.Services;
 namespace IW4MAdmin.Plugins.Plulocity;
 
 /// <summary>
-/// Shows the servers behind a Plulocity proxy, which passes for one server, and moves players between them
+/// Monitors the servers behind a Plulocity proxy through it, shows them as one, and moves players between them
 /// </summary>
 public class Plugin : IPluginV2
 {
@@ -21,7 +23,6 @@ public class Plugin : IPluginV2
         IManagementEventSubscriptions.Load += groups.OnLoad;
         IManagementEventSubscriptions.Unload += groups.OnUnload;
         IManagementEventSubscriptions.ClientStateDisposed += groups.OnClientLeft;
-        IGameServerEventSubscriptions.ServerStatusReceived += networks.OnStatusReceived;
         IGameServerEventSubscriptions.MonitoringStarted += servers.OnMonitoringStarted;
         IGameServerEventSubscriptions.MonitoringStopped += networks.OnMonitoringStopped;
     }
@@ -32,6 +33,7 @@ public class Plugin : IPluginV2
         serviceCollection.AddSingleton<NetworkService>();
         serviceCollection.AddSingleton<ManagedServers>();
         serviceCollection.AddSingleton<NetworkGroups>();
+        serviceCollection.AddSingleton<IGameServerConnectionProvider>(services => services.GetRequiredService<NetworkGroups>());
         serviceCollection.AddSingleton<IServerSource>(services => services.GetRequiredService<NetworkGroups>());
         serviceCollection.AddSingleton<IServerNetworkProvider>(services => services.GetRequiredService<NetworkGroups>());
         serviceCollection.AddSingleton<IRenderSlotProvider>(

@@ -1,0 +1,224 @@
+// The messages between IW4MAdmin or another admin tool, the Plulocity proxy, and the agents in its game servers.
+// The same on both hops. MIT licensed, see LICENSE beside this file: copy it into whatever talks to a proxy.
+//
+// ON THE WIRE. A TCP connection that stays open, with TLS 1.2 or later in it. Each message is its length as four bytes,
+// the lowest first, and then an Envelope. At most 1 MB.
+//
+// WHO IS WHO. The proxy has the TLS server's part on both hops, though it is the one who connects to agents. Its
+// certificate counts by its SHA-256 alone: no authority, name or date is looked at. The other side checks that first and
+// then sends the first message, a Hello with the secret. The proxy says nothing before it has seen that.
+//
+// VERSIONS. Unknown fields, kinds and types are ignored, so either side can be newer. What a server can do is in `can`.
+syntax = "proto3";
+package plulocity.link;
+option csharp_namespace = "Plulocity.Contract";
+
+enum Kind {
+  UNKNOWN = 0;
+  HELLO = 1;    // both ways, first
+  STATE = 2;    // all about one server: on connecting, when something of it changes, and every few seconds
+  EVENT = 3;    // one thing that happened
+  COMMAND = 4;  // to the agent or the proxy
+  RESULT = 5;   // back to whoever sent the command
+  ALIVE = 6;    // both ways
+}
+
+message Envelope {
+  Kind kind = 1;
+  string server = 2;     // its name at the proxy. Agents leave it out. Empty for what is of the proxy itself
+  uint32 start = 3;      // which start of the game or, without a server, of the proxy
+  uint64 sequence = 4;   // of an event: its number since then, from 1. Of a state: the last event it includes
+  uint64 request = 5;    // ties a result to its command. Chosen by who sends the command, never 0
+  string type = 6;       // "player.joined", "log", "exec"
+  bytes body = 7;        // the message for that type
+  int64 at = 8;          // when an event happened, in milliseconds since 1970 by the clock of its machine.
+                         // Never compare it with another machine's: see Alive.clock
+}
+
+// Numbers without a gap mean that nothing is missing. After a gap, a new STATE follows.
+
+// ---- HELLO ----
+
+message Hello {
+  uint32 version = 1;            // of this contract
+  string secret = 2;             // from whoever the proxy lets in
+  string software = 3;           // name and version, for people to read
+  string game = 4;               // which one an agent is for, such as "t6mp"
+  repeated string can = 5;       // types of commands it takes
+  repeated Position from = 6;    // where to go on. A server not named here begins with what happens next
+  repeated Position now = 7;     // the last event there is
+  string role = 8;               // from the proxy to a tool: "read", or "run" if it may send commands
+  string platform = 9;           // the version of what the game runs on, if known
+  bool wants_agent = 10;         // no agent, but something that waits to be given one for `game`
+  Lane lane = 11;                // from the proxy to an agent
+  string network = 12;           // from the proxy to a tool: its name
+  string address = 13;           // from the proxy to a tool: where players join
+  int64 clock = 14;              // from an agent, see Alive
+}
+
+enum Lane {
+  ADMIN = 0;  // events, state and commands
+  MOVES = 1;  // handing players over, which nothing may delay
+}
+
+message Position {
+  string server = 1;
+  uint32 start = 2;      // 0, or one that is over: from the oldest there is
+  uint64 sequence = 3;   // the last one seen
+}
+
+// ---- STATE ----
+
+message State {
+  string map = 1;
+  string mode = 2;
+  uint32 slots = 3;
+  string hostname = 4;
+  repeated Person players = 5;   // bots too
+  uint32 match = 6;              // another number for each
+  bool match_over = 7;
+  uint32 free_slots = 8;
+  uint32 number = 9;             // PLULOCITY_SERVER_NUMBER
+  string more = 10;              // what else there is to its level, for games that have more than map and mode
+  string proxy_address = 11;     // the proxy's, as the server sees it. Also that of every player it knows no other of
+  map<string, string> dvars = 12;  // some that tools ask for when they start
+  // Added by the proxy:
+  bool online = 13;
+  bool open = 14;                // takes players
+  bool first = 15;               // where new players start
+  string address = 16;           // the game's own, which is what a tool may know the server by
+  bool unmanaged = 17;           // the game runs, but its agent does not: no events and no commands
+  string game = 18;
+}
+
+message Person {
+  uint64 connection = 1;         // names this visit, new for each login
+  string id = 2;                 // empty if not known yet, and for bots
+  string name = 3;
+  uint32 slot = 4;
+  bool bot = 5;
+  uint32 ping = 6;
+  int32 score = 7;
+  string address = 8;            // empty if not known yet
+  bool arriving = 9;             // handed over, but not here yet
+  bool emulated = 10;            // by a test
+  sint64 client = 11;            // what the game numbers their connection with, for the proxy. It can come back
+}
+
+// ---- EVENT ----
+
+enum Arrival { ORDINARY = 0; MOVED = 1; RESCUED = 2; }
+
+message PlayerJoined {           // "player.joined", always before their first line in the log
+  uint64 connection = 1;         // names this visit, new for each login
+  string id = 2;
+  string name = 3;
+  uint32 slot = 4;
+  bool bot = 5;
+  Arrival how = 6;
+  string from = 7;               // the server they came from, if moved or rescued
+  string address = 8;            // empty if not known yet. "player.address" follows then
+}
+
+message PlayerAddress {          // "player.address"
+  uint64 connection = 1;
+  string address = 2;
+}
+
+enum Reason { QUIT = 0; TIMED_OUT = 1; KICKED = 2; LEFT_FOR_ANOTHER = 3; NEVER_ARRIVED = 4; }
+
+message PlayerLeft {             // "player.left", always after their last line in the log
+  uint64 connection = 1;
+  string id = 2;
+  uint32 slot = 3;
+  Reason why = 4;
+}
+
+message LogLine { bytes line = 1; }  // "log": as the game wrote it, without the end of the line
+
+message ScriptMessage {          // "script", and the command "script.send"
+  uint64 connection = 1;         // 0 for the whole server
+  string channel = 2;
+  bytes text = 3;
+  sint64 client = 4;             // see Person
+}
+
+message ServerChanged {          // of the proxy itself: "server.up", "server.down", "server.added" or "server.removed"
+  string server = 1;
+  string why = 2;
+}
+
+// ---- COMMAND and RESULT ----
+
+message Say { bytes text = 1; }                              // "say"
+message Tell { uint64 connection = 1; bytes text = 2; }      // "tell"
+message Kick { uint64 connection = 1; bytes reason = 2; }    // "kick"
+message Exec { bytes text = 1; bool wants_output = 2; }      // "exec"
+message GetDvar { string name = 1; }                         // "dvar.get": the value is the output
+message SetDvar { string name = 1; bytes value = 2; }        // "dvar.set"
+message Move { uint64 connection = 1; string id = 2; string to = 3; }  // "move", which the proxy does. By either one
+
+message AskSettings { uint64 connection = 1; }               // "player.settings": the output is a PlayerSettings
+
+// How a player's own game is set up, by what it told the server. Who they are is in Person, and nothing of that is in here,
+// nor anything secret. It differs between games, and players can make it say what they like.
+message PlayerSettings {
+  uint64 connection = 1;
+  map<string, string> settings = 2;  // such as "rate" and "snaps", as the game spells them. Empty if the game tells none
+}
+
+// Types that begin with "x." are for the proxy's plugins, with whatever body they agree on.
+
+enum Outcome {
+  DONE = 0;
+  FAILED = 1;        // it was not carried out, or the game refused it
+  BROKEN_OFF = 2;    // the game stopped in the middle of it
+  NOT_KNOWN = 3;     // the connection was lost before the answer. Never send it again by itself
+}
+
+message Result {
+  Outcome outcome = 1;
+  string reason = 2;       // for people to read, if it is not DONE
+  bytes output = 3;        // as the game wrote it. A long one comes in several results
+  bool more = 4;           // another result for the same request follows
+  bool unreadable = 5;     // it ran, but this game does not let its output be read
+}
+
+// ---- ALIVE ----
+
+// Everyone says so every few seconds, and hangs up on whoever has not for 15. The proxy also asks for it, with a request
+// number that the answer has too, to know how far away the other side is.
+
+message Alive {
+  uint32 frame_age = 1;    // milliseconds since the game's last frame
+  bool loading = 2;        // a map, which stops everything else
+  bool busy = 3;           // with a command
+  // What time it is for the sender now, in milliseconds since 1970. The proxy also sends one that names a server, with
+  // the time on that server's machine, before its first event and now and then. An event is as old as that clock says,
+  // whatever the reader's own shows.
+  int64 clock = 4;
+}
+
+// ---- between the proxy and its agents only, and free to change with them ----
+
+message Ask {              // the body of "agent." commands
+  string argument = 1;
+  bytes payload = 2;
+  uint32 patience = 3;     // milliseconds after which the answer is of no use. It must not be carried out later
+  string from = 4;         // of a handover: the server they come from
+  uint64 base = 5;         // of a copy: the number of the last one that arrived. 0 for none
+}
+
+message Copy {             // the output of "agent.copy"
+  uint64 number = 1;
+  bytes whole = 2;         // empty if it is made of the last one and these changes
+  repeated Change changes = 3;
+}
+
+message Change { uint32 at = 1; bytes bytes = 2; }
+
+message Typed {            // events without a number, which only the proxy gets: "proxy.typed", "proxy.chat" and "proxy.level"
+  sint64 client = 1;             // see Person
+  bytes text = 2;
+  bool to_team = 3;
+}

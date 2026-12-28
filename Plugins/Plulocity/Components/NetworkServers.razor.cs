@@ -1,3 +1,4 @@
+using IW4MAdmin.Plugins.Plulocity.Models;
 using Microsoft.AspNetCore.Components;
 using SharedLibraryCore;
 using SharedLibraryCore.Dtos;
@@ -15,6 +16,7 @@ public partial class NetworkServers
 
     private static string? Status(GameNetworkServer server) => server switch
     {
+        { IsUnmanaged: true } => Text.Loc("WEBFRONT_PLULOCITY_UNMANAGED", "no agent"),
         { IsOnline: false } => Text.Loc("WEBFRONT_PLULOCITY_OFFLINE"),
         { IsOpen: false } => Text.Loc("WEBFRONT_PLULOCITY_CLOSED"),
         _ => null

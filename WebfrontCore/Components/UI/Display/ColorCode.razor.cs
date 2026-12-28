@@ -34,6 +34,11 @@ public partial class ColorCode
         }
 
         var sb = new System.Text.StringBuilder();
+        if (matches[0].Index > 0)
+        {
+            sb.Append(WebUtility.HtmlEncode(cleanValue[..matches[0].Index]));
+        }
+
         foreach (Match match in matches)
         {
             var colorCodeChar = match.Groups[1].ToString().Last();

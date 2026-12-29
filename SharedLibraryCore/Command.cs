@@ -110,6 +110,11 @@ namespace SharedLibraryCore
         public bool RequiresTarget { get; protected set; }
 
         /// <summary>
+        ///     Indicates that the target is whoever uses the command if they name nobody. Only if a target is required
+        /// </summary>
+        public bool TargetsSelfByDefault { get; protected set; }
+
+        /// <summary>
         ///     Minimum permission level to execute command
         /// </summary>
         public EFClient.Permission Permission

@@ -78,6 +78,11 @@ namespace SharedLibraryCore.Commands
 
             if (matchedCommand.RequiresTarget)
             {
+                if (args.Length == 0 && matchedCommand.TargetsSelfByDefault)
+                {
+                    gameEvent.Target = gameEvent.Origin;
+                }
+
                 if (args.Length > 0)
                 {
                     if (!int.TryParse(args[0], out var cNum))

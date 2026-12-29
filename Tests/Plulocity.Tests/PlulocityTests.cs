@@ -388,6 +388,7 @@ public class PlulocityTests
             if (method!.Name == nameof(IManager.AddEvent) && args![0] is GameEvent { Type: GameEvent.EventType.Tell } tell)
                 Told?.Add(tell.Data);
             if (method.Name == nameof(IManager.QueueEvent)) Events.Add(args![0]!);
+            if (method.Name == nameof(IManager.GetServers)) return new List<Server>();
             if (method.Name == "get_ProcessingEvents") return Activator.CreateInstance(typeof(System.Collections.Concurrent.ConcurrentDictionary<,>).MakeGenericType(method.ReturnType.GetGenericArguments()));
             return method.ReturnType == typeof(CancellationToken) ? CancellationToken.None : null;
         }

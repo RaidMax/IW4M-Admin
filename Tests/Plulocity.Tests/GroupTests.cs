@@ -39,6 +39,7 @@ public class GroupTests : IDisposable
     private readonly PlulocityConfiguration _configuration;
     private readonly ApplicationConfiguration _appConfig = new() { Servers = [] };
     private readonly NetworkGroups _groups;
+    private bool _charlie;
     private string _can = "\"move\",\"say\",\"id\",\"where\"";
     private string _where = """{"ok":true,"server":"bravo"}""";
     private string[]? _games;
@@ -93,6 +94,12 @@ public class GroupTests : IDisposable
             $$"""{"server":"bravo","slots":18,"online":{{online}},"open":true,"game":"{{games[1]}}","players":[],"ids":[]}""" + "\n",
             """{"moves":[{"id":"735575","from":"alpha","to":"bravo","seconds":2,"rescued":false}]}""" + "\n"
         ];
+        if (_charlie)
+        {
+            lines[0] = lines[0].Replace($"\"servers\":{_listed}", $"\"servers\":{_listed + 1}");
+            lines = [.. lines[..3], """{"server":"charlie","slots":18,"online":true,"open":true,"game":"127.0.0.1:29863","players":[],"ids":[]}""" + "\n", lines[3]];
+        }
+
         return _listed == 1 ? [lines[0], lines[1]] : lines;
     }
 
@@ -629,6 +636,56 @@ public class GroupTests : IDisposable
         Assert.False(states.AuthorizedClients[7]);
     }
 
+    /// <summary>An exception would let the command through</summary>
+    [Fact]
+    public async Task Whoever_is_not_known_to_have_logged_in_runs_no_commands()
+    {
+        IManagementEventSubscriptions.ClearEventInvocations(); // those of other tests
+        var states = new LoginStates();
+        _ = new IW4MAdmin.Plugins.Login.Plugin(new LoginConfiguration { RequirePrivilegedClientLogin = true }, states);
+        await IManagementEventSubscriptions.InvokeLoadAsync(_manager, default);
+        var mayRun = Assert.Single(((FakeManager)(object)_manager).Interceptors);
+        var admin = Player(_servers[0]);
+        admin.Level = EFClient.Permission.Administrator;
+        var command = new GameEvent { Type = GameEvent.EventType.Command, Origin = admin, Extra = "a command" };
+        Assert.False(mayRun(command));
+        states.AuthorizedClients[7] = false;
+        Assert.False(mayRun(command));
+        states.AuthorizedClients[7] = true;
+        Assert.True(mayRun(command));
+    }
+
+    /// <summary>A status from before can list them on a server that they have left since</summary>
+    [Fact]
+    public async Task Whoever_has_gone_on_to_another_server_was_not_moved_to_this_one()
+    {
+        _servers.Add(Monitored("charlie", 29863));
+        _charlie = true;
+        await Update();
+        _where = """{"ok":true,"server":"charlie","from":"bravo","seconds":1}""";
+        Assert.Null(await Detect(Player(_servers[0])));
+        Assert.Equal("bravo", await Detect(Player(_servers[2])));
+    }
+
+    /// <summary>Each of them would hold up the status of their server otherwise</summary>
+    [Fact]
+    public async Task A_network_that_does_not_answer_is_not_asked_for_everyone_who_leaves()
+    {
+        await Update();
+        _where = """{"ok":true,"server":"bravo","from":"alpha","seconds":0}""";
+        Assert.True(await _groups.IsMovingAwayAsync(Player(_servers[0]), default));
+        var answer = _proxy.Answer;
+        _proxy.Answer = _ => [];
+        Assert.False(await _groups.IsMovingAwayAsync(Player(_servers[0]), default));
+        var asked = _proxy.Received.Count;
+        for (var i = 0; i < 20; i++) Assert.False(await _groups.IsMovingAwayAsync(Player(_servers[0], 100 + i), default));
+        Assert.Equal(asked, _proxy.Received.Count);
+
+        _proxy.Answer = answer;
+        await Update();
+        Assert.True(await _groups.IsMovingAwayAsync(Player(_servers[0]), default));
+    }
+
     // ---- play time ----
 
     /// <summary>The next server is joined, and the client read, before the one they left has saved their time.</summary>
@@ -821,7 +878,7 @@ public class GroupTests : IDisposable
         public List<EFClient> Active { get; } = [];
         public ClientService? Clients { get; set; }
         public PenaltyService? Penalties { get; set; }
-        public CancellationTokenSource Stopping { get; } = new();
+        public List<Func<GameEvent, bool>> Interceptors { get; } = [];
         public List<object> Events { get; } = [];
         private readonly System.Collections.Concurrent.ConcurrentDictionary<long, GameEvent> _processing = new();
         private readonly IConfigurationHandler<ApplicationConfiguration> _settings = Create<IConfigurationHandler<ApplicationConfiguration>, Settings>();
@@ -841,7 +898,7 @@ public class GroupTests : IDisposable
             "RemoveServerAsync" => Remove((string)args![0]!),
             "GetPenaltyService" => Penalties,
             "get_ProcessingEvents" => _processing,
-            "get_CancellationToken" => Stopping.Token,
+            "get_CommandInterceptors" => Interceptors,
             "GetApplicationSettings" => _settings,
             "QueueEvent" => Keep(args![0]!),
             "AddEvent" => KeepGame((GameEvent)args![0]!),

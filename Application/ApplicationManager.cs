@@ -341,6 +341,11 @@ namespace IW4MAdmin.Application
                 }
             }
             
+            if (server is IW4MServer { ProxiedPlayers: var players })
+            {
+                await players.StopWaitingAsync();
+            }
+
             // run the final updates to clean up server
             await server.ProcessUpdatesAsync(CancellationToken.None);
         }
@@ -1281,10 +1286,7 @@ namespace IW4MAdmin.Application
                     }
                     
                     // Disconnect all clients gracefully
-                    var clients = serverToRemove.GetClientsAsList();
-                    var onTheirWay = (serverToRemove as IW4MServer)?.ProxiedPlayers.ForgetAll() ?? [];
-
-                    foreach (var client in clients.Concat(onTheirWay))
+                    foreach (var client in serverToRemove.GetClientsAsList())
                     {
                         await client.OnDisconnect();
                     }

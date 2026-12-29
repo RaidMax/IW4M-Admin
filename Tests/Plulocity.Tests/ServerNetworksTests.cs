@@ -141,7 +141,8 @@ public class ServerNetworksTests : IDisposable
         var networks = new ServerNetworks([new Broken { Hangs = !fails }], NullLogger<ServerNetworks>.Instance);
         GroupTests.SetProxiedPlayers(_view, networks);
         var client = Join(0, 100);
-        Assert.Null(await GroupTests.OnProxiedPlayers<Task<ClientMove?>>(_view, "TakeOverAsync", client).WaitAsync(TimeSpan.FromSeconds(5)));
+        GroupTests.OnProxiedPlayers<object?>(_view, "Expect", client);
+        Assert.Equal((true, null), await GroupTests.OnProxiedPlayers<Task<(bool, ClientMove?)>>(_view, "TakeOverAsync", client).WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.False(await networks.IsMovingAwayAsync(client).WaitAsync(TimeSpan.FromSeconds(5)));
     }
 

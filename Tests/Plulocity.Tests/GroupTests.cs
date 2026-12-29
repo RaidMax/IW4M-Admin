@@ -320,6 +320,8 @@ public class GroupTests : IDisposable
     [InlineData("127.0.0.1", null, null, false)]
     [InlineData("127.0.0.1", 5, null, false)]
     [InlineData("127.0.0.1", 60, null, true)] // it stays like that behind some networks, and they have to get in
+    [InlineData("", 5, null, false)]
+    [InlineData("", 60, null, true)] // the server knows that it is the proxy's, and says nothing
     [InlineData("1.2.3.4", null, "1.2.3.4", false)]
     [InlineData("1.2.3.4", 60, "1.2.3.4", false)]
     public async Task The_address_of_the_proxy_is_nobodys_own(string listed, int? secondsHere, string? address, bool isUnknown)

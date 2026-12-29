@@ -297,8 +297,8 @@ public sealed class ProxiedPlayers(IServerNetworks networks, TimeProvider timePr
                                                   timeProvider.GetUtcNow() - movedAt < LateStatusTime;
 
     /// <summary>
-    /// Someone who came through a proxy and is listed with its address has no known address. It is never taken for
-    /// theirs, as a ban would hit everyone. If it stays like that, they are let in without one
+    /// Someone who came through a proxy and is listed with its address, or with none, has no known address. The proxy's is
+    /// never taken for theirs, as a ban would hit everyone. If it stays like that, they are let in without one
     /// </summary>
     private void DisregardProxyAddress(List<EFClient> listedClients, IReadOnlyCollection<EFClient> currentClients)
     {
@@ -307,7 +307,7 @@ public sealed class ProxiedPlayers(IServerNetworks networks, TimeProvider timePr
             return;
         }
 
-        foreach (var client in listedClients.Where(client => !client.IsBot && client.IPAddress == proxyAddress))
+        foreach (var client in listedClients.Where(client => !client.IsBot && (client.IPAddress is null || client.IPAddress == proxyAddress)))
         {
             var known = currentClients.FirstOrDefault(current => current.NetworkId == client.NetworkId);
 

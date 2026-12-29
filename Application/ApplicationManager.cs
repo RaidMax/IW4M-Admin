@@ -1281,7 +1281,10 @@ namespace IW4MAdmin.Application
                     }
                     
                     // Disconnect all clients gracefully
-                    foreach (var client in serverToRemove.GetClientsAsList())
+                    var clients = serverToRemove.GetClientsAsList();
+                    var onTheirWay = (serverToRemove as IW4MServer)?.ProxiedPlayers.ForgetAll() ?? [];
+
+                    foreach (var client in clients.Concat(onTheirWay))
                     {
                         await client.OnDisconnect();
                     }

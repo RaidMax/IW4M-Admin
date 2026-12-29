@@ -665,6 +665,7 @@ namespace SharedLibraryCore.Database.Models
                 var sessionLength = ConnectionLength;
                 TotalConnectionTime += sessionLength;
                 LastConnection = DateTime.UtcNow;
+                State = ClientState.Unknown; // nothing may be made of them here any more, such as a late join
                 await SaveSession(sessionLength);
             }
         }
@@ -765,8 +766,8 @@ namespace SharedLibraryCore.Database.Models
 
         private void AnnounceJoin()
         {
-            // they were moved here, or were let in without an address before
-            if (IsAuthorized)
+            // they were moved here, or were let in without an address before. Or they have moved on meanwhile
+            if (IsAuthorized || State == ClientState.Unknown)
             {
                 return;
             }

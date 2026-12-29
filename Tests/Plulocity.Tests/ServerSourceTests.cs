@@ -24,7 +24,6 @@ public class ServerSourceTests
     private readonly ApplicationManager _manager = (ApplicationManager)RuntimeHelpers.GetUninitializedObject(typeof(ApplicationManager));
     private readonly ConcurrentDictionary<string, Server> _servers = new();
     private readonly ConcurrentDictionary<string, IW4MServer> _offline = new();
-    private readonly HashSet<string> _inSettings = [];
     private readonly Factory_ _factory;
     private readonly Source _source = new();
 
@@ -33,7 +32,6 @@ public class ServerSourceTests
         Set("_logger", NullLogger.Instance);
         Set("_servers", _servers);
         Set("_offlineServers", _offline);
-        Set("_serversInSettings", _inSettings);
         Set("_coreEventHandler", Events());
         Set("_serverCancellationTokens", new ConcurrentDictionary<string, CancellationTokenSource>());
         Set("_isRunningTokenSource", new CancellationTokenSource());
@@ -64,12 +62,18 @@ public class ServerSourceTests
 
     private void Wait(string address) => _offline[$"{address}:1"] = (IW4MServer)Factory_.Make(At(address));
 
+    private void AreInSettings(params string[] servers)
+    {
+        foreach (var (key, server) in _servers.Concat(_offline.Select(waiting => KeyValuePair.Create(waiting.Key, (Server)waiting.Value))))
+            server.ServerConfig.IsInSettings = servers.Contains(key);
+    }
+
     [Fact]
     public async Task A_server_that_was_never_in_the_settings_stays()
     {
-        _inSettings.Add("own:1");
         Run("own", "dynamic");
         Wait("waiting");
+        AreInSettings("own:1");
 
         await Edit("own");
         await Edit("own"); // and at the next one, too
@@ -81,9 +85,9 @@ public class ServerSourceTests
     [Fact]
     public async Task A_server_that_is_taken_out_of_the_settings_is_removed()
     {
-        _inSettings.UnionWith(["own:1", "other:1", "waiting:1"]);
         Run("own", "other", "dynamic");
         Wait("waiting");
+        AreInSettings("own:1", "other:1", "waiting:1");
 
         await Edit("own");
         Assert.Equal(["dynamic:1", "own:1"], _servers.Keys.Order());
@@ -113,9 +117,9 @@ public class ServerSourceTests
     public async Task A_dynamic_server_that_was_saved_is_removed_when_it_is_taken_out()
     {
         Run("own", "saved");
-        _inSettings.Add("own:1");
+        AreInSettings("own:1");
         Set("ConfigHandler", DispatchProxy.Create<IConfigurationHandlerV2<ApplicationConfiguration>, Saved>());
-        await Call("PersistServerConfigurationAsync", At("saved"));
+        await Call("PersistServerConfigurationAsync", _servers["saved:1"].ServerConfig);
 
         // before IW4MAdmin has seen the file that it wrote itself
         await Edit("own");
@@ -125,8 +129,8 @@ public class ServerSourceTests
     [Fact]
     public async Task A_server_that_cannot_be_removed_is_tried_again()
     {
-        _inSettings.Add("stuck:1");
         Run("stuck");
+        AreInSettings("stuck:1");
         Set("_coreEventHandler", null!); // so that it fails
 
         await Edit();
@@ -142,7 +146,8 @@ public class ServerSourceTests
         _source.Answers = [() => [At("x")]];
         _factory.Fails = true;
         await Assert.ThrowsAsync<ServerException>(() => Call("InitializeServers"));
-        Assert.Equal(["own:1"], _inSettings); // and not the one of the plugin
+        Assert.Equal(["own"], _factory.Created.Where(server => server.IsInSettings).Select(server => server.IPAddress)); // and not the one of the plugin
+        Assert.Equal(2, _factory.Created.Count);
     }
 
     [Fact]

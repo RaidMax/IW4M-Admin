@@ -108,6 +108,7 @@ public class GroupTests : IDisposable
         Set(server, "MaxClients", 18);
         Set(server, "ChatHistory", new List<ChatInfo>());
         SetField(server, "_stateChecker", DispatchProxy.Create<IServerStateChecker, NoError>());
+        SetField(server, "_appConfig", new ApplicationConfiguration());
         SetProxiedPlayers(server, new ServerNetworks([], NullLogger<ServerNetworks>.Instance));
         return server;
     }
@@ -116,8 +117,12 @@ public class GroupTests : IDisposable
         typeof(Server).GetProperty(property, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(server, value);
 
     /// <summary>What a server gets when it is set up, which those here are not</summary>
-    internal static void SetProxiedPlayers(Server server, IServerNetworks networks) => ProxiedPlayers.SetValue(server,
-        Activator.CreateInstance(ProxiedPlayers.PropertyType, server, networks, TimeProvider.System, NullLogger.Instance));
+    internal static void SetProxiedPlayers(Server server, IServerNetworks networks)
+    {
+        var players = new IW4MAdmin.Application.Misc.ProxiedPlayers(networks, TimeProvider.System, NullLogger<IW4MAdmin.Application.Misc.ProxiedPlayers>.Instance);
+        players.Initialize((IW4MAdmin.IW4MServer)server);
+        SetField(server, "<ProxiedPlayers>k__BackingField", players);
+    }
 
     private static readonly PropertyInfo ProxiedPlayers = typeof(IW4MAdmin.IW4MServer).GetProperty("ProxiedPlayers", BindingFlags.Instance | BindingFlags.NonPublic)!;
 

@@ -74,6 +74,7 @@ public class ServerNetworksTests : IDisposable
         Assert.Equal(new ServerNetworkResult(false), await none.MoveAsync(client, server));
         Assert.Equal(new ServerNetworkResult(false), await none.SayAsync(server, "hello"));
         Assert.Null(await none.DetectMoveAsync(client, CancellationToken.None));
+        Assert.False(await none.IsMovingAwayAsync(client, CancellationToken.None));
     }
 
     [Fact]
@@ -140,8 +141,8 @@ public class ServerNetworksTests : IDisposable
         var networks = new ServerNetworks([new Broken { Hangs = !fails }], NullLogger<ServerNetworks>.Instance);
         GroupTests.SetProxiedPlayers(_view, networks);
         var client = Join(0, 100);
-        await GroupTests.OnProxiedPlayers<Task>(_view, "OnArrivedAsync", client).WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Null(client.MoveInfo);
+        Assert.Null(await GroupTests.OnProxiedPlayers<Task<ClientMove?>>(_view, "TakeOverAsync", client).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(await networks.IsMovingAwayAsync(client).WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [Fact]
@@ -186,6 +187,8 @@ public class ServerNetworksTests : IDisposable
         public ServerNetworkMember Locate(EFClient client) => throw new InvalidOperationException();
         public Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token) =>
             Hangs ? new TaskCompletionSource<ClientMove?>().Task : throw new InvalidOperationException();
+        public Task<bool> IsMovingAwayAsync(EFClient client, CancellationToken token) =>
+            Hangs ? new TaskCompletionSource<bool>().Task : throw new InvalidOperationException();
         public Task<ServerNetworkResult> MoveAsync(EFClient client, ServerNetworkMember destination, CancellationToken token) => throw new InvalidOperationException();
         public Task<ServerNetworkResult> SayAsync(ServerNetworkMember server, string message, CancellationToken token) => throw new InvalidOperationException();
     }

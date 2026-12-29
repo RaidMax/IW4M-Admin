@@ -543,7 +543,8 @@ namespace IW4MAdmin
 
                 else if (E.Type == GameEvent.EventType.Connect)
                 {
-                    if (E.Origin.State != ClientState.Connected)
+                    // they can have left or moved on since, and those are done with
+                    if (E.Origin.State == ClientState.Connecting)
                     {
                         // before OnJoin, which saves the client
                         E.Origin.Connections += 1;
@@ -1313,9 +1314,7 @@ namespace IW4MAdmin
         
         private async Task ShutdownInternal()
         {
-            await ProxiedPlayers.EndVisitsAsync();
-
-            foreach (var client in GetClientsAsList())
+            foreach (var client in ProxiedPlayers.ForgetAll().Concat(GetClientsAsList()))
             {
                 await client.OnDisconnect();
 

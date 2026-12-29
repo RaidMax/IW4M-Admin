@@ -70,7 +70,10 @@ public sealed class ProxiedPlayers(IServerNetworks networks, TimeProvider timePr
         // they connected again while they were expected to arrive somewhere
         foreach (var other in members.Select(member => member.Monitored).OfType<IW4MServer>())
         {
-            await other.ProxiedPlayers.EndVisitAsync(client.NetworkId);
+            if (other.ProxiedPlayers.TryForget(client.NetworkId) is { } previous)
+            {
+                await other.ProxiedPlayers.EndVisitAsync(previous);
+            }
         }
 
         return null;
@@ -130,10 +133,9 @@ public sealed class ProxiedPlayers(IServerNetworks networks, TimeProvider timePr
     {
         lock (_lock)
         {
-            if (_onTheirWay.Remove(arrived.NetworkId, out var departure))
+            if (TryForget(arrived.NetworkId) is { } onTheirWay)
             {
-                departure.Client.ConnectionTime += timeProvider.GetUtcNow() - departure.At;
-                return departure.Client;
+                return onTheirWay;
             }
 
             var current = _server.GetClientsAsList().FirstOrDefault(client =>
@@ -160,56 +162,51 @@ public sealed class ProxiedPlayers(IServerNetworks networks, TimeProvider timePr
             return; // the server ends all visits when it is stopped
         }
 
-        bool isStillAway;
-
-        lock (_lock)
+        if (TryForget(departure.Client.NetworkId, departure.At) is { } client)
         {
-            isStillAway = _onTheirWay.TryGetValue(departure.Client.NetworkId, out var current) && current == departure;
-        }
-
-        if (isStillAway)
-        {
-            logger.LogInformation("{Client} has not arrived anywhere", departure.Client.ToString());
-            await EndVisitAsync(departure.Client.NetworkId);
+            logger.LogInformation("{Client} has not arrived anywhere", client.ToString());
+            await EndVisitAsync(client);
         }
     }
 
-    private async Task EndVisitAsync(long networkId)
+    /// <summary>Stops waiting for someone</summary>
+    /// <param name="networkId">of the client</param>
+    /// <param name="since">when they left, or null if that does not matter</param>
+    private EFClient? TryForget(long networkId, DateTimeOffset? since = null)
     {
-        (EFClient Client, DateTimeOffset At) departure;
-
         lock (_lock)
         {
-            if (!_onTheirWay.Remove(networkId, out departure))
+            if (!_onTheirWay.TryGetValue(networkId, out var departure) || since is not null && departure.At != since)
             {
-                return;
+                return null;
             }
-        }
 
+            _onTheirWay.Remove(networkId);
+            // they did not play while they were on their way
+            departure.Client.ConnectionTime += timeProvider.GetUtcNow() - departure.At;
+            return departure.Client;
+        }
+    }
+
+    private async Task EndVisitAsync(EFClient client)
+    {
         try
         {
-            departure.Client.ConnectionTime += timeProvider.GetUtcNow() - departure.At;
-            await _server.EndVisitAsync(departure.Client);
+            await _server.EndVisitAsync(client);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Could not end the visit of {Client}", departure.Client.ToString());
+            logger.LogError(ex, "Could not end the visit of {Client}", client.ToString());
         }
     }
 
-    /// <summary>Nobody waits for arrivals any more</summary>
-    public async Task EndVisitsAsync()
+    /// <summary>Stops waiting for everyone, as this server is not monitored any more</summary>
+    /// <returns>those whose visit has to be ended</returns>
+    public IReadOnlyList<EFClient> ForgetAll()
     {
-        List<long> away;
-
         lock (_lock)
         {
-            away = _onTheirWay.Keys.ToList();
-        }
-
-        foreach (var networkId in away)
-        {
-            await EndVisitAsync(networkId);
+            return _onTheirWay.Keys.ToList().Select(networkId => TryForget(networkId)).OfType<EFClient>().ToList();
         }
     }
 

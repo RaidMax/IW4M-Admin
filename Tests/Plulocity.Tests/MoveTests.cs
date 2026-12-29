@@ -275,8 +275,8 @@ public class MoveTests : IAsyncLifetime
         await OnAlpha();
         (_network.From, _network.To) = ("alpha", "bravo");
         await Leave(_alpha, 3);
-        await GroupTests.OnProxiedPlayers<Task>(_alpha, "EndVisitsAsync");
-        Assert.Equal(["Dispose", "V1 Disconnect"], Heard);
+        await (Task)typeof(IW4MAdmin.IW4MServer).GetMethod("ShutdownInternal", Hidden)!.Invoke(_alpha, [])!;
+        Assert.Equal(["Dispose", "MonitorStop", "V1 Disconnect"], Heard);
     }
 
     /// <summary>Their address is known only after the move, so that is when everyone hears that they may be here</summary>
@@ -291,6 +291,20 @@ public class MoveTests : IAsyncLifetime
         Assert.Equal(["Move"], Heard);
         await after.OnJoin(Address, false);
         Assert.Equal(["Move", "Authorize", "V1 Join"], Heard);
+    }
+
+    /// <summary>The rest of a join is done a moment later, and they can be gone by then</summary>
+    [Fact]
+    public async Task Someone_who_moves_on_at_once_does_not_join_the_first_server_late()
+    {
+        await Process(_alpha, new GameEvent { Type = GameEvent.EventType.PreConnect, Owner = _alpha, Origin = Listed(3, Address) });
+        var late = Fakes.GameEvents.Single(item => item.Type == GameEvent.EventType.Connect);
+        Fakes.GameEvents.Clear();
+        (_network.From, _network.To) = ("alpha", "bravo");
+        var after = await Arrive(_bravo, 5);
+        await Process(_alpha, late);
+        Assert.Equal(["Initialize", "Move", "Authorize", "V1 Join"], Heard);
+        Assert.Same(after, Fakes.Events.OfType<ClientStateAuthorizeEvent>().Single().Client);
     }
 
     [Fact]

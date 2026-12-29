@@ -206,10 +206,10 @@ public class ServerSourceTests
         var type = typeof(ApplicationManager).Assembly.GetType("IW4MAdmin.Application.IO.GameLogReaderStream", true)!;
         var logger = typeof(NullLogger<>).MakeGenericType(type).GetField("Instance")!.GetValue(null);
         var parser = new IW4MAdmin.Application.EventParsers.BaseEventParser(GroupTests.Regexes(), NullLogger.Instance, new ApplicationConfiguration(), null!);
-        var reader = (IStreamedGameLogReader)Activator.CreateInstance(type, new[] { new Uri(address), new Uri("file:///alpha") }, parser, logger, TimeProvider.System)!;
+        var reader = (IGameLogReader)Activator.CreateInstance(type, new[] { new Uri(address), new Uri("file:///alpha") }, parser, logger, TimeProvider.System)!;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var events = new List<string>();
-        await foreach (var gameEvent in reader.StreamEventsAsync(timeout.Token))
+        await foreach (var gameEvent in reader.ReadEventsAsync(null!, timeout.Token))
         {
             events.Add(gameEvent.Data);
             if (events.Count == count) break;
@@ -225,7 +225,7 @@ public class ServerSourceTests
     public async Task A_streamed_log_goes_on_where_it_was(string address, string? login)
     {
         using var server = new LogStream(
-            Lines("7:1", "") + "\n\n" + Lines("7:2", "  0:01 say;1;0;Ann;one\r\n") + "{\"type\":\"something new\"}\n" + Lines("7:4", "  0:02 say;1;0;Ann;two\n  0:02 say;1;0;Ann;three\n") + Lines("7:9", "cut here")[..20],
+            Lines("7:1", "") + "\n\n" + Lines("7:2", "  0:01 say;1;0;Ann;one\r\n") + "{\"something\":\"new\"}\n" + Lines("7:4", "  0:02 say;1;0;Ann;two\n  0:02 say;1;0;Ann;three\n") + Lines("7:9", "cut here")[..20],
             "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n",
             Lines("7:9", "  0:03 say;1;0;Ann;four\n", missed: 4));
 

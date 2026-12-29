@@ -1690,11 +1690,10 @@ namespace IW4MAdmin
             ServerLogger.LogInformation("Generated game log path is {logPath}", LogPath);
             LogEvent = new GameLogEventDetection( _serviceProvider.GetRequiredService<ILogger<GameLogEventDetection>>(), 
                 this, 
-                GenerateUriForLog(LogPath, ServerConfig.GameLogServerUrl?.AbsoluteUri), gameLogReaderFactory,
-                _serviceProvider.GetRequiredService<TimeProvider>());
+                GenerateUriForLog(LogPath, ServerConfig.GameLogServerUrl?.AbsoluteUri), gameLogReaderFactory);
 
             await _serverCache.InitializeAsync();
-            _ = Task.Run(() => LogEvent.PollForChanges());
+            _ = Task.Run(() => LogEvent.HandleLogAsync());
 
             _latencyMonitoringService = new ServerLatencyMonitoringService(this, _appConfig, ServerLogger);
             LatencyMetrics = _latencyMonitoringService.LatencyMetrics;

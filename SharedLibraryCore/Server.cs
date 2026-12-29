@@ -144,12 +144,6 @@ namespace SharedLibraryCore
         public int? ZombieRoundNumber { get; set; }
 
         /// <summary>
-        /// Takes the place of the map and gametype where people see them, for a server where those say nothing: one that
-        /// stands for a whole network can say "3 servers". Set by plugins. Null shows the map and gametype.
-        /// </summary>
-        public string StatusText { get; set; }
-
-        /// <summary>
         /// Where players connect, if that is not where the server is monitored. Set by plugins. Null means it is the same.
         /// </summary>
         public ServerJoinAddress JoinAddress { get; set; }

@@ -134,10 +134,9 @@ public class WebfrontDataService : IWebfrontDataService
                 MaxClients = server.MaxClients,
                 PrivateClientSlots = server.PrivateClientSlots,
                 GameType = server.GametypeName,
-                StatusText = server.StatusText,
                 ClientHistory = new ClientHistoryInfo
                 {
-                    ClientCounts = WithoutReplacedMap(server, GetCombinedClientHistory(
+                    ClientCounts = GetCombinedClientHistory(
                         history?.ClientCounts?.Select(historyItem => new ClientCountSnapshot
                         {
                             Time = historyItem.Time,
@@ -149,7 +148,7 @@ public class WebfrontDataService : IWebfrontDataService
                         }).ToList(),
                         server.ClientHistory.ClientCounts,
                         _manager.GetApplicationSettings().Configuration().MaxClientHistoryTime
-                    ))
+                    )
                 },
                 Players = server.GetClientsAsList()
                     .Select(client => new
@@ -243,7 +242,6 @@ public class WebfrontDataService : IWebfrontDataService
             MaxClients = server.MaxClients,
             PrivateClientSlots = server.PrivateClientSlots,
             GameType = server.GametypeName,
-            StatusText = server.StatusText,
             ClientHistory = new ClientHistoryInfo
             {
                 ClientCounts = clientHistory.ToList()
@@ -725,7 +723,7 @@ public class WebfrontDataService : IWebfrontDataService
 
         return Task.FromResult<ScoreboardInfo?>(new ScoreboardInfo
         {
-            MapName = server.StatusText ?? server.CurrentMap.ToString(),
+            MapName = server.CurrentMap.ToString(),
             ServerName = server.Hostname,
             ServerId = server.Id,
             GameCode = server.GameCode,
@@ -1565,7 +1563,7 @@ public class WebfrontDataService : IWebfrontDataService
             foundServer.ClientHistory.ClientCounts,
             _appConfig.MaxClientHistoryTime);
 
-        return WithoutReplacedMap(foundServer, clientCountSnapshots);
+        return clientCountSnapshots;
     }
 
     public async Task<InteractionResponse?> GetInteractionAsync(string interactionName,
@@ -1715,24 +1713,6 @@ public class WebfrontDataService : IWebfrontDataService
     private string? JoinUrl(Server server) => server.JoinPort is { } port
         ? server.EventParser.URLProtocolFormat.FormatExt(JoinIPAddress(server), port)
         : null;
-
-    /// <summary>
-    /// Leaves the map out of the history where <see cref="Server.StatusText"/> stands in for it. What it said
-    /// back then is not recorded, and the map itself says nothing.
-    /// </summary>
-    private static List<ClientCountSnapshot> WithoutReplacedMap(Server server, List<ClientCountSnapshot> history) =>
-        server.StatusText is null
-            ? history
-            : history.Select(item => item.Map != server.CurrentMap?.Name
-                ? item
-                : new ClientCountSnapshot
-                {
-                    Time = item.Time,
-                    ClientCount = item.ClientCount,
-                    ConnectionInterrupted = item.ConnectionInterrupted,
-                    Map = item.Map,
-                    MapAlias = string.Empty
-                }).ToList();
 
     private static List<ClientCountSnapshot> GetCombinedClientHistory(
         List<ClientCountSnapshot>? savedHistory,

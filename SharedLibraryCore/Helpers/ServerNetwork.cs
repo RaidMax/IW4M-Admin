@@ -29,6 +29,6 @@ public sealed record ServerNetwork
     /// </summary>
     public Server? Monitored { get; init; }
 
-    /// <summary>What to show where a server has its map and gametype</summary>
-    public string? DisplayMap { get; init; }
+    /// <summary>What to show where a server has its map and gametype, such as "3 servers"</summary>
+    public string? StatusText { get; init; }
 }

@@ -120,7 +120,7 @@ public class PlulocityTests
         Assert.Same(known, Known(server));
         await Refresh(server, isNetwork: false);
         Assert.Null(Known(server));
-        Assert.Null(server.DisplayMap);
+        Assert.Null(server.StatusText);
     }
 
     [Theory]
@@ -143,7 +143,7 @@ public class PlulocityTests
 
         await Refresh(server, isNetwork: true);
 
-        Assert.Equal(shown, server.DisplayMap);
+        Assert.Equal(shown, server.StatusText);
     }
 
     /// <summary>The whole way: IW4MAdmin polls status, says so to plugins, and the servers are asked for.</summary>

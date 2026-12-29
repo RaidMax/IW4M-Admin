@@ -56,7 +56,7 @@ public static class ServerNetworkMerge
             Name = network.Name,
             Game = first.Game,
             Map = first.Map,
-            DisplayMap = network.DisplayMap ?? string.Empty,
+            StatusText = network.StatusText ?? string.Empty,
             ClientCount = Math.Max(0, members.Sum(server => server.ClientCount) - (players.Count - once.Count)),
             MaxClients = members.Sum(server => server.MaxClients),
             PrivateClientSlots = members.Sum(server => server.PrivateClientSlots),
@@ -84,7 +84,7 @@ public static class ServerNetworkMerge
         ServerId = network.Id,
         ServerName = network.Name,
         GameCode = members[0].GameCode,
-        MapName = network.DisplayMap ?? string.Empty,
+        MapName = network.StatusText ?? string.Empty,
         OrderByKey = members[0].OrderByKey,
         ShouldOrderDescending = members[0].ShouldOrderDescending,
         ClientInfo = members.SelectMany(member => member.ClientInfo).DistinctBy(client => client.ClientId).ToList()

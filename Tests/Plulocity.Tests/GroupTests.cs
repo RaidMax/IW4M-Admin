@@ -178,7 +178,7 @@ public class GroupTests : IDisposable
     {
         await Update();
         var group = Assert.Single(_groups.GetNetworks());
-        Assert.Equal(("Net", "2 servers"), (group.Name, group.DisplayMap));
+        Assert.Equal(("Net", "2 servers"), (group.Name, group.StatusText));
         Assert.Equal(_servers, group.Servers.Select(server => server.Monitored));
         Assert.Null(group.Monitored);
         Assert.All(_servers, server => Assert.Equal(("203.0.113.5", 29850), (server.JoinAddress!.Address, server.JoinPort)));
@@ -880,7 +880,7 @@ public class GroupTests : IDisposable
         const string a = "127.0.0.1:29861", b = "127.0.0.1:29862";
         var network = new ServerNetwork
         {
-            Id = Id, Name = "Net", DisplayMap = "2 servers",
+            Id = Id, Name = "Net", StatusText = "2 servers",
             Servers = [Item("alpha", _servers[0]), Item("gone"), Item("bravo", _servers[1])]
         };
         var asOne = network with { Id = "1:1", Servers = [Item("x")], Monitored = _servers[0] };
@@ -888,7 +888,7 @@ public class GroupTests : IDisposable
 
         Assert.Equal(["1:1", Id, "c"], cards.Select(card => card.Id));
         var card = cards[1];
-        Assert.Equal(("Net", "2 servers", 36, 3), (card.Name, card.DisplayMap, card.MaxClients, card.ClientCount));
+        Assert.Equal(("Net", "2 servers", 36, 3), (card.Name, card.StatusText, card.MaxClients, card.ClientCount));
         Assert.Equal([7, 8, 9], card.Players.Select(player => player.ClientId).Order());
         Assert.Equal([1, 1, 9, 9], card.ChatHistory.Select(chat => chat.Time.Minute));
     }

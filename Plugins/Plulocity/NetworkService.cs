@@ -124,7 +124,7 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
             var known = new KnownNetwork(server.Id, network, server, server.RemoteConnection);
             _networks[server.Id] = known;
             AnnounceMoves(known);
-            server.DisplayMap = Summarize(server, network);
+            server.StatusText = Summarize(server, network);
             server.JoinAddress = new ServerJoinAddress(network.Address, network.Port);
 
             if (network.Servers.Any(item => server.Manager.GetServers()?.Any(other => other.Id != server.Id &&
@@ -219,7 +219,7 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
         _misses.TryRemove(serverId, out _);
         _networks.TryRemove(serverId, out _);
         _places.TryRemove(serverId, out _);
-        server.DisplayMap = null;
+        server.StatusText = null;
         server.JoinAddress = null;
     }
 

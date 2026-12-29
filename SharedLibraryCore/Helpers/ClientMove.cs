@@ -16,8 +16,8 @@ public sealed record ClientMove
     public bool IsRescue { get; init; }
 
     /// <summary>
-    /// The same player on the server they were on, to carry over what was known of them there. Null if IW4MAdmin did
-    /// not see them there, or if the network is monitored as one server, where they stay the same client.
+    /// The same player on the server they were on, to carry over what was known of them there, and to let go of it. Null
+    /// if the network is monitored as one server, where they stay the same client.
     /// </summary>
     public EFClient? PreviousClient { get; init; }
 }

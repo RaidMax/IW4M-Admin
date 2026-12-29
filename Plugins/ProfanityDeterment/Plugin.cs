@@ -39,6 +39,15 @@ public class Plugin : IPluginV2
 
         IManagementEventSubscriptions.ClientStateInitialized += OnClientStateInitialized;
         IGameEventSubscriptions.ClientMessaged += GameEventSubscriptionsOnClientMessaged;
+        IManagementEventSubscriptions.ClientMoved += (moveEvent, _) =>
+        {
+            if (moveEvent.Move.PreviousClient is { } previous)
+            {
+                moveEvent.Client.SetAdditionalProperty(ProfanityKey, previous.GetAdditionalProperty<int>(ProfanityKey));
+            }
+
+            return Task.CompletedTask;
+        };
         IManagementEventSubscriptions.ClientStateDisposed += (clientEvent, _) =>
         {
             clientEvent.Client.SetAdditionalProperty(ProfanityKey, null);

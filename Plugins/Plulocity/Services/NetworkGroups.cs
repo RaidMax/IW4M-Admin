@@ -25,7 +25,6 @@ namespace IW4MAdmin.Plugins.Plulocity.Services;
 /// </summary>
 public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerConnectionProvider
 {
-    private static readonly TimeSpan MoveMemory = TimeSpan.FromMinutes(1);
 
     /// <summary>How long a server may take to be monitored before anyone is told that it is not</summary>
     public TimeSpan WarningDelay { get; set; } = TimeSpan.FromMinutes(1);
@@ -44,7 +43,6 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
     private readonly TimeProvider _timeProvider;
 
     private readonly ConcurrentDictionary<string, NetworkLink> _links = new();
-    private readonly ConcurrentDictionary<(long NetworkId, Reference.Game Game), (EFClient Client, DateTimeOffset At)> _left = new();
     private readonly ConcurrentDictionary<(string NetworkId, string Server), DateTimeOffset> _missingSince = new();
     private readonly ConcurrentDictionary<string, string> _problems = new();
     private CancellationTokenSource? _running;
@@ -389,24 +387,6 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
             ? (known, found)
             : null;
 
-    public Task OnClientLeft(ClientStateDisposeEvent clientEvent, CancellationToken token)
-    {
-        var client = clientEvent.Client;
-
-        if (client.IsBot || client.CurrentServer is null || _networks.FindFor(client.CurrentServer) is null)
-        {
-            return Task.CompletedTask;
-        }
-
-        foreach (var left in _left.Where(left => _timeProvider.GetUtcNow() - left.Value.At > MoveMemory))
-        {
-            _left.TryRemove(left);
-        }
-
-        _left[(client.NetworkId, client.GameName)] = (client, _timeProvider.GetUtcNow());
-        return Task.CompletedTask;
-    }
-
     /// <summary>The server says so when they join, so there is nothing to work out</summary>
     public Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token)
     {
@@ -416,23 +396,15 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
             return Task.FromResult<ClientMove?>(null);
         }
 
-        var previous = known.Monitored.Values.Where(other => other.Id != server.Id)
-            .SelectMany(other => other.GetClientsAsList())
-            .Where(other => other.NetworkId == client.NetworkId && other.GameName == client.GameName)
-            .MaxBy(other => other.ConnectionTime);
-
-        if (previous is null && _left.TryGetValue((client.NetworkId, client.GameName), out var left) &&
-            _timeProvider.GetUtcNow() - left.At < MoveMemory)
-        {
-            previous = left.Client;
-        }
-
         var network = _networks.Export(known);
         var to = network.Servers.FirstOrDefault(item => item.Monitored?.Id == server.Id);
         // it has to be monitored where they came from, or nobody here has welcomed them yet
         return Task.FromResult(to is not null && network.Servers.FirstOrDefault(item => item.Name == arrival.From) is { Monitored: not null } origin &&
                                origin.Name != to.Name
-            ? new ClientMove { Network = network, From = origin, To = to, IsRescue = arrival.How == Arrival.Rescued, PreviousClient = previous }
+            ? new ClientMove { Network = network, From = origin, To = to, IsRescue = arrival.How == Arrival.Rescued }
             : null);
     }
+
+    public Task<bool> IsMovingAwayAsync(EFClient client, CancellationToken token) =>
+        Task.FromResult(client.CurrentServer is { Connection: LinkConnection connection } && connection.HasMovedAway(client));
 }

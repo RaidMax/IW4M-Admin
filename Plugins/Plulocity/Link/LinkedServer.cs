@@ -71,6 +71,9 @@ public sealed class LinkedServer : IDisposable
     /// <summary>Who is on as of where the reader is, by the numbers of their visits</summary>
     public IReadOnlyDictionary<ulong, PlayerJoined> Visits => _visits;
 
+    /// <summary>The last player who left, if they are on their way to another server</summary>
+    public PlayerJoined? LastMovedAway { get; private set; }
+
     // by how much the clock of the server's machine is ahead of ours, in milliseconds. Null until it is known
     private long? _clockAhead;
 
@@ -197,10 +200,10 @@ public sealed class LinkedServer : IDisposable
         // the game has started again, so nobody who was on before is
         if (message.Start != _handled.Start && message.Start != 0)
         {
-            foreach (var left in _visits.Values.ToList())
+            foreach (var visit in _visits.Values.ToList())
             {
-                _visits.TryRemove(left.Connection, out _);
-                yield return new Departure(left);
+                _visits.TryRemove(visit.Connection, out _);
+                yield return new Departure(visit);
             }
 
             _handled = (message.Start, 0);
@@ -240,8 +243,11 @@ public sealed class LinkedServer : IDisposable
 
                 break;
             case "player.left":
-                if (_visits.TryRemove(message.Read<PlayerLeft>().Connection, out var gone))
+                var left = message.Read<PlayerLeft>();
+
+                if (_visits.TryRemove(left.Connection, out var gone))
                 {
+                    LastMovedAway = left.Why == Reason.LeftForAnother ? gone : null;
                     yield return new Departure(gone);
                 }
 

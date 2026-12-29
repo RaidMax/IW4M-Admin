@@ -46,6 +46,7 @@ namespace IW4MAdmin.Application.Misc
 
             IManagementEventSubscriptions.ClientStateAuthorized += SaveConnectionInfo;
             IManagementEventSubscriptions.ClientStateDisposed += SaveConnectionInfo;
+            IManagementEventSubscriptions.ClientMoved += SaveMoveInfo;
         }
 
         public async Task BeginCollectionAsync(TimeSpan? period = null, CancellationToken cancellationToken = default)
@@ -138,17 +139,33 @@ namespace IW4MAdmin.Application.Misc
             await context.SaveChangesAsync(token);
         }
 
-        private async Task SaveConnectionInfo(ClientStateEvent stateEvent, CancellationToken token)
+        private Task SaveConnectionInfo(ClientStateEvent stateEvent, CancellationToken token) =>
+            SaveConnections((stateEvent.Client, stateEvent is ClientStateAuthorizeEvent
+                ? Reference.ConnectionType.Connect
+                : Reference.ConnectionType.Disconnect));
+
+        /// <summary>
+        /// The history has the time on each server, so a move ends one entry and starts another. If they were not
+        /// authorized before the move there is none to end, and the other one starts when they are
+        /// </summary>
+        private Task SaveMoveInfo(ClientMoveEvent moveEvent, CancellationToken token) =>
+            moveEvent.Move.PreviousClient is { IsAuthorized: true } previous
+                ? SaveConnections((previous, Reference.ConnectionType.Disconnect), (moveEvent.Client, Reference.ConnectionType.Connect))
+                : Task.CompletedTask;
+
+        private async Task SaveConnections(params (SharedLibraryCore.Database.Models.EFClient Client, Reference.ConnectionType Type)[] connections)
         {
             await using var context = _contextFactory.CreateContext(enableTracking: false);
-            context.ConnectionHistory.Add(new EFClientConnectionHistory
+
+            foreach (var (client, type) in connections)
             {
-                ClientId = stateEvent.Client.ClientId,
-                ServerId = await stateEvent.Client.CurrentServer.GetIdForServer(),
-                ConnectionType = stateEvent is ClientStateAuthorizeEvent
-                    ? Reference.ConnectionType.Connect
-                    : Reference.ConnectionType.Disconnect
-            });
+                context.ConnectionHistory.Add(new EFClientConnectionHistory
+                {
+                    ClientId = client.ClientId,
+                    ServerId = await client.CurrentServer.GetIdForServer(),
+                    ConnectionType = type
+                });
+            }
 
             await context.SaveChangesAsync();
         }

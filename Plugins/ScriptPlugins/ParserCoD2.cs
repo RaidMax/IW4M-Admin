@@ -28,6 +28,7 @@ public class ParserCoD2 : IParserDefinition
         rcon.GuidNumberStyle = NumberStyles.Integer;
         rcon.DefaultRConPort = 28960;
         rcon.DumpuserCommandFormat = "dumpuser {0}";
+        rcon.EscapedQuote = "\\\\\"";
 
         rconParser.Version = version;
         rconParser.GameName = Server.Game.IW2;

@@ -35,6 +35,7 @@ namespace IW4MAdmin.Application.RConParsers
         public short FloodProtectInterval { get; set; } = 750;
         public bool ShouldRemoveDiacritics { get; set; }
         public string DumpuserCommandFormat { get; set; }
+        public string EscapedQuote { get; set; } = "\\\"";
 
         public ColorCodeMapping ColorCodeMapping { get; set; } = new ColorCodeMapping
         {

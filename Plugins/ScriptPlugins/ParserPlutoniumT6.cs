@@ -43,6 +43,7 @@ public class ParserPlutoniumT6 : IParserDefinition
         // per-client userinfo query — name-based like the verified Plutonium T4. Note this parser runs with
         // WaitForResponse=false, so the response may come back empty; verify in-game before trusting coverage.
         rcon.DumpuserCommandFormat = "dumpuser {1}";
+        rcon.EscapedQuote = "\\\\\"";
         rcon.DefaultInstallationDirectoryHint = "{LocalAppData}/Plutonium/storage/t6";
         rcon.ShouldRemoveDiacritics = true;
 

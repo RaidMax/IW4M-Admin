@@ -89,14 +89,15 @@ namespace IW4MAdmin.Application.Migration
 
             Game[][] formerGames =
             [
-                [Game.IW4, Game.IW5], [Game.IW4, Game.IW5, Game.T5, Game.T6],
-                [Game.IW4, Game.IW5, Game.T4, Game.T5, Game.T6]
+                [Game.IW4, Game.IW5, Game.T5, Game.T6], [Game.IW4, Game.IW5, Game.T4, Game.T5, Game.T6]
             ];
+
+            Game[][] formerNoClipGames = [[Game.IW4, Game.IW5]];
 
             foreach (var name in commands)
             {
                 if (config.Commands.TryGetValue(name, out var command) &&
-                    formerGames.Any(games => games.ToHashSet().SetEquals(command.SupportedGames ?? [])))
+                    (name == "NoClipCommand" ? formerNoClipGames : formerGames).Any(games => games.ToHashSet().SetEquals(command.SupportedGames ?? [])))
                 {
                     command.SupportedGames = [];
                 }

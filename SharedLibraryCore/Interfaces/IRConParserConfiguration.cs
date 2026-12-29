@@ -120,5 +120,11 @@ namespace SharedLibraryCore.Interfaces
         ///     support a per-client userinfo query
         /// </summary>
         string DumpuserCommandFormat { get; set; }
+
+        /// <summary>
+        ///     how a quote is written inside of a quoted value, so that the game's console neither ends the value there nor
+        ///     keeps what comes before the quote
+        /// </summary>
+        string EscapedQuote { get; set; }
     }
 }

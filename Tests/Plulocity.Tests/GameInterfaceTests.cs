@@ -3,6 +3,7 @@ using System.Reflection;
 using EFAlias = Data.Models.EFAlias;
 using EFClient = SharedLibraryCore.Database.Models.EFClient;
 using IW4MAdmin.Application.Plugin.CSharpScript;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using SharedLibraryCore;
 using SharedLibraryCore.Commands;
@@ -81,13 +82,14 @@ public class GameInterfaceTests
     [Fact]
     public async Task Games_saved_by_an_earlier_version_do_not_keep_the_new_ones_out()
     {
-        // the owner chose those of the last two
-        var settings = Saved(("NoClipCommand", [Server.Game.IW4, Server.Game.IW5]), ("KillPlayerCommand", Former), ("HideCommand", [Server.Game.T6]), ("KickCommand", Former));
+        // the owner chose those of the last three
+        var settings = Saved(("NoClipCommand", [Server.Game.IW4, Server.Game.IW5]), ("KillPlayerCommand", Former), ("HideCommand", [Server.Game.T6]), ("AlertCommand", [Server.Game.IW4, Server.Game.IW5]), ("KickCommand", Former));
         Migrate(settings);
         var commands = (await CommandsAsync(settings)).ToDictionary(command => command.GetType().Name);
         Assert.Contains(Server.Game.T7, commands["NoClipCommand"].SupportedGames);
         Assert.Contains(Server.Game.IW2, commands["KillPlayerCommand"].SupportedGames);
         Assert.Equal([Server.Game.T6], commands["HideCommand"].SupportedGames);
+        Assert.Equal([Server.Game.IW4, Server.Game.IW5], commands["AlertCommand"].SupportedGames);
         Assert.Equal(Former, settings.Commands["KickCommand"].SupportedGames);
         Assert.Equal(("x", Permission.Moderator), (commands["NoClipCommand"].Name, commands["NoClipCommand"].Permission));
     }
@@ -148,7 +150,7 @@ public class GameInterfaceTests
     [InlineData("!noclip", "NoClip 3 3"), InlineData("!noclip 7", "NoClip 3 7"), InlineData("!hide \"Bobby\"", "Hide 3 8"), InlineData("!god bobb", "God 3 8")]
     [InlineData("!points 500", "GivePoints 3 3 points=500"), InlineData("!points bobby 500", "GivePoints 3 8 points=500"), InlineData("!points 7 500", "GivePoints 3 7 points=500")]
     [InlineData("!giveweapon ak47_mp", "GiveWeapon 3 3 weaponName=ak47_mp"), InlineData("!giveweapon 7 ak47_mp", "GiveWeapon 3 7 weaponName=ak47_mp")]
-    [InlineData("!freeze", "FreezeAll 3 -1"), InlineData("!freeze 7", "LockControls 3 7"), InlineData("!kill 7", "Kill 3 7"), InlineData("!goto 1 2 3", "Goto 3 -1 x=1\x1ey=2\x1ez=3")]
+    [InlineData("!freeze", "FreezeAll 3 -1"), InlineData("!freeze 7", "LockControls 3 7"), InlineData("!freeze Ann", "LockControls 3 3"), InlineData("!freeze 3", "LockControls 3 3"), InlineData("!kill 7", "Kill 3 7"), InlineData("!goto 1 2 3", "Goto 3 -1 x=1\x1ey=2\x1ez=3")]
     [InlineData("!noclip nobody", null), InlineData("!noclip bob", null), InlineData("!kill", null), InlineData("!points", null), InlineData("!points bobby", null)]
     public async Task A_player_can_be_named(string text, string? sent)
     {
@@ -245,6 +247,67 @@ public class GameInterfaceTests
         Assert.Equal(["hello"], (IEnumerable<string>)await linked.Bus.ReceiveAsync(default(CancellationToken)));
         await linked.Bus.SendPendingAsync(default(CancellationToken)); Assert.Equal(["iw4madmin waits"], messages.Sent);
         linked.Dispose(); Assert.Null(messages.Heard);
+    }
+
+    public class FakeDvars : DispatchProxy
+    {
+        public readonly List<string> Set = [];
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method!.Name != "SetDvarAsync") return null;
+            Set.Add($"{args![0]} {args[1]}");
+            return method.ReturnType == typeof(Task) ? Task.CompletedTask : Task.FromResult(true);
+        }
+    }
+
+    /// <summary>What each game made of a quote was tried on a real server</summary>
+    [Theory]
+    [InlineData("PlutoniumT4", 2), InlineData("PlutoniumT4COZM", 2), InlineData("PlutoniumT5", 2), InlineData("PlutoniumT6", 2), InlineData("PIW5", 2), InlineData("CoD2", 2), InlineData("IW4x", 1)]
+    public async Task A_quote_is_written_as_the_console_of_the_game_takes_it(string parser, int slashes)
+    {
+        var script = await new CsPluginCompiler(NullLogger<CsPluginCompiler>.Instance).CompileFromFile(Path.Combine(Check.RepositoryRoot, "Plugins", "ScriptPlugins", $"Parser{parser}.cs"), new CsPluginLoadContext());
+        var server = TestNetwork.Server("alpha", 1, (GroupTests.FakeManager)(object)DispatchProxy.Create<IManager, GroupTests.FakeManager>());
+        var events = new IW4MAdmin.Application.EventParsers.BaseEventParser(GroupTests.Regexes(), NullLogger.Instance, new ApplicationConfiguration(), null!);
+        ((IParserDefinition)Activator.CreateInstance(script.GetTypes().Single(type => type.IsAssignableTo(typeof(IParserDefinition))))!).Configure(server.RconParser, events);
+        var connection = DispatchProxy.Create<IGameServerConnection, FakeDvars>();
+        typeof(Server).GetProperty(nameof(Server.Connection))!.SetValue(server, connection);
+
+        dynamic bus = Activator.CreateInstance((await Compiled.Value).GetType("DvarBus")!, server)!;
+        bus.Pending.Enqueue("a \"b\"");
+        await bus.SendPendingAsync(default(CancellationToken));
+        var quote = new string('\\', slashes) + '"';
+        Assert.Equal($"sv_iw4madmin_out a {quote}b{quote}", Assert.Single(((FakeDvars)(object)connection).Set));
+    }
+
+    public class Warnings<T> : ILogger<T>
+    {
+        public readonly List<string> Heard = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception, Func<TState, Exception?, string> text)
+        {
+            if (level >= LogLevel.Warning) Heard.Add(text(state, exception));
+        }
+    }
+
+    [Fact]
+    public async Task One_message_that_fails_does_not_lose_those_that_came_with_it()
+    {
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        var plugin = await Compiled.Value; var type = plugin.GetType("GameInterfacePlugin")!;
+        var connection = DispatchProxy.Create<IScriptMessageConnection, FakeMessages>(); var messages = (FakeMessages)connection;
+        var server = TestNetwork.Server("alpha", 1, (GroupTests.FakeManager)(object)DispatchProxy.Create<IManager, GroupTests.FakeManager>());
+        typeof(Server).GetProperty(nameof(Server.Connection))!.SetValue(server, connection);
+        var state = Activator.CreateInstance(plugin.GetType("ServerState")!, server)!;
+        // nothing it needs to add a command is there, so that fails
+        var game = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+        dynamic warnings = Activator.CreateInstance(typeof(Warnings<>).MakeGenericType(type))!;
+        type.GetField("_logger", hidden)!.SetValue(game, warnings);
+
+        foreach (var name in new[] { "first", "second" }) messages.Heard!("iw4madmin", $"0\u001dRegisterCommandRequested\u001d\u001d\u001dname\u001f{name}\u001ealias\u001f{name[0]}");
+        await (Task)type.GetMethod("ExchangeAsync", hidden)!.Invoke(game, [server, state, CancellationToken.None])!;
+        Assert.Equal(2, ((List<string>)warnings.Heard).Count);
     }
 
     [Fact]

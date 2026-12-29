@@ -253,7 +253,17 @@ public sealed class GameInterfacePlugin : IPluginV2
             foreach (var input in await bus.ReceiveAsync(token))
             {
                 _logger.LogDebug("[GameInterface] received data from {ServerId}: {Input}", server.Id, input);
-                await ProcessEventMessageAsync(input, server, token);
+
+                try
+                {
+                    await ProcessEventMessageAsync(input, server, token);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // those received with it are still dealt with
+                    _logger.LogWarning("[GameInterface] could not process a message from {ServerId}: {Exception}",
+                        server.Id, ex.ToString());
+                }
             }
 
             await bus.SendPendingAsync(token);
@@ -895,7 +905,8 @@ public sealed class DvarBus(Server server) : MailboxBus
 
     // goes through the console, where a quote would end the value
     protected override Task WriteOutAsync(string value, CancellationToken token) =>
-        server.SetDvarAsync(OutDvar, value.Replace("\"", "\\\"", StringComparison.Ordinal), token);
+        server.SetDvarAsync(OutDvar,
+            value.Replace("\"", server.RconParser.Configuration.EscapedQuote, StringComparison.Ordinal), token);
 }
 
 public sealed class FileBus(string inFile, string outFile) : MailboxBus
@@ -1109,8 +1120,9 @@ public abstract class GameInterfaceCommand : Command
     /// The slot of a client on a server, or -1 if they are not on it. Commands also come from the web front and from other
     /// servers, and the slot such a client has there would be somebody else's here
     /// </summary>
-    private static int SlotOf(EFClient? client, Server server) =>
-        client is not null && server.Clients.Contains(client) ? client.ClientNumber : -1;
+    private static int SlotOf(EFClient? client, Server server) => client is null
+        ? -1
+        : server.Clients.FirstOrDefault(other => other?.NetworkId == client.NetworkId)?.ClientNumber ?? -1;
 
     /// <summary>The number given to the command. Null if it is none or out of range, and the player has been told how to use it</summary>
     protected int? ReadNumber(GameEvent gameEvent, string? text, int least, int most)
@@ -1206,9 +1218,9 @@ public class FreezeAllCommand(CommandConfiguration config, ITranslationLookup tr
 {
     protected override string ScriptCommand => "FreezeAll";
 
-    // without a name it is for everybody else
+    // without a name it is for everybody else, and people can name themselves
     protected override (string ScriptCommand, EFClient? Target) GetOrder(GameEvent gameEvent) =>
-        gameEvent.Target == gameEvent.Origin ? (ScriptCommand, null) : ("LockControls", gameEvent.Target);
+        gameEvent.Message.Trim().Contains(' ') ? ("LockControls", gameEvent.Target) : (ScriptCommand, null);
 }
 
 public class SlapCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)

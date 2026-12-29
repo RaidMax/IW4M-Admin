@@ -346,8 +346,9 @@ namespace IW4MAdmin.Application
                 await players.StopWaitingAsync();
             }
 
-            // run the final updates to clean up server
-            await server.ProcessUpdatesAsync(CancellationToken.None);
+            // run the final updates to clean up server. When everything stops, that ends the visits of its players. A
+            // server that is removed has had that done
+            await server.ProcessUpdatesAsync(new CancellationToken(_isRunningTokenSource.IsCancellationRequested));
         }
 
         /// <summary>

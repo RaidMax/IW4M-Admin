@@ -282,10 +282,21 @@ public class MoveTests : IAsyncLifetime
         Assert.Empty(Heard);
 
         await StopMonitoring(_alpha, isRemoved);
-        Assert.Equal(["Dispose", "V1 Disconnect"], Heard);
+        Assert.Equal(["Dispose", "V1 Disconnect"], Heard.Where(item => item != "MonitorStop"));
         Assert.InRange((await Saved()).TotalConnectionTime, 1560, 1605);
         await _time.PassAsync(TimeSpan.FromMinutes(1));
-        Assert.Equal(["Dispose", "V1 Disconnect"], Heard);
+        Assert.Equal(["Dispose", "V1 Disconnect"], Heard.Where(item => item != "MonitorStop"));
+    }
+
+    /// <summary>A stop can be noticed twice: by a status that it interrupts, and at the end of the loop</summary>
+    [Fact]
+    public async Task Whoever_is_on_a_server_has_their_play_time_saved_once_when_everything_stops()
+    {
+        await OnAlpha();
+        await StopMonitoring(_alpha, false);
+        await StopMonitoring(_alpha, false);
+        Assert.Equal(["Dispose", "MonitorStop", "V1 Disconnect"], Heard);
+        Assert.InRange((await Saved()).TotalConnectionTime, 1595, 1605);
     }
 
     [Fact]
@@ -293,7 +304,7 @@ public class MoveTests : IAsyncLifetime
     {
         await OnAlpha();
         (_network.From, _network.To) = ("alpha", "bravo");
-        await StopMonitoring(_alpha, false);
+        await StopMonitoring(_alpha, true);
         await Leave(_alpha, 3);
         Assert.Equal(["Dispose", "V1 Disconnect"], Heard);
     }

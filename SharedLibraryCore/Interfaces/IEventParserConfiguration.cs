@@ -70,6 +70,12 @@ namespace SharedLibraryCore.Interfaces
         ///     indicates the format expected for parsed guids
         /// </summary>
         NumberStyles GuidNumberStyle { get; set; }
+
+        /// <summary>
+        ///     if the log gives bots the number of their slot, counted down from -256, and puts their clan tag before their
+        ///     name, while status lists them as bot0 and without it
+        /// </summary>
+        bool HasSlotNumberedBots { get; set; }
         
         /// <summary>
         /// maps the team code name to a type type eg "CT" -> Allies

@@ -205,13 +205,13 @@ namespace IW4MAdmin.Application.IO
         }
 
         /// <summary>
-        /// Finds the client on the server that the log means. Bots go by a number made from their name, and T7 cuts long
-        /// names in its log, so those are found by their slot. Its accounts never fit in an int, as such a number does
+        /// Finds the client on the server that the log means. Bots go by a number made from their name. Logs that number
+        /// them by slot also cut long names, so then the slot tells who it is. Only a number from a name fits in an int
         /// </summary>
         private EFClient FindListed(EFClient logged)
         {
             var clients = _server.GetClientsAsList();
-            var isCutName = _server.GameName == Server.Game.T7 && logged.NetworkId is >= int.MinValue and <= int.MaxValue;
+            var isCutName = _server.EventParser.Configuration.HasSlotNumberedBots && logged.NetworkId is >= int.MinValue and <= int.MaxValue;
             return clients.FirstOrDefault(client => client.NetworkId == logged.NetworkId) ??
                    clients.First(client => isCutName && client.IsBot && client.ClientNumber == logged.ClientNumber);
         }

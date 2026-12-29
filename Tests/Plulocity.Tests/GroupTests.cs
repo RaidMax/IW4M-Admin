@@ -1097,6 +1097,7 @@ public class GroupTests : IDisposable
         public List<EFClient> Active { get; } = [];
         public ClientService? Clients { get; set; }
         public PenaltyService? Penalties { get; set; }
+        public CancellationTokenSource Stopping { get; } = new();
         public List<object> Events { get; } = [];
         private readonly IConfigurationHandler<ApplicationConfiguration> _settings = Create<IConfigurationHandler<ApplicationConfiguration>, Settings>();
         public AlertList Alerts { get; }
@@ -1115,6 +1116,7 @@ public class GroupTests : IDisposable
             "AddServerAsync" => Add((ServerConfiguration)args![0]!),
             "RemoveServerAsync" => Remove((string)args![0]!),
             "GetPenaltyService" => Penalties,
+            "get_CancellationToken" => Stopping.Token,
             "GetApplicationSettings" => _settings,
             "QueueEvent" => Keep(args![0]!),
             "AddEvent" => KeepGame((GameEvent)args![0]!),

@@ -280,6 +280,20 @@ public class MoveTests : IAsyncLifetime
         Assert.Equal(["Dispose", "MonitorStop", "V1 Disconnect"], Heard);
     }
 
+    /// <summary>A server that waits for its next status is not asked to end anything when IW4MAdmin stops</summary>
+    [Fact]
+    public async Task Nobody_is_waited_for_once_everything_stops()
+    {
+        await OnAlpha();
+        (_network.From, _network.To) = ("alpha", "bravo");
+        await Leave(_alpha, 3);
+        Assert.Empty(Heard);
+        await Fakes.Stopping.CancelAsync();
+        for (var i = 0; i < 100 && Heard.Count < 2; i++) await Task.Delay(20);
+        await (Task)typeof(IW4MAdmin.IW4MServer).GetMethod("ShutdownInternal", Hidden)!.Invoke(_alpha, [])!;
+        Assert.Equal(["Dispose", "MonitorStop", "V1 Disconnect"], Heard);
+    }
+
     /// <summary>Their address is known only after the move, so that is when everyone hears that they may be here</summary>
     [Fact]
     public async Task Someone_who_was_moved_before_they_were_let_in_is_authorized_where_they_are()

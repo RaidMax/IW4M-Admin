@@ -21,11 +21,18 @@ public interface IServerNetworkProvider
 
     /// <summary>
     /// Finds out if a player who joins a monitored server was moved there from another monitored one. Asked before
-    /// anyone hears of the join, which waits for the answer. IW4MAdmin raises the event for these moves. A provider
-    /// raises it itself for players who move behind a network that is monitored as one server, as nobody joins there.
+    /// anyone hears of the join, which waits for the answer. IW4MAdmin raises the event for these moves, and knows who
+    /// they were on the other server. A provider raises it itself for players who move behind a network that is
+    /// monitored as one server, as nobody joins there.
     /// </summary>
     /// <returns>the move, or null if this is a visit of its own</returns>
     Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token);
+
+    /// <summary>
+    /// Finds out if a player who is gone from a monitored server is on their way to another monitored one. False if they
+    /// left, or if it is not known: then they have disconnected, and connect to the next server.
+    /// </summary>
+    Task<bool> IsMovingAwayAsync(EFClient client, CancellationToken token);
 
     /// <inheritdoc cref="IServerNetworks.MoveAsync"/>
     Task<ServerNetworkResult> MoveAsync(EFClient client, ServerNetworkMember destination, CancellationToken token);

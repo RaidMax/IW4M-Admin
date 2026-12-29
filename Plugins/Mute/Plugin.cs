@@ -37,6 +37,7 @@ public class Plugin : IPluginV2
         IManagementEventSubscriptions.Load += OnLoad;
         IManagementEventSubscriptions.Unload += OnUnload;
         IManagementEventSubscriptions.ClientStateInitialized += OnClientStateInitialized;
+        IManagementEventSubscriptions.ClientMoved += OnClientMoved;
 
         IGameServerEventSubscriptions.ClientDataUpdated += OnClientDataUpdated;
         IGameServerEventSubscriptions.MonitoringStarted += OnServerMonitoredStarted;
@@ -147,7 +148,14 @@ public class Plugin : IPluginV2
         }
     }
 
-    private async Task OnClientStateInitialized(ClientStateInitializeEvent state, CancellationToken token)
+    private Task OnClientStateInitialized(ClientStateInitializeEvent state, CancellationToken token) =>
+        ApplyMuteState(state);
+
+    /// <summary>The next server does not know yet that they are muted</summary>
+    private Task OnClientMoved(ClientMoveEvent moveEvent, CancellationToken token) =>
+        moveEvent.Move.PreviousClient is null ? Task.CompletedTask : ApplyMuteState(moveEvent);
+
+    private async Task ApplyMuteState(ClientStateEvent state)
     {
         if (!SupportedGames.Contains(state.Client.CurrentServer.GameName))
         {

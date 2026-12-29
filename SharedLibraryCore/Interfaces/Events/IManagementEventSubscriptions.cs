@@ -84,9 +84,12 @@ public interface IManagementEventSubscriptions
     static event Func<ClientPersistentIdReceiveEvent, CancellationToken, Task> ClientPersistentIdReceived;
 
     /// <summary>
-    /// Raised once when a player has arrived on another server of their network (see <see cref="IServerNetworks"/>).
-    /// If both servers are monitored, their events for leaving and joining are raised as well, in any order.
-    /// Coming from or going to a server that is not monitored is only a join or a leave.
+    /// Raised once when a player has been moved to another server of their network (see <see cref="IServerNetworks"/>).
+    /// They have not connected or disconnected, so neither <see cref="ClientStateInitialized"/>,
+    /// <see cref="ClientStateAuthorized"/> nor <see cref="ClientStateDisposed"/> is raised. Whoever keeps something of a
+    /// client on a server ends that for the previous client of the move, and starts it for the new one.
+    /// Coming from or going to a server that is not monitored is only a connect or a disconnect, and so is a move that
+    /// is not recognized in time.
     /// <value><see cref="ClientMoveEvent"/></value>
     /// </summary>
     static event Func<ClientMoveEvent, CancellationToken, Task> ClientMoved;

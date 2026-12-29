@@ -161,6 +161,7 @@ public class VpnDetectionPlugin : IPluginV2
         _providers = providers;
 
         IManagementEventSubscriptions.ClientStateAuthorized += OnClientAuthorized;
+        IManagementEventSubscriptions.ClientMoved += OnClientMoved;
 
         RegisterInteractions();
 
@@ -279,7 +280,7 @@ public class VpnDetectionPlugin : IPluginV2
 
     private Task OnClientAuthorized(ClientStateAuthorizeEvent clientEvent, CancellationToken token)
     {
-        if (clientEvent.Client.IsBot || !_config.Enabled || IsAlreadyChecked(clientEvent.Client))
+        if (clientEvent.Client.IsBot || !_config.Enabled)
         {
             return Task.CompletedTask;
         }
@@ -288,11 +289,15 @@ public class VpnDetectionPlugin : IPluginV2
     }
 
     /// <summary>
-    /// Someone who was moved here was checked where they came from, if they were there long enough for the answer
+    /// They were checked where they came from, unless they were moved on before the answer was there
     /// </summary>
-    private static bool IsAlreadyChecked(EFClient client) =>
-        client.MoveInfo?.PreviousClient is { } previous && previous.IPAddress is not null &&
-        previous.IPAddress == client.IPAddress && TimeProvider.System.GetUtcNow().UtcDateTime - previous.ConnectionTime > TimeSpan.FromMinutes(1);
+    private Task OnClientMoved(ClientMoveEvent moveEvent, CancellationToken token)
+    {
+        var isPending = moveEvent.Move.PreviousClient is { IsAuthorized: true } previous &&
+                        TimeProvider.System.GetUtcNow().UtcDateTime - previous.ConnectionTime < TimeSpan.FromMinutes(1);
+
+        return isPending && _config.Enabled ? CheckForVpnAsync(moveEvent.Client, token) : Task.CompletedTask;
+    }
 
     private async Task CheckForVpnAsync(EFClient origin, CancellationToken token)
     {
@@ -451,6 +456,7 @@ public class VpnDetectionPlugin : IPluginV2
     public void Dispose()
     {
         IManagementEventSubscriptions.ClientStateAuthorized -= OnClientAuthorized;
+        IManagementEventSubscriptions.ClientMoved -= OnClientMoved;
         _interactionRegistration.UnregisterInteraction(VpnWhitelistKey);
         _interactionRegistration.UnregisterInteraction(VpnAllowListKey);
         _logger.LogInformation("{Name} unloaded", Name);

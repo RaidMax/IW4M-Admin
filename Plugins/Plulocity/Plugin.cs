@@ -20,7 +20,6 @@ public class Plugin : IPluginV2
     {
         IManagementEventSubscriptions.Load += groups.OnLoad;
         IManagementEventSubscriptions.Unload += groups.OnUnload;
-        IManagementEventSubscriptions.ClientStateDisposed += groups.OnClientLeft;
         IGameServerEventSubscriptions.ServerStatusReceived += networks.OnStatusReceived;
         IGameServerEventSubscriptions.MonitoringStarted += servers.OnMonitoringStarted;
         IGameServerEventSubscriptions.MonitoringStopped += networks.OnMonitoringStopped;

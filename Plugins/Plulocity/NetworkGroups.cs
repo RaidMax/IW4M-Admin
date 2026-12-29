@@ -23,15 +23,10 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
     IRConConnectionFactory connectionFactory, NetworkService networks, ApplicationConfiguration appConfig,
     ManagedServers servers, TimeProvider timeProvider) : IServerNetworkProvider, IServerSource
 {
-    private static readonly TimeSpan MoveMemory = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan QuickMove = TimeSpan.FromSeconds(10);
-
     /// <summary>How long a server may take to be monitored before anyone is told that it is not</summary>
     public TimeSpan WarningDelay { get; set; } = TimeSpan.FromMinutes(1);
 
     private readonly ConcurrentDictionary<(string Address, string Password, string Parser), IRConConnection> _connections = new();
-    private readonly ConcurrentDictionary<(long NetworkId, Reference.Game Game), (EFClient Client, DateTimeOffset At)> _left = new();
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _groupedSince = new();
     private readonly ConcurrentDictionary<(string NetworkId, string Server), DateTimeOffset> _missingSince = new();
     private readonly ConcurrentDictionary<string, string> _problems = new();
     private CancellationTokenSource? _running;
@@ -175,11 +170,6 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
         var running = manager.GetServers().ToList();
         var monitored = new Dictionary<string, Server>();
 
-        foreach (var serverId in _groupedSince.Keys.Except(running.Select(server => server.Id)))
-        {
-            _groupedSince.TryRemove(serverId, out _);
-        }
-
         foreach (var item in network.Servers)
         {
             var match = running.FirstOrDefault(server =>
@@ -209,7 +199,6 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
 
         foreach (var (name, server) in monitored)
         {
-            _groupedSince.TryAdd(server.Id, timeProvider.GetUtcNow());
             // it can reach the servers from another address than the one in the settings
             server.ProxyAddress = network.Servers.First(item => item.Name == name).ProxyAddress ?? proxy.Address;
             // the servers themselves can only be reached through the network
@@ -324,24 +313,6 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
             ? (known, found)
             : null;
 
-    public Task OnClientLeft(ClientStateDisposeEvent clientEvent, CancellationToken token)
-    {
-        var client = clientEvent.Client;
-
-        if (client.IsBot || client.CurrentServer is null || networks.FindFor(client.CurrentServer)?.Monitored is null)
-        {
-            return Task.CompletedTask;
-        }
-
-        foreach (var left in _left.Where(left => timeProvider.GetUtcNow() - left.Value.At > MoveMemory))
-        {
-            _left.TryRemove(left);
-        }
-
-        _left[(client.NetworkId, client.GameName)] = (client, timeProvider.GetUtcNow());
-        return Task.CompletedTask;
-    }
-
     public async Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token)
     {
         if (client.CurrentServer is not { } server || networks.FindFor(server) is not { Monitored: { } monitored } known)
@@ -349,47 +320,24 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
             return null;
         }
 
-        var previous = monitored.Values.Where(other => other.Id != server.Id)
-            .SelectMany(other => other.GetClientsAsList())
-            .Where(other => other.NetworkId == client.NetworkId && other.GameName == client.GameName)
-            .MaxBy(other => other.ConnectionTime);
-        var isStillThere = previous is not null;
-        var leftAt = DateTimeOffset.MinValue;
-
-        if (previous is null && _left.TryGetValue((client.NetworkId, client.GameName), out var left) &&
-            timeProvider.GetUtcNow() - left.At < MoveMemory)
-        {
-            (previous, leftAt) = left;
-        }
-
-        // Everyone on a server joins when IW4MAdmin starts. It has not seen any of them before, moved or not.
-        if (previous is null && (!_groupedSince.TryGetValue(server.Id, out var since) ||
-                                 timeProvider.GetUtcNow() - since < MoveMemory))
-        {
-            return null;
-        }
-
-        string? from;
-        var isRescue = false;
-
-        if (await networks.LocateAsync(known, client, token) is { } location)
-        {
-            from = location.From;
-            isRescue = location.IsRescue;
-        }
-        else
-        {
-            from = isStillThere || timeProvider.GetUtcNow() - leftAt <= QuickMove
-                ? monitored.FirstOrDefault(item => item.Value.Id == previous?.CurrentServer?.Id).Key
-                : null;
-        }
+        var location = await networks.LocateAsync(known, client, token);
+        // a network that cannot say has moved them if they are still on another of its servers
+        var from = location is not null
+            ? location.From
+            : monitored.FirstOrDefault(item => item.Value.Id != server.Id && item.Value.GetClientsAsList()
+                .Any(other => other.NetworkId == client.NetworkId && other.GameName == client.GameName)).Key;
 
         var network = networks.Export(known);
         var to = network.Servers.FirstOrDefault(item => item.Monitored?.Id == server.Id);
         // it has to be monitored where they came from, or nobody here has welcomed them yet
         return to is not null && network.Servers.FirstOrDefault(item => item.Name == from) is { Monitored: not null } origin &&
                origin.Name != to.Name
-            ? new ClientMove { Network = network, From = origin, To = to, IsRescue = isRescue, PreviousClient = previous }
+            ? new ClientMove { Network = network, From = origin, To = to, IsRescue = location?.IsRescue ?? false }
             : null;
     }
+
+    public async Task<bool> IsMovingAwayAsync(EFClient client, CancellationToken token) =>
+        client.CurrentServer is { } server && networks.FindFor(server) is { Monitored: { } monitored } known &&
+        await networks.LocateAsync(known, client, token) is { IsOnNetwork: true, From.Length: > 0 } location &&
+        monitored.TryGetValue(location.Server, out var destination) && destination.Id != server.Id;
 }

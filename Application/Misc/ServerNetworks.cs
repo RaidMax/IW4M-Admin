@@ -61,6 +61,30 @@ public class ServerNetworks(IEnumerable<IServerNetworkProvider> providers, ILogg
         return null;
     }
 
+    public async Task<bool> IsMovingAwayAsync(EFClient client, CancellationToken token = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(MoveDetectionTimeout);
+
+        foreach (var provider in providers)
+        {
+            try
+            {
+                if (await provider.IsMovingAwayAsync(client, timeout.Token).WaitAsync(timeout.Token))
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "{Provider} could not tell if {Client} is being moved", provider.GetType().Name,
+                    client.ToString());
+            }
+        }
+
+        return false;
+    }
+
     private async Task<ServerNetworkResult> RequestAsync(ServerNetworkMember server, Func<ServerNetwork, bool> isPossible,
         Func<IServerNetworkProvider, Task<ServerNetworkResult>> request, CancellationToken token)
     {

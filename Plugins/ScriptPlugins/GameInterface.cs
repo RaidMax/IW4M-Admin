@@ -83,6 +83,7 @@ public sealed class GameInterfacePlugin : IPluginV2
         _scriptCommandFactory = scriptCommandFactory;
 
         IManagementEventSubscriptions.ClientStateInitialized += OnClientEnteredMatch;
+        IManagementEventSubscriptions.ClientMoved += OnClientEnteredMatch;
         IGameServerEventSubscriptions.MonitoringStarted += OnServerMonitoringStart;
         IGameServerEventSubscriptions.ServerRemoved += OnServerRemoved;
         IGameEventSubscriptions.MatchStarted += OnMatchStart;
@@ -101,7 +102,7 @@ public sealed class GameInterfacePlugin : IPluginV2
 
     #region Event Handlers
 
-    private Task OnClientEnteredMatch(ClientStateInitializeEvent clientEvent, CancellationToken token)
+    private Task OnClientEnteredMatch(ClientStateEvent clientEvent, CancellationToken token)
     {
         var server = clientEvent.Client.CurrentServer;
         var serverState = _state.GetServerState(server.Id);
@@ -678,6 +679,7 @@ public sealed class GameInterfacePlugin : IPluginV2
     public void Dispose()
     {
         IManagementEventSubscriptions.ClientStateInitialized -= OnClientEnteredMatch;
+        IManagementEventSubscriptions.ClientMoved -= OnClientEnteredMatch;
         IGameServerEventSubscriptions.MonitoringStarted -= OnServerMonitoringStart;
         IGameServerEventSubscriptions.ServerRemoved -= OnServerRemoved;
         IGameEventSubscriptions.MatchStarted -= OnMatchStart;

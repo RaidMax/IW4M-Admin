@@ -3,6 +3,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
@@ -25,63 +26,187 @@ internal sealed class ProxiedPlayers(IW4MServer server, IServerNetworks networks
     // some networks, such as Docker's, give everyone the address of the proxy for good. Those players must get in too
     private static readonly TimeSpan ProxyAddressPatience = TimeSpan.FromSeconds(30);
 
+    // between two servers they are on neither. The next one tells of them as soon as they are connected to it
+    private static readonly TimeSpan ArrivalPatience = TimeSpan.FromSeconds(30);
+
     private readonly ConcurrentDictionary<long, DateTimeOffset> _movedAway = new();
+    private readonly Dictionary<long, (EFClient Client, DateTimeOffset At)> _onTheirWay = [];
+    private readonly Lock _lock = new(); // someone is taken over by one server only, or has disconnected
 
     /// <summary>
-    /// Finds out if someone who is joining was moved here, before anyone hears of the join: whoever does has to know
-    /// if this is a new visit
+    /// Finds out if someone who is joining was moved here from another monitored server, and takes them off that one.
+    /// Null if this is a new visit
     /// </summary>
-    public async Task OnArrivedAsync(EFClient client)
+    public async Task<ClientMove?> TakeOverAsync(EFClient client)
     {
-        client.MoveInfo = client.IsBot ? null : await networks.DetectMoveAsync(client, server.Manager.CancellationToken);
         _movedAway.TryRemove(client.NetworkId, out _);
 
-        if (client.MoveInfo is not { } move)
+        if (client.IsBot)
         {
-            return;
+            return null;
         }
 
-        logger.LogInformation("{Client} was moved here from {Server}", client.ToString(), move.From.Name);
+        var move = await networks.DetectMoveAsync(client, server.Manager.CancellationToken);
+        var members = (move?.Network ?? networks.Find(server))?.Servers ?? [];
 
-        if (move.PreviousClient is not { } previous)
+        if (move is not null)
         {
-            return;
+            // where they were last seen, which can be before the server they came from if they are quick
+            foreach (var member in members.OrderByDescending(member => member.Name == move.From.Name))
+            {
+                if (member.Monitored is IW4MServer other && other != server &&
+                    other.ProxiedPlayers.TryRelease(client) is { } previous)
+                {
+                    logger.LogInformation("{Client} was moved here from {Server}", client.ToString(), member.Name);
+                    return move with { From = member, PreviousClient = previous };
+                }
+            }
         }
 
-        // enough to know that they had been moved there too, or each move would hold on to all before
-        if (previous.MoveInfo is not null)
+        // they connected again while they were expected to arrive somewhere
+        foreach (var other in members.Select(member => member.Monitored).OfType<IW4MServer>())
         {
-            previous.MoveInfo = previous.MoveInfo with { PreviousClient = null };
+            await other.ProxiedPlayers.EndVisitAsync(client.NetworkId);
         }
 
-        // only now, as those who hear of them leaving have to be able to see that they were moved
-        // Never on this server: it would hide someone who is here
-        if (previous.CurrentServer is IW4MServer other && other != server)
+        return null;
+    }
+
+    /// <summary>If someone who is gone from here is on their way to another monitored server</summary>
+    public async Task<bool> IsMovingAwayAsync(EFClient client) =>
+        !client.IsBot && await networks.IsMovingAwayAsync(client, server.Manager.CancellationToken);
+
+    /// <summary>
+    /// Takes someone off this server without ending their visit, as they are about to arrive on another. If they do not,
+    /// they have disconnected after all
+    /// </summary>
+    /// <returns>false if they are not here any more, as they have arrived already</returns>
+    public bool TryAwaitArrival(EFClient client)
+    {
+        var departure = (Client: client, At: timeProvider.GetUtcNow());
+
+        lock (_lock)
         {
-            other.ProxiedPlayers.OnMovedAway(previous);
+            if (!TryRemove(client))
+            {
+                return false;
+            }
+
+            _movedAway[client.NetworkId] = departure.At;
+            _onTheirWay[client.NetworkId] = departure;
+        }
+
+        _ = GiveUpLaterAsync(departure);
+        return true;
+    }
+
+    /// <summary>Takes someone off the list of players</summary>
+    /// <returns>false if they are not on it, as they were taken over by another server</returns>
+    public bool TryRemove(EFClient client)
+    {
+        lock (_lock)
+        {
+            var slot = server.Clients.FindIndex(current => ReferenceEquals(current, client));
+
+            if (slot < 0)
+            {
+                return false;
+            }
+
+            server.Clients[slot] = null;
+            return true;
         }
     }
 
     /// <summary>
-    /// Takes a player off this server who is known to be on another one now. A server that crashed does not tell
-    /// that they left, and they would count on both until it is given up on.
+    /// Hands over someone who has arrived on another server. They can still be on this one: a server that crashed does
+    /// not tell that they left, and others can be late
     /// </summary>
-    private void OnMovedAway(EFClient client)
+    private EFClient? TryRelease(EFClient arrived)
     {
-        _movedAway[client.NetworkId] = timeProvider.GetUtcNow();
-
-        if (!server.GetClientsAsList().Any(current => ReferenceEquals(current, client)))
+        lock (_lock)
         {
-            return;
+            if (_onTheirWay.Remove(arrived.NetworkId, out var departure))
+            {
+                departure.Client.ConnectionTime += timeProvider.GetUtcNow() - departure.At;
+                return departure.Client;
+            }
+
+            var current = server.GetClientsAsList().FirstOrDefault(client =>
+                client.NetworkId == arrived.NetworkId && client.GameName == arrived.GameName && client.State != EFClient.ClientState.Unknown);
+
+            if (current is null || !TryRemove(current))
+            {
+                return null;
+            }
+
+            _movedAway[arrived.NetworkId] = timeProvider.GetUtcNow();
+            return current;
+        }
+    }
+
+    private async Task GiveUpLaterAsync((EFClient Client, DateTimeOffset At) departure)
+    {
+        try
+        {
+            await Task.Delay(ArrivalPatience, timeProvider, server.Manager.CancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // the server ends all visits when it is stopped
         }
 
-        server.Manager.AddEvent(new GameEvent
+        bool isStillAway;
+
+        lock (_lock)
         {
-            Type = GameEvent.EventType.PreDisconnect,
-            Origin = client,
-            Owner = server,
-            Source = GameEvent.EventSource.Status
-        });
+            isStillAway = _onTheirWay.TryGetValue(departure.Client.NetworkId, out var current) && current == departure;
+        }
+
+        if (isStillAway)
+        {
+            logger.LogInformation("{Client} has not arrived anywhere", departure.Client.ToString());
+            await EndVisitAsync(departure.Client.NetworkId);
+        }
+    }
+
+    private async Task EndVisitAsync(long networkId)
+    {
+        (EFClient Client, DateTimeOffset At) departure;
+
+        lock (_lock)
+        {
+            if (!_onTheirWay.Remove(networkId, out departure))
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            departure.Client.ConnectionTime += timeProvider.GetUtcNow() - departure.At;
+            await server.EndVisitAsync(departure.Client);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Could not end the visit of {Client}", departure.Client.ToString());
+        }
+    }
+
+    /// <summary>Nobody waits for arrivals any more</summary>
+    public async Task EndVisitsAsync()
+    {
+        List<long> away;
+
+        lock (_lock)
+        {
+            away = _onTheirWay.Keys.ToList();
+        }
+
+        foreach (var networkId in away)
+        {
+            await EndVisitAsync(networkId);
+        }
     }
 
     /// <summary>

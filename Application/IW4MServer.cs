@@ -7,6 +7,7 @@ using SharedLibraryCore.Dtos;
 using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
+using SharedLibraryCore.RCon;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -1064,12 +1065,40 @@ namespace IW4MAdmin
             return skipLobby.Value == "0";
         }
 
+        private async Task<IStatusResponse> ReadLobbyStatusAsync(CancellationToken token)
+        {
+            var lines = await RemoteConnection.SendQueryAsync(StaticHelpers.QueryType.COMMAND_STATUS, "status", token);
+            var names = new Dictionary<int, string>();
+            var remaining = 0;
+            foreach (var line in lines)
+            {
+                if (remaining == 0)
+                {
+                    var header = Regex.Match(line.Trim(), @"^We are hosting a lobby with (\d{1,3}) members?:$");
+                    if (header.Success)
+                    {
+                        remaining = Math.Min(MaxClients, int.Parse(header.Groups[1].Value));
+                        if (remaining == 0) break;
+                    }
+                    continue;
+                }
+
+                var member = Regex.Match(line.Trim(), @"^(\d{1,3}):\s+(.+)$");
+                if (!member.Success) break;
+                names.TryAdd(int.Parse(member.Groups[1].Value), member.Groups[2].Value);
+                if (--remaining == 0) break;
+            }
+
+            LobbyMembers = names.Values.ToArray();
+            return new StatusResponse { Clients = [] };
+        }
+
         private async Task<IStatusResponse> GetPlayerStatusAsync(CancellationToken token)
         {
             // BOIII omits the player table in the lobby and may report the previous map.
             if (IsInLobby && await IsLobbyAsync(token))
             {
-                return new StatusResponse { Clients = [] };
+                return await ReadLobbyStatusAsync(token);
             }
 
             try
@@ -1084,7 +1113,7 @@ namespace IW4MAdmin
                 }
 
                 IsInLobby = true;
-                return new StatusResponse { Clients = [] };
+                return await ReadLobbyStatusAsync(token);
             }
         }
 
@@ -1114,6 +1143,7 @@ namespace IW4MAdmin
 
             CurrentMap = foundMap;
             IsInLobby = false;
+            LobbyMembers = [];
             
             using(LogContext.PushProperty("Server", Id))
             {

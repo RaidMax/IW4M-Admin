@@ -14,6 +14,7 @@ namespace SharedLibraryCore.Dtos
         public string Map { get; set; }
         public string GameType { get; set; }
         public int ClientCount { get; set; }
+        public bool IsInLobby { get; set; }
         public int MaxClients { get; set; }
         public int PrivateClientSlots { get; set; }
         public List<ChatInfo> ChatHistory { get; set; }

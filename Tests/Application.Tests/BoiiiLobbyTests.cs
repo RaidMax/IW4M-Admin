@@ -65,6 +65,7 @@ public class BoiiiLobbyTests : IClassFixture<BoiiiLobbyParsers>, IDisposable
     private string _running = "0";
     private string _mode = "arena";
     private string _skipLobby = "0";
+    private string[] _lobbyStatus = ["Map: mp_old", "Server is not running."];
 
     public BoiiiLobbyTests(BoiiiLobbyParsers parsers)
     {
@@ -104,7 +105,7 @@ public class BoiiiLobbyTests : IClassFixture<BoiiiLobbyParsers>, IDisposable
         _queries.Add(query);
         if (query == "status")
         {
-            return _running == "0" ? ["Map: mp_old", "Server is not running."]
+            return _running == "0" ? _lobbyStatus
                 : ["Map: mp_live", "num score ping xuid name address qport"];
         }
 
@@ -187,6 +188,40 @@ public class BoiiiLobbyTests : IClassFixture<BoiiiLobbyParsers>, IDisposable
             Assert.Equal(running == "0" ? "Lobby" : "mp_live", _server.MapDisplayName);
             Assert.Equal("mp_live", _server.CurrentMap.Name);
         }
+    }
+
+    [Fact]
+    public async Task LobbyRosterIsDisplayOnlyAndRefreshesBetweenPolls()
+    {
+        _config.RConParserVersion = _config.EventParserVersion = Boiii;
+        await _server.Initialize();
+        _lobbyStatus = ["Map: mp_apartments", "Gametype: sd", "---------- Lobby Info ----------",
+            "We are hosting a lobby with 1 members:", "     0: Player One ", "---------- Server ----------",
+            "Server is not running."];
+        Assert.True(await _server.ProcessUpdatesAsync(_stop.Token));
+        Assert.Equal(["Player One"], _server.LobbyMembers);
+        Assert.Equal(1, _server.DisplayClientCount);
+        Assert.Empty(_server.GetClientsAsList());
+        Assert.Empty(_server.CurrentMap.Name);
+        _lobbyStatus = ["We are hosting a lobby with 2 members:", " 0: A:B", " 4: ^5Two", "5: extra"];
+        Assert.True(await _server.ProcessUpdatesAsync(_stop.Token));
+        Assert.Equal(["A:B", "^5Two"], _server.LobbyMembers);
+        _lobbyStatus = ["We are hosting a lobby with 0 members:", " 0: old"];
+        Assert.True(await _server.ProcessUpdatesAsync(_stop.Token));
+        Assert.Empty(_server.LobbyMembers);
+        _lobbyStatus = ["We are hosting a lobby with 1 member:", " 0: New"];
+        Assert.True(await _server.ProcessUpdatesAsync(_stop.Token));
+        Assert.Equal(["New"], _server.LobbyMembers);
+        _running = "1";
+        Assert.True(await _server.ProcessUpdatesAsync(_stop.Token));
+        Assert.False(_server.IsInLobby);
+        Assert.Empty(_server.LobbyMembers);
+        _running = "0";
+        Assert.True(await _server.ProcessUpdatesAsync(_stop.Token));
+        Assert.Equal(["New"], _server.LobbyMembers);
+        _lobbyStatus = ["Map: mp_old", "0: unrelated", "Server is not running."];
+        Assert.True(await _server.ProcessUpdatesAsync(_stop.Token));
+        Assert.Empty(_server.LobbyMembers);
     }
 
     [Fact]

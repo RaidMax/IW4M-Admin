@@ -1,9 +1,12 @@
 ﻿using SharedLibraryCore;
+using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Plugins;
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text.Json;
+using static SharedLibraryCore.Server;
 
 namespace IW4MAdmin.Application.Migration
 {
@@ -62,6 +65,42 @@ namespace IW4MAdmin.Application.Migration
 
             config.RConParserVersion = "Plutonium T6 Parser (2024)";
             config.EventParserVersion = "Plutonium T6 Parser (2024)";
+        }
+
+        /// <summary>
+        /// The games of each game interface command were saved when it was first used, which would keep it from the games it
+        /// has been added to since. Clears those lists once, when updating from a version that had only the commands below.
+        /// A list that the owner has changed stays
+        /// </summary>
+        public static void ClearGameInterfaceGames20261229(CommandConfiguration config)
+        {
+            // came with the version that supports the other games
+            if (config is null || config.Commands.ContainsKey("HealCommand"))
+            {
+                return;
+            }
+
+            string[] commands =
+            [
+                "GiveWeaponCommand", "TakeWeaponsCommand", "SwitchTeamCommand", "LockControlsCommand", "NoClipCommand",
+                "HideCommand", "AlertCommand", "GotoPlayerCommand", "PlayerToMeCommand", "GotoCommand",
+                "KillPlayerCommand", "SetSpectatorCommand"
+            ];
+
+            Game[][] formerGames =
+            [
+                [Game.IW4, Game.IW5], [Game.IW4, Game.IW5, Game.T5, Game.T6],
+                [Game.IW4, Game.IW5, Game.T4, Game.T5, Game.T6]
+            ];
+
+            foreach (var name in commands)
+            {
+                if (config.Commands.TryGetValue(name, out var command) &&
+                    formerGames.Any(games => games.ToHashSet().SetEquals(command.SupportedGames ?? [])))
+                {
+                    command.SupportedGames = [];
+                }
+            }
         }
 
         /// <summary>

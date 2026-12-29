@@ -61,35 +61,119 @@ public class GameInterfaceTests
         Assert.All(commands, command => Assert.Equal(Permission.Owner, command.Permission));
     }
 
+    private static readonly Server.Game[] Former = [Server.Game.T6, Server.Game.IW4, Server.Game.IW5, Server.Game.T4, Server.Game.T5];
+
+    private static CommandConfiguration Saved(params (string Command, Server.Game[] Games)[] commands)
+    {
+        var settings = new CommandConfiguration();
+        foreach (var (command, games) in commands) settings.Commands[command] = new() { Name = "x", Alias = "y", MinimumPermission = Permission.Moderator, SupportedGames = games };
+        return settings;
+    }
+
+    private static void Migrate(CommandConfiguration? settings) => typeof(CsPluginCompiler).Assembly.GetType("IW4MAdmin.Application.Migration.ConfigurationMigration")!
+        .GetMethod("ClearGameInterfaceGames20261229")!.Invoke(null, [settings]);
+
     [Fact]
     public async Task Games_saved_by_an_earlier_version_do_not_keep_the_new_ones_out()
     {
-        CommandProperties Saved(params Server.Game[] games) => new() { Name = "x", Alias = "y", MinimumPermission = Permission.Moderator, SupportedGames = games };
-        var settings = new CommandConfiguration();
-        settings.Commands["NoClipCommand"] = Saved(Server.Game.IW4, Server.Game.IW5);
-        settings.Commands["KillPlayerCommand"] = Saved(Server.Game.T6, Server.Game.IW4, Server.Game.IW5, Server.Game.T4, Server.Game.T5);
-        settings.Commands["HideCommand"] = Saved(Server.Game.T6); // which the owner chose
+        // the owner chose those of the last two
+        var settings = Saved(("NoClipCommand", [Server.Game.IW4, Server.Game.IW5]), ("KillPlayerCommand", Former), ("HideCommand", [Server.Game.T6]), ("KickCommand", Former));
+        Migrate(settings);
         var commands = (await CommandsAsync(settings)).ToDictionary(command => command.GetType().Name);
         Assert.Contains(Server.Game.T7, commands["NoClipCommand"].SupportedGames);
         Assert.Contains(Server.Game.IW2, commands["KillPlayerCommand"].SupportedGames);
         Assert.Equal([Server.Game.T6], commands["HideCommand"].SupportedGames);
+        Assert.Equal(Former, settings.Commands["KickCommand"].SupportedGames);
         Assert.Equal(("x", Permission.Moderator), (commands["NoClipCommand"].Name, commands["NoClipCommand"].Permission));
     }
 
     [Fact]
-    public async Task Headers_can_have_the_signs_that_separate_them()
+    public void The_saved_games_are_only_cleared_once()
     {
-        var parse = (await Compiled.Value).GetType("GameInterfacePlugin")!.GetMethod("ParseHeaders", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var headers = ((IEnumerable)parse.Invoke(null, ["Authorization:Basic a:b, c,Referer:https://example.com/x,X-Empty:,"])!).Cast<(string, string)>();
-        Assert.Equal([("Authorization", "Basic a:b, c"), ("Referer", "https://example.com/x"), ("X-Empty", "")], headers);
+        var settings = Saved(("NoClipCommand", Former), ("HealCommand", []));
+        Migrate(settings);
+        Assert.Equal(Former, settings.Commands["NoClipCommand"].SupportedGames);
+        Migrate(null);
     }
 
     [Fact]
-    public async Task Each_server_has_its_own_way_to_exchange_data()
+    public async Task Without_a_name_a_command_is_for_whoever_uses_it_or_needs_one()
+    {
+        var commands = (await CommandsAsync()).ToDictionary(command => command.Name);
+        Assert.All(["heal", "god", "ammo", "where", "return"], name => Assert.Equal((true, true, 0), (commands[name].RequiresTarget, commands[name].TargetsSelfByDefault, commands[name].RequiredArgumentCount)));
+        Assert.Equal((true, false, 1), (commands["kill"].RequiresTarget, commands["kill"].TargetsSelfByDefault, commands["kill"].RequiredArgumentCount));
+    }
+
+    [Fact]
+    public async Task Texts_are_english_until_there_is_a_translation()
+    {
+        var kill = (await CommandsAsync()).Single(command => command.Name == "kill");
+        Assert.Equal(("kill a player", "player"), (kill.Description, kill.Arguments[0].Name));
+    }
+
+    [Fact]
+    public async Task Headers_are_split_at_commas_and_the_first_colon()
+    {
+        var parse = (await Compiled.Value).GetType("GameInterfacePlugin")!.GetMethod("ParseHeaders", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var headers = ((IEnumerable)parse.Invoke(null, ["Authorization:Bearer abc=,Referer:https://example.com/x,X-Empty:,"])!).Cast<(string, string)>();
+        Assert.Equal([("Authorization", "Bearer abc="), ("Referer", "https://example.com/x"), ("X-Empty", "")], headers);
+    }
+
+    [Fact]
+    public async Task A_file_holds_one_message_and_what_the_game_says_goes_first()
+    {
+        var folder = Directory.CreateTempSubdirectory(); var (inFile, outFile) = (Path.Combine(folder.FullName, "in"), Path.Combine(folder.FullName, "out"));
+        var settings = new Dictionary<string, string> { ["mode"] = "file", ["directory"] = $"'{folder.FullName}'", ["inLocation"] = "in", ["outLocation"] = "out" };
+        dynamic bus = (await Compiled.Value).GetType("FileBus")!.GetMethod("TryCreate")!.Invoke(null, [settings])!;
+        await File.WriteAllTextAsync(inFile, "from the game");
+        bus.Pending.Enqueue("a \"quote\""); bus.Pending.Enqueue("second");
+        Assert.Equal(["from the game"], (IEnumerable<string>)await bus.ReceiveAsync(default(CancellationToken)));
+        await bus.SendPendingAsync(default(CancellationToken));
+        Assert.Equal(("", false), (await File.ReadAllTextAsync(inFile), File.Exists(outFile)));
+        Assert.Empty((IEnumerable<string>)await bus.ReceiveAsync(default(CancellationToken)));
+        await bus.SendPendingAsync(default(CancellationToken));
+        Assert.Equal("a \"quote\"", await File.ReadAllTextAsync(outFile));
+        folder.Delete(true);
+    }
+
+    public class FakeMessages : DispatchProxy
+    {
+        public Action<string, string>? Heard;
+        public readonly List<string> Sent = [];
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            switch (method!.Name)
+            {
+                case "add_ScriptMessageReceived": Heard += (Action<string, string>)args![0]!; return null;
+                case "remove_ScriptMessageReceived": Heard -= (Action<string, string>)args![0]!; return null;
+                case "SendScriptMessageAsync": Sent.Add($"{args![0]} {args[1]}"); return Task.CompletedTask;
+                default: return null;
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Each_server_uses_the_bus_that_its_scripts_do()
     {
         var plugin = await Compiled.Value;
-        Assert.Null(plugin.GetType("GameInterfaceState")!.GetProperty("BusMode"));
-        Assert.NotNull(plugin.GetType("ServerState")!.GetProperty("BusMode"));
+        var connection = DispatchProxy.Create<IScriptMessageConnection, FakeMessages>(); var messages = (FakeMessages)connection;
+        dynamic State(IGameServerConnection? by) { var server = TestNetwork.Server("alpha", 1, (GroupTests.FakeManager)(object)DispatchProxy.Create<IManager, GroupTests.FakeManager>()); typeof(Server).GetProperty(nameof(Server.Connection))!.SetValue(server, by); return Activator.CreateInstance(plugin.GetType("ServerState")!, server)!; }
+        string Bus(dynamic state) => ((object)state.Bus).GetType().Name;
+
+        var plain = State(null); Assert.Equal("DvarBus", Bus(plain));
+        plain.Send("first", false); plain.Send("first", true); plain.Send("second", false);
+        plain.ChooseBus(new Dictionary<string, string> { ["mode"] = "file", ["directory"] = "d", ["inLocation"] = "i", ["outLocation"] = "o" });
+        Assert.Equal("FileBus", Bus(plain)); Assert.Equal(["first", "second"], (IEnumerable<string>)plain.Bus.Pending);
+        plain.ChooseBus(null); Assert.Equal("DvarBus", Bus(plain));
+
+        var linked = State(connection); Assert.Equal("DvarBus", Bus(linked));
+        linked.Send("waits", false); messages.Heard!("other", "x"); Assert.Equal("DvarBus", Bus(linked));
+        messages.Heard!("iw4madmin", "hello"); Assert.Equal("MessageBus", Bus(linked));
+        linked.ChooseBus(new Dictionary<string, string> { ["mode"] = "rcon" }); Assert.Equal("MessageBus", Bus(linked));
+        Assert.Equal(["hello"], (IEnumerable<string>)await linked.Bus.ReceiveAsync(default(CancellationToken)));
+        await linked.Bus.SendPendingAsync(default(CancellationToken)); Assert.Equal(["iw4madmin waits"], messages.Sent);
+        linked.Dispose(); Assert.Null(messages.Heard);
     }
 
     [Fact]

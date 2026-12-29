@@ -149,9 +149,20 @@ namespace IW4MAdmin
             client.CurrentServer = this;
             client.State = ClientState.Connecting;
 
-            Clients[client.ClientNumber] = client;
+            if (!ProxiedPlayers.TryReplace(clientFromLog, client))
+            {
+                return client;
+            }
 
-            if (await ProxiedPlayers.TakeOverAsync(client) is { } move)
+            var (isHere, move) = await ProxiedPlayers.TakeOverAsync(client);
+
+            if (!isHere)
+            {
+                ServerLogger.LogInformation("{Client} left before they had joined", client.ToString());
+                return client;
+            }
+
+            if (move is not null)
             {
                 await OnClientMoved(client, move);
                 return client;
@@ -187,15 +198,7 @@ namespace IW4MAdmin
         private async Task OnClientMoved(EFClient client, ClientMove move)
         {
             var previous = move.PreviousClient;
-            client.ContinueFrom(previous);
             await previous.OnMovedAway();
-
-            Manager.QueueEvent(new ClientMoveEvent
-            {
-                Client = client,
-                Source = this,
-                Move = move
-            });
 
             try
             {
@@ -223,6 +226,11 @@ namespace IW4MAdmin
         /// </summary>
         private async Task JoinClient(EFClient client, ClientMove move = null)
         {
+            if (client.State == ClientState.Unknown)
+            {
+                return; // they left already
+            }
+
             ChatHistory.Add(new ChatInfo
             {
                 ClientId = client.ClientId,
@@ -241,8 +249,16 @@ namespace IW4MAdmin
                 client.Tag = clientTag.Value;
             }
 
-            await client.OnJoin(client.IPAddress, _appConfig.EnableImplicitAccountLinking);
-            client.State = ClientState.Connected;
+            // checked by their id alone, as on the server they came from. Nothing would do that later
+            await (client.HasJoinedWithoutAddress && client.IPAddress is null
+                ? client.OnJoinWithoutAddress(_appConfig.EnableImplicitAccountLinking)
+                : client.OnJoin(client.IPAddress, _appConfig.EnableImplicitAccountLinking));
+
+            // unless they left meanwhile
+            if (client.State != ClientState.Unknown)
+            {
+                client.State = ClientState.Connected;
+            }
         }
 
         private async Task RememberDeparture(EFClient client)
@@ -626,7 +642,7 @@ namespace IW4MAdmin
                     {
                         ServerLogger.LogDebug("Begin PreConnect for {origin}", E.Origin.ToString());
                         // we can go ahead and put them in so that they don't get re added
-                        Clients[E.Origin.ClientNumber] = E.Origin;
+                        ProxiedPlayers.Expect(E.Origin);
                         try
                         {
                             E.Origin.GameName = (Reference.Game)GameName;
@@ -638,7 +654,12 @@ namespace IW4MAdmin
                         {
                             Console.WriteLine($"{loc["SERVER_ERROR_ADDPLAYER"]} {E.Origin}");
                             ServerLogger.LogError(ex, "Could not add player {player}", E.Origin.ToString());
-                            Clients[E.Origin.ClientNumber] = null;
+
+                            if (Clients[E.Origin.ClientNumber] is { } failed)
+                            {
+                                ProxiedPlayers.TryRemove(failed);
+                            }
+
                             return false;
                         }
 
@@ -1387,7 +1408,7 @@ namespace IW4MAdmin
         
         private async Task ShutdownInternal()
         {
-            foreach (var client in ProxiedPlayers.ForgetAll().Concat(GetClientsAsList()))
+            foreach (var client in GetClientsAsList())
             {
                 await client.OnDisconnect();
 

@@ -93,7 +93,8 @@ public class Plugin : IPluginV2
                 return true;
             }
 
-            if (!_loginStates.AuthorizedClients[gameEvent.Origin.ClientId])
+            // whoever is not known to have logged in has not. An exception here would let them through
+            if (!_loginStates.AuthorizedClients.TryGetValue(gameEvent.Origin.ClientId, out var hasLoggedIn) || !hasLoggedIn)
             {
                 return false;
             }

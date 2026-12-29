@@ -270,28 +270,149 @@ public class MoveTests : IAsyncLifetime
         Assert.Equal(["Dispose", "Initialize", "Authorize"], Heard.Where(item => !item.StartsWith("V1")));
     }
 
-    [Fact]
-    public async Task Stopping_ends_visits_of_those_on_the_way()
-    {
-        await OnAlpha();
-        (_network.From, _network.To) = ("alpha", "bravo");
-        await Leave(_alpha, 3);
-        await (Task)typeof(IW4MAdmin.IW4MServer).GetMethod("ShutdownInternal", Hidden)!.Invoke(_alpha, [])!;
-        Assert.Equal(["Dispose", "MonitorStop", "V1 Disconnect"], Heard);
-    }
-
-    /// <summary>A server that waits for its next status is not asked to end anything when IW4MAdmin stops</summary>
-    [Fact]
-    public async Task Nobody_is_waited_for_once_everything_stops()
+    /// <summary>They are saved by then, as the process ends next. One who is waited for no more is ended only once</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Whoever_is_on_the_way_is_saved_when_everything_stops_or_the_server_is_removed(bool isRemoved)
     {
         await OnAlpha();
         (_network.From, _network.To) = ("alpha", "bravo");
         await Leave(_alpha, 3);
         Assert.Empty(Heard);
-        await Fakes.Stopping.CancelAsync();
-        for (var i = 0; i < 100 && Heard.Count < 2; i++) await Task.Delay(20);
-        await (Task)typeof(IW4MAdmin.IW4MServer).GetMethod("ShutdownInternal", Hidden)!.Invoke(_alpha, [])!;
-        Assert.Equal(["Dispose", "MonitorStop", "V1 Disconnect"], Heard);
+
+        await StopMonitoring(_alpha, isRemoved);
+        Assert.Equal(["Dispose", "V1 Disconnect"], Heard);
+        Assert.InRange((await Saved()).TotalConnectionTime, 1560, 1605);
+        await _time.PassAsync(TimeSpan.FromMinutes(1));
+        Assert.Equal(["Dispose", "V1 Disconnect"], Heard);
+    }
+
+    [Fact]
+    public async Task Nobody_is_waited_for_by_a_server_that_has_stopped()
+    {
+        await OnAlpha();
+        (_network.From, _network.To) = ("alpha", "bravo");
+        await StopMonitoring(_alpha, false);
+        await Leave(_alpha, 3);
+        Assert.Equal(["Dispose", "V1 Disconnect"], Heard);
+    }
+
+    /// <summary>The end of the loop that asks a server for its status</summary>
+    private async Task StopMonitoring(Server server, bool isRemoved)
+    {
+        var manager = (IW4MAdmin.Application.ApplicationManager)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(IW4MAdmin.Application.ApplicationManager));
+        var (stopped, removed) = (new CancellationTokenSource(), new CancellationTokenSource());
+        await (isRemoved ? removed : stopped).CancelAsync();
+        Set("_isRunningTokenSource", stopped);
+        Set("_serverCancellationTokens", new System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> { [server.Id] = removed });
+        await (Task)typeof(IW4MAdmin.Application.ApplicationManager).GetMethod("ProcessUpdateHandler", Hidden)!.Invoke(manager, [server, 0])!;
+
+        void Set(string field, object value) => typeof(IW4MAdmin.Application.ApplicationManager).GetField(field, Hidden)!.SetValue(manager, value);
+    }
+
+    /// <summary>Nothing would check them later, as they are known to have no address</summary>
+    [Fact]
+    public async Task A_ban_holds_after_a_move_of_someone_without_an_address()
+    {
+        var before = await Arrive(_alpha, 3);
+        await before.OnJoinWithoutAddress(false);
+        before.State = EFClient.ClientState.Connected;
+        Assert.True(before is { HasJoinedWithoutAddress: true, IPAddress: null, IsAuthorized: true });
+        Forget();
+        (_network.From, _network.To) = ("alpha", "bravo");
+        var allowed = await Arrive(_bravo, 5);
+        Assert.Equal(["Move"], Heard); // and is not announced again
+        Assert.DoesNotContain(Fakes.GameEvents, item => item.Type == GameEvent.EventType.Kick);
+
+        await using (var context = _contexts.CreateContext())
+        {
+            context.Penalties.Add(new EFPenalty
+            {
+                Type = EFPenalty.PenaltyType.TempBan, OffenderId = before.ClientId, PunisherId = before.ClientId, LinkId = before.AliasLinkId,
+                Offense = "cheating", When = DateTime.UtcNow, Expires = DateTime.UtcNow.AddHours(1), Active = true
+            });
+            await context.SaveChangesAsync();
+        }
+
+        (_network.From, _network.To) = ("bravo", "alpha");
+        var after = await Arrive(_alpha, 1);
+        Assert.NotSame(allowed, after);
+        Assert.Contains(Fakes.GameEvents, item => item.Type == GameEvent.EventType.Kick && item.Target == after);
+    }
+
+    [Fact]
+    public async Task Whoever_leaves_before_the_move_is_dealt_with_was_never_there()
+    {
+        var before = await OnAlpha();
+        (_network.From, _network.To) = ("alpha", "bravo");
+        await Leave(_alpha, 3);
+        var asked = _network.Pause();
+        var arrival = Arrive(_bravo, 5);
+        (_network.From, _network.To) = ("", "");
+        await Leave(_bravo, 5);
+        Assert.Empty(Heard);
+        asked.SetResult(("alpha", "bravo"));
+        await arrival;
+
+        Assert.Empty(_bravo.GetClientsAsList());
+        Assert.Empty(Heard);
+        await _time.PassAsync(TimeSpan.FromSeconds(31));
+        await Until(() => Heard.Count == 2);
+        Assert.Equal(["Dispose", "V1 Disconnect"], Heard);
+        Assert.Same(before, Fakes.Events.OfType<ClientStateDisposeEvent>().Single().Client);
+    }
+
+    [Fact]
+    public async Task Whoever_goes_on_before_the_move_is_dealt_with_comes_from_where_they_were_known()
+    {
+        var before = await OnAlpha();
+        before.Warnings = 2;
+        var charlie = Monitored("charlie", 4);
+        _network.Members = [_alpha, _bravo, charlie];
+        (_network.From, _network.To) = ("alpha", "bravo");
+        var asked = _network.Pause();
+        var arrival = Arrive(_bravo, 5);
+        (_network.From, _network.To) = ("bravo", "charlie");
+        var after = await Arrive(charlie, 0);
+        asked.SetResult(("alpha", "bravo"));
+        await arrival;
+
+        Assert.Equal(["Move"], Heard);
+        var move = Fakes.Events.OfType<ClientMoveEvent>().Single();
+        Assert.Equal((before, after, "alpha", "charlie"), (move.Move.PreviousClient, move.Client, move.Move.From.Name, move.Move.To.Name));
+        Assert.Equal((Address, 2, true), (after.IPAddress, after.Warnings, after.IsAuthorized));
+        Assert.Empty(_alpha.GetClientsAsList());
+        Assert.Empty(_bravo.GetClientsAsList());
+        Assert.Same(after, Assert.Single(charlie.GetClientsAsList()));
+    }
+
+    /// <summary>The same for someone who is no move, and leaves while the network is asked</summary>
+    [Fact]
+    public async Task Whoever_leaves_before_they_are_welcomed_was_never_there()
+    {
+        var asked = _network.Pause();
+        var arrival = Arrive(_alpha, 3, Address);
+        await Leave(_alpha, 3);
+        asked.SetResult(("", ""));
+        await arrival;
+        Assert.Empty(Heard);
+        Assert.Empty(_alpha.GetClientsAsList());
+    }
+
+    /// <summary>Plugins that go by the player would lose what they have of the new visit otherwise</summary>
+    [Fact]
+    public async Task Whoever_joins_a_server_outside_the_network_on_the_way_has_ended_the_old_visit_first()
+    {
+        await OnAlpha();
+        var outside = Monitored("outside", 4);
+        Fakes.Servers = [_alpha, _bravo, outside];
+        (_network.From, _network.To) = ("alpha", "bravo");
+        await Leave(_alpha, 3);
+        (_network.From, _network.To) = ("", "");
+        await Arrive(outside, 5, Address);
+        await _time.PassAsync(TimeSpan.FromMinutes(1));
+        Assert.Equal(["Dispose", "Initialize", "Authorize"], Heard.Where(item => !item.StartsWith("V1")));
     }
 
     /// <summary>Their address is known only after the move, so that is when everyone hears that they may be here</summary>
@@ -462,6 +583,10 @@ public class MoveTests : IAsyncLifetime
         public Server[] Members { get; set; } = [];
         public string From { get; set; } = "";
         public string To { get; set; } = "";
+        private TaskCompletionSource<(string From, string To)>? _paused;
+
+        /// <summary>Lets the next question about a move wait for its answer</summary>
+        public TaskCompletionSource<(string From, string To)> Pause() => _paused = new TaskCompletionSource<(string, string)>();
 
         private ServerNetwork Exported => new()
         {
@@ -471,12 +596,15 @@ public class MoveTests : IAsyncLifetime
         public IReadOnlyList<ServerNetwork> GetNetworks() => [Exported];
         public ServerNetworkMember? Locate(EFClient client) => null;
 
-        public Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token)
+        public async Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token)
         {
+            var paused = _paused;
+            _paused = null;
+            var (cameFrom, wentTo) = paused is null ? (From, To) : await paused.Task;
             var network = Exported;
-            var from = network.Servers.FirstOrDefault(server => server.Name == From);
-            var to = network.Servers.First(server => server.Monitored == client.CurrentServer);
-            return Task.FromResult(from is null || To != to.Name ? null : new ClientMove { Network = network, From = from, To = to });
+            var from = network.Servers.FirstOrDefault(server => server.Name == cameFrom);
+            var to = network.Servers.FirstOrDefault(server => server.Monitored == client.CurrentServer);
+            return from is null || to is null || wentTo != to.Name ? null : new ClientMove { Network = network, From = from, To = to };
         }
 
         public Task<bool> IsMovingAwayAsync(EFClient client, CancellationToken token) =>

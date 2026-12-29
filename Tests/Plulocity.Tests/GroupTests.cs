@@ -686,6 +686,25 @@ public class GroupTests : IDisposable
     private static async Task Process(Server server, GameEvent gameEvent) => await (Task<bool>)typeof(IW4MAdmin.IW4MServer)
         .GetMethod("ProcessEvent", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(server, [gameEvent])!;
 
+    /// <summary>An exception would let the command through</summary>
+    [Fact]
+    public async Task Whoever_is_not_known_to_have_logged_in_runs_no_commands()
+    {
+        IManagementEventSubscriptions.ClearEventInvocations(); // those of other tests
+        var states = new LoginStates();
+        _ = new IW4MAdmin.Plugins.Login.Plugin(new LoginConfiguration { RequirePrivilegedClientLogin = true }, states);
+        await IManagementEventSubscriptions.InvokeLoadAsync(_manager, default);
+        var mayRun = Assert.Single(((FakeManager)(object)_manager).Interceptors);
+        var admin = Player(_servers[0]);
+        admin.Level = EFClient.Permission.Administrator;
+        var command = new GameEvent { Type = GameEvent.EventType.Command, Origin = admin, Extra = "a command" };
+        Assert.False(mayRun(command));
+        states.AuthorizedClients[7] = false;
+        Assert.False(mayRun(command));
+        states.AuthorizedClients[7] = true;
+        Assert.True(mayRun(command));
+    }
+
     // ---- play time ----
 
     /// <summary>The next server is joined, and the client read, before the one they left has saved their time.</summary>
@@ -1098,7 +1117,7 @@ public class GroupTests : IDisposable
         public IList<IManagerCommand> Usable { get; set; } = [];
         public ClientService? Clients { get; set; }
         public PenaltyService? Penalties { get; set; }
-        public CancellationTokenSource Stopping { get; } = new();
+        public List<Func<GameEvent, bool>> Interceptors { get; } = [];
         public List<object> Events { get; } = [];
         private readonly IConfigurationHandler<ApplicationConfiguration> _settings = Create<IConfigurationHandler<ApplicationConfiguration>, Settings>();
         public AlertList Alerts { get; }
@@ -1118,7 +1137,7 @@ public class GroupTests : IDisposable
             "AddServerAsync" => Add((ServerConfiguration)args![0]!),
             "RemoveServerAsync" => Remove((string)args![0]!),
             "GetPenaltyService" => Penalties,
-            "get_CancellationToken" => Stopping.Token,
+            "get_CommandInterceptors" => Interceptors,
             "GetApplicationSettings" => _settings,
             "QueueEvent" => Keep(args![0]!),
             "AddEvent" => KeepGame((GameEvent)args![0]!),

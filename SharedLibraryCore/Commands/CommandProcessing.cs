@@ -78,12 +78,17 @@ namespace SharedLibraryCore.Commands
 
             if (matchedCommand.RequiresTarget)
             {
-                if (args.Length == 0 && matchedCommand.TargetsSelfByDefault)
+                // the player is not one of the required arguments then
+                var requiresMoreThanPlayer = matchedCommand.RequiredArgumentCount > (matchedCommand.TargetsSelfByDefault ? 0 : 1);
+
+                var isForSelf = matchedCommand.TargetsSelfByDefault && args.Length == matchedCommand.RequiredArgumentCount;
+
+                if (isForSelf)
                 {
                     gameEvent.Target = gameEvent.Origin;
                 }
 
-                if (args.Length > 0)
+                if (!isForSelf && args.Length > 0)
                 {
                     if (!int.TryParse(args[0], out var cNum))
                     {
@@ -136,7 +141,7 @@ namespace SharedLibraryCore.Commands
                         var reg = new Regex($"(\"{escapedName}\")|({escapedName})", RegexOptions.IgnoreCase);
                         gameEvent.Data = reg.Replace(gameEvent.Data, "", 1).Trim();
 
-                        if (gameEvent.Data.Length == 0 && matchedCommand.RequiredArgumentCount > 1)
+                        if (gameEvent.Data.Length == 0 && requiresMoreThanPlayer)
                         {
                             gameEvent.Origin.Tell(loc["COMMAND_MISSINGARGS"]);
                             gameEvent.Origin.Tell(matchedCommand.Syntax);

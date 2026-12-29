@@ -110,7 +110,8 @@ namespace SharedLibraryCore
         public bool RequiresTarget { get; protected set; }
 
         /// <summary>
-        ///     Indicates that the target is whoever uses the command if they name nobody. Only if a target is required
+        ///     Indicates that the target is whoever uses the command if they give nothing but the required arguments. For that
+        ///     <see cref="RequiresTarget" /> is set, and the argument for the player is not required
         /// </summary>
         public bool TargetsSelfByDefault { get; protected set; }
 

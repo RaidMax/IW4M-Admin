@@ -2120,6 +2120,31 @@ commands_TellBoth( event, toOrigin, toTarget )
     }
 }
 
+// Whoever uses it is told whose it is, if that is somebody else
+commands_TellToggled( event, name, isOn )
+{
+    message = name + " is " + commands_OnOff( isOn );
+
+    if ( IsDefined( event.origin ) && self == event.origin )
+    {
+        base_Reply( event, message );
+        return;
+    }
+
+    self commands_TellBoth( event, message + "^7 for " + commands_NameOf( self ), message );
+}
+
+// The player who was named, or else whoever used it. Versions of IW4MAdmin before 3.0 never name one here
+commands_GetNamedOrSelf( event )
+{
+    if ( IsDefined( event.target ) )
+    {
+        return event.target;
+    }
+
+    return self;
+}
+
 commands_CheckAlive( event )
 {
     if ( IsPlayer( self ) && IsAlive( self ) )
@@ -2210,10 +2235,16 @@ commands_GodImpl( event, data )
     state = self commands_StateOf();
     state.isGod = !state.isGod;
     self commands_UpdateInvulnerable();
-    self commands_TellBoth( event, "God mode for " + commands_NameOf( self ) + "^7 is " + commands_OnOff( state.isGod ), "God mode is " + commands_OnOff( state.isGod ) );
+    self commands_TellToggled( event, "God mode", state.isGod );
 }
 
 commands_HideImpl( event, data )
+{
+    player = self commands_GetNamedOrSelf( event );
+    player commands_ToggleHidden( event );
+}
+
+commands_ToggleHidden( event )
 {
     if ( !self commands_CheckAlive( event ) )
     {
@@ -2222,10 +2253,16 @@ commands_HideImpl( event, data )
 
     state = self commands_StateOf();
     self commands_ApplyHidden( !state.isHidden );
-    self commands_TellBoth( event, "Hide is " + commands_OnOff( state.isHidden ) );
+    self commands_TellToggled( event, "Hide", state.isHidden );
 }
 
 commands_NoClipImpl( event, data )
+{
+    player = self commands_GetNamedOrSelf( event );
+    player commands_ToggleNoClip( event );
+}
+
+commands_ToggleNoClip( event )
 {
     if ( !self commands_CheckAlive( event ) )
     {
@@ -2234,7 +2271,7 @@ commands_NoClipImpl( event, data )
 
     state = self commands_StateOf();
     self commands_ApplyNoClip( !state.isNoClipped );
-    self commands_TellBoth( event, "NoClip is " + commands_OnOff( state.isNoClipped ) );
+    self commands_TellToggled( event, "NoClip", state.isNoClipped );
 }
 
 commands_LockControlsImpl( event, data )

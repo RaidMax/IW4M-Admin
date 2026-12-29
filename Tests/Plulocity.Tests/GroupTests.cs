@@ -1189,6 +1189,7 @@ public class GroupTests : IDisposable
         public List<Server> Servers { get; set; } = [];
         public List<IRConParser> Parsers { get; set; } = [];
         public List<EFClient> Active { get; } = [];
+        public IList<IManagerCommand> Usable { get; set; } = [];
         public ClientService? Clients { get; set; }
         public PenaltyService? Penalties { get; set; }
         public List<object> Events { get; } = [];
@@ -1203,6 +1204,7 @@ public class GroupTests : IDisposable
             "GetServers" or "get_Servers" => Servers.ToList(),
             "get_AdditionalRConParsers" => Parsers,
             "get_AlertManager" => _alerts,
+            "get_Commands" => Usable,
             "GetActiveClients" => Active.ToList(),
             "GetClientService" => Clients,
             "GenerateDynamicRConParser" => Named((string)args![0]!),

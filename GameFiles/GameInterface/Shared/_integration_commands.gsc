@@ -343,6 +343,31 @@ TellBoth( event, toOrigin, toTarget )
     }
 }
 
+// Whoever uses it is told whose it is, if that is somebody else
+TellToggled( event, name, isOn )
+{
+    message = name + " is " + OnOff( isOn );
+
+    if ( IsDefined( event.origin ) && self == event.origin )
+    {
+        scripts\_integration_base::Reply( event, message );
+        return;
+    }
+
+    self TellBoth( event, message + "^7 for " + NameOf( self ), message );
+}
+
+// The player who was named, or else whoever used it. Versions of IW4MAdmin before 3.0 never name one here
+GetNamedOrSelf( event )
+{
+    if ( IsDefined( event.target ) )
+    {
+        return event.target;
+    }
+
+    return self;
+}
+
 CheckAlive( event )
 {
     if ( IsPlayer( self ) && IsAlive( self ) )
@@ -433,10 +458,16 @@ GodImpl( event, data )
     state = self StateOf();
     state.isGod = !state.isGod;
     self UpdateInvulnerable();
-    self TellBoth( event, "God mode for " + NameOf( self ) + "^7 is " + OnOff( state.isGod ), "God mode is " + OnOff( state.isGod ) );
+    self TellToggled( event, "God mode", state.isGod );
 }
 
 HideImpl( event, data )
+{
+    player = self GetNamedOrSelf( event );
+    player ToggleHidden( event );
+}
+
+ToggleHidden( event )
 {
     if ( !self CheckAlive( event ) )
     {
@@ -445,10 +476,16 @@ HideImpl( event, data )
 
     state = self StateOf();
     self ApplyHidden( !state.isHidden );
-    self TellBoth( event, "Hide is " + OnOff( state.isHidden ) );
+    self TellToggled( event, "Hide", state.isHidden );
 }
 
 NoClipImpl( event, data )
+{
+    player = self GetNamedOrSelf( event );
+    player ToggleNoClip( event );
+}
+
+ToggleNoClip( event )
 {
     if ( !self CheckAlive( event ) )
     {
@@ -457,7 +494,7 @@ NoClipImpl( event, data )
 
     state = self StateOf();
     self ApplyNoClip( !state.isNoClipped );
-    self TellBoth( event, "NoClip is " + OnOff( state.isNoClipped ) );
+    self TellToggled( event, "NoClip", state.isNoClipped );
 }
 
 LockControlsImpl( event, data )

@@ -305,22 +305,30 @@ GetWeapons()
 
 SetVisionImpl( event, data )
 {
-    self ThermalVisionOff();
-    self VisionSetNakedForPlayer( GetDvar( "mapname" ), 0.5 );
+    player = self scripts\_integration_commands::GetNamedOrSelf( event );
+
+    player ThermalVisionOff();
+    player VisionSetNakedForPlayer( GetDvar( "mapname" ), 0.5 );
 
     switch ( data["vision"] )
     {
         case "thermal":
-            self VisionSetThermalForPlayer( "black_bw", 0 );
-            self ThermalVisionOn();
+            player VisionSetThermalForPlayer( "black_bw", 0 );
+            player ThermalVisionOn();
             break;
 
         case "night":
-            self VisionSetNakedForPlayer( "default_night_mp", 0.5 );
+            player VisionSetNakedForPlayer( "default_night_mp", 0.5 );
             break;
     }
 
-    scripts\_integration_base::Reply( event, "Vision is ^5" + data["vision"] );
+    if ( IsDefined( event.origin ) && player == event.origin )
+    {
+        scripts\_integration_base::Reply( event, "Vision is ^5" + data["vision"] );
+        return;
+    }
+
+    scripts\_integration_base::Reply( event, "Vision is ^5" + data["vision"] + "^7 for " + player.name );
 }
 
 SetNoClip( isNoClipped )

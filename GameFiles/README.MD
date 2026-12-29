@@ -55,6 +55,8 @@ If you use a mod already, put them into its folder. If it has a `_callbacksetup.
 
 Some commands differ by game: only MW2 and MW3 have `!vision`, and `!speed`, `!perk` and `!killstreak` need Call of Duty 4 or later. The commands for zombies are for owners, as they change what a match counts. Zombies ignore a player who is hidden or in noclip.
 
+Most commands for a player are for yourself if you name nobody: `!noclip` switches your own, `!noclip bob` that of Bob. Only `!kill`, `!slap`, `!alert`, `!lockcontrols`, `!gotoplayer`, `!playertome` and `!spectate` need a name. `!freeze` alone is for everybody but you, and `!freeze bob` for Bob.
+
 Full documentation: [GameInterface Wiki](https://github.com/RaidMax/IW4M-Admin/wiki/GameInterface)
 
 ## Zombie Stats

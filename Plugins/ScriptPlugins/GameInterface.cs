@@ -1010,6 +1010,16 @@ public static class ScriptGames
     public static readonly Game[] Zombies = [Game.T4, Game.T5, Game.T6, Game.T7];
 }
 
+/// <summary>Who a command is used on</summary>
+public enum CommandTarget
+{
+    Nobody,
+    Player,
+
+    /// <summary>Whoever uses it, if they name nobody</summary>
+    SelfOrPlayer
+}
+
 /// <summary>A command that a game's scripts carry out. They answer the player themselves</summary>
 public abstract class GameInterfaceCommand : Command
 {
@@ -1020,13 +1030,15 @@ public abstract class GameInterfaceCommand : Command
         "PlayerToMe", "NoClip"
     ];
 
+    // which they only did to whoever used it
+    private static readonly HashSet<string> FormerSelfOnlyCommands = ["Hide", "NoClip"];
+
     private readonly GameInterfaceState _state;
 
     /// <param name="description">In English, for when there is no translation</param>
     protected GameInterfaceCommand(CommandConfiguration config, ITranslationLookup translationLookup,
         GameInterfaceState state, string name, string alias, string description,
-        Data.Models.Client.EFClient.Permission permission, Game[]? games = null, bool requiresTarget = false,
-        params CommandArgument[] arguments) : base(config, translationLookup)
+        Data.Models.Client.EFClient.Permission permission, Game[] games, CommandTarget target, params CommandArgument[] arguments) : base(config, translationLookup)
     {
         _state = state;
         Name = name;
@@ -1034,13 +1046,20 @@ public abstract class GameInterfaceCommand : Command
         Category = CommandCategories.Fun;
         Description = Text($"COMMANDS_{name.ToUpperInvariant()}_DESC", description);
         Permission = permission;
-        SupportedGames = games ?? ScriptGames.All;
-        RequiresTarget = requiresTarget;
-        Arguments = requiresTarget ? [Player(translationLookup), .. arguments] : arguments;
+        SupportedGames = games;
+        RequiresTarget = target != CommandTarget.Nobody;
+        TargetsSelfByDefault = target == CommandTarget.SelfOrPlayer;
+        Arguments = RequiresTarget
+            ? [Player(translationLookup, required: !TargetsSelfByDefault), .. arguments]
+            : arguments;
     }
 
     /// <summary>What the scripts know the command as</summary>
     protected abstract string ScriptCommand { get; }
+
+    /// <summary>What the scripts are told to do, and to whom</summary>
+    protected virtual (string ScriptCommand, EFClient? Target) GetOrder(GameEvent gameEvent) =>
+        (ScriptCommand, RequiresTarget ? gameEvent.Target : null);
 
     /// <summary>What goes with it. Nothing is sent if this is null, and the player has been told why</summary>
     protected virtual Dictionary<string, string>? GetData(GameEvent gameEvent) => [];
@@ -1055,19 +1074,30 @@ public abstract class GameInterfaceCommand : Command
             return Task.CompletedTask;
         }
 
+        var (scriptCommand, target) = GetOrder(gameEvent);
+
         // those ignore what they do not know, so nobody would get an answer
-        if (serverState.HasFormerScripts && !FormerScriptCommands.Contains(ScriptCommand))
+        if (serverState.HasFormerScripts && (!FormerScriptCommands.Contains(scriptCommand) ||
+                                             FormerSelfOnlyCommands.Contains(scriptCommand) && target != gameEvent.Origin))
         {
             gameEvent.Origin.Tell(Text("OUTDATED",
                 "The game interface scripts on this server are too old for this command and need to be updated"));
             return Task.CompletedTask;
         }
 
+        var targetSlot = SlotOf(target, gameEvent.Owner);
+
+        // it must not fall back to whoever used it
+        if (target is not null && targetSlot < 0)
+        {
+            gameEvent.Origin.Tell(_translationLookup["COMMAND_TARGET_NOTFOUND"]);
+            return Task.CompletedTask;
+        }
+
         if (GetData(gameEvent) is { } data)
         {
-            serverState.Send(GameInterfacePlugin.FormatEventMessage(false, "ExecuteCommandRequested", ScriptCommand,
-                SlotOf(gameEvent.Origin, gameEvent.Owner),
-                SlotOf(RequiresTarget ? gameEvent.Target : null, gameEvent.Owner), data));
+            serverState.Send(GameInterfacePlugin.FormatEventMessage(false, "ExecuteCommandRequested", scriptCommand,
+                SlotOf(gameEvent.Origin, gameEvent.Owner), targetSlot, data));
         }
 
         return Task.CompletedTask;
@@ -1107,23 +1137,9 @@ public abstract class GameInterfaceCommand : Command
     protected static CommandArgument Literal(string name) => new() { Name = name, Required = true };
 }
 
-/// <summary>Without a name, it is for whoever uses it</summary>
-public abstract class SelfOrPlayerCommand : GameInterfaceCommand
-{
-    protected SelfOrPlayerCommand(CommandConfiguration config, ITranslationLookup translationLookup,
-        GameInterfaceState state, string name, string alias, string description,
-        Data.Models.Client.EFClient.Permission permission)
-        : base(config, translationLookup, state, name, alias, description, permission)
-    {
-        RequiresTarget = true;
-        TargetsSelfByDefault = true;
-        Arguments = [Player(translationLookup, required: false)];
-    }
-}
-
 public class GiveWeaponCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "giveweapon", "gw", "gives specified weapon",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, true, Argument(translationLookup, "WEAPON", "weapon name"))
+    : GameInterfaceCommand(config, translationLookup, state, "giveweapon", "gw", "gives yourself or a player a weapon",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer, Argument(translationLookup, "WEAPON", "weapon name"))
 {
     protected override string ScriptCommand => "GiveWeapon";
 
@@ -1132,36 +1148,36 @@ public class GiveWeaponCommand(CommandConfiguration config, ITranslationLookup t
 }
 
 public class TakeWeaponsCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "takeweapons", "tw", "take all weapons from specified player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, true)
+    : GameInterfaceCommand(config, translationLookup, state, "takeweapons", "tw", "takes all weapons from yourself or a player",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "TakeWeapons";
 }
 
 public class GiveAmmoCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : SelfOrPlayerCommand(config, translationLookup, state, "ammo", "am", "refills the ammo of yourself or a player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "ammo", "am", "refills the ammo of yourself or a player",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "GiveAmmo";
 }
 
 public class HealCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : SelfOrPlayerCommand(config, translationLookup, state, "heal", "hl", "gives yourself or a player full health",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "heal", "hl", "gives yourself or a player full health",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "Heal";
 }
 
 public class GodCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : SelfOrPlayerCommand(config, translationLookup, state, "god", "gm", "switches god mode on or off for yourself or a player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "god", "gm", "switches god mode on or off for yourself or a player",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "God";
 }
 
 public class SwitchTeamCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "switchteam", "st", "switches specified player to the opposite team",
-        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, true)
+    : GameInterfaceCommand(config, translationLookup, state, "switchteam", "st", "switches yourself or a player to the opposite team",
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     public override string Category => CommandCategories.Players;
     protected override string ScriptCommand => "SwitchTeams";
@@ -1169,7 +1185,7 @@ public class SwitchTeamCommand(CommandConfiguration config, ITranslationLookup t
 
 public class BalanceTeamsCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "balance", "bal", "moves players until the teams are balanced",
-        Data.Models.Client.EFClient.Permission.Administrator)
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.Nobody)
 {
     public override string Category => CommandCategories.Server;
     protected override string ScriptCommand => "BalanceTeams";
@@ -1177,21 +1193,25 @@ public class BalanceTeamsCommand(CommandConfiguration config, ITranslationLookup
 
 public class LockControlsCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "lockcontrols", "lc", "locks target player's controls",
-        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, true)
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.Player)
 {
     protected override string ScriptCommand => "LockControls";
 }
 
 public class FreezeAllCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "freeze", "fz", "locks or unlocks the controls of everybody but yourself",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "freeze", "fz", "locks or unlocks the controls of a player, or of everybody but yourself",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "FreezeAll";
+
+    // without a name it is for everybody else
+    protected override (string ScriptCommand, EFClient? Target) GetOrder(GameEvent gameEvent) =>
+        gameEvent.Target == gameEvent.Origin ? (ScriptCommand, null) : ("LockControls", gameEvent.Target);
 }
 
 public class SlapCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "slap", "slp", "throws a player into the air, with damage if you want",
-        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, true, Argument(translationLookup, "DAMAGE", "damage", required: false))
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.Player, Argument(translationLookup, "DAMAGE", "damage", required: false))
 {
     protected override string ScriptCommand => "Slap";
 
@@ -1206,8 +1226,8 @@ public class SlapCommand(CommandConfiguration config, ITranslationLookup transla
 }
 
 public class SetSpeedCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "speed", "spd", "sets how fast a player is in percent, 100 is normal",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.Speed, true, Argument(translationLookup, "PERCENT", "percent"))
+    : GameInterfaceCommand(config, translationLookup, state, "speed", "spd", "sets how fast you or a player are in percent, 100 is normal",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.Speed, CommandTarget.SelfOrPlayer, Argument(translationLookup, "PERCENT", "percent"))
 {
     protected override string ScriptCommand => "SetSpeed";
 
@@ -1218,22 +1238,22 @@ public class SetSpeedCommand(CommandConfiguration config, ITranslationLookup tra
 }
 
 public class NoClipCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "noclip", "nc", "enable noclip on yourself ingame",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "noclip", "nc", "switches noclip on or off for yourself or a player",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "NoClip";
 }
 
 public class HideCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "hide", "hi", "hide yourself ingame",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "hide", "hi", "hides or shows yourself or a player",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "Hide";
 }
 
 public class AlertCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "alert", "alr", "alert a player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, true, new CommandArgument { Name = GameInterfaceTexts.Get(translationLookup, "COMMANDS_ARGS_MESSAGE", "message"), Required = true })
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.Player, new CommandArgument { Name = GameInterfaceTexts.Get(translationLookup, "COMMANDS_ARGS_MESSAGE", "message"), Required = true })
 {
     protected override string ScriptCommand => "Alert";
 
@@ -1242,29 +1262,29 @@ public class AlertCommand(CommandConfiguration config, ITranslationLookup transl
 }
 
 public class WhereCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : SelfOrPlayerCommand(config, translationLookup, state, "where", "wh", "shows the position of yourself or a player, as goto takes it",
-        Data.Models.Client.EFClient.Permission.Administrator)
+    : GameInterfaceCommand(config, translationLookup, state, "where", "wh", "shows the position of yourself or a player, as goto takes it",
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "Where";
 }
 
 public class GotoPlayerCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "gotoplayer", "g2p", "teleport to a player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, true)
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.Player)
 {
     protected override string ScriptCommand => "Goto";
 }
 
 public class PlayerToMeCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "playertome", "p2m", "teleport a player to you",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, true)
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.Player)
 {
     protected override string ScriptCommand => "PlayerToMe";
 }
 
 public class GotoCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "goto", "g2", "teleport to a position",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, false, Literal("x"), Literal("y"), Literal("z"))
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.Nobody, Literal("x"), Literal("y"), Literal("z"))
 {
     protected override string ScriptCommand => "Goto";
 
@@ -1284,22 +1304,22 @@ public class GotoCommand(CommandConfiguration config, ITranslationLookup transla
 }
 
 public class ReturnCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : SelfOrPlayerCommand(config, translationLookup, state, "return", "ret", "teleports yourself or a player back to before the last teleport",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "return", "ret", "teleports yourself or a player back to before the last teleport",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "Return";
 }
 
 public class KillPlayerCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "kill", "kpl", "kill a player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, true)
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.Player)
 {
     protected override string ScriptCommand => "Kill";
 }
 
 public class SetSpectatorCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "setspectator", "spec", "sets a player as spectator",
-        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, true)
+    : GameInterfaceCommand(config, translationLookup, state, "setspectator", "spec", "makes yourself or a player a spectator",
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     public override string Category => CommandCategories.Players;
     protected override string ScriptCommand => "SetSpectator";
@@ -1307,7 +1327,7 @@ public class SetSpectatorCommand(CommandConfiguration config, ITranslationLookup
 
 public class SpectateCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "spectate", "spt", "makes you a spectator who watches a player",
-        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, true)
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.Player)
 {
     public override string Category => CommandCategories.Players;
     protected override string ScriptCommand => "Spectate";
@@ -1315,15 +1335,15 @@ public class SpectateCommand(CommandConfiguration config, ITranslationLookup tra
 
 public class EndRoundCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "endround", "er", "ends the round as if its time was up",
-        Data.Models.Client.EFClient.Permission.Administrator)
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.Nobody)
 {
     public override string Category => CommandCategories.Server;
     protected override string ScriptCommand => "EndRound";
 }
 
 public class GiveKillstreakCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "killstreak", "gks", "gives a player a killstreak",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.Killstreaks, true, Argument(translationLookup, "KILLSTREAK", "killstreak name"))
+    : GameInterfaceCommand(config, translationLookup, state, "killstreak", "gks", "gives yourself or a player a killstreak",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.Killstreaks, CommandTarget.SelfOrPlayer, Argument(translationLookup, "KILLSTREAK", "killstreak name"))
 {
     protected override string ScriptCommand => "GiveKillstreak";
 
@@ -1332,8 +1352,8 @@ public class GiveKillstreakCommand(CommandConfiguration config, ITranslationLook
 }
 
 public class SetVisionCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "vision", "vis", "switches your view to thermal, night or off",
-        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.Visions, false, Literal("thermal|night|off"))
+    : GameInterfaceCommand(config, translationLookup, state, "vision", "vis", "switches the view of yourself or a player to thermal, night or off",
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.Visions, CommandTarget.SelfOrPlayer, Literal("thermal|night|off"))
 {
     protected override string ScriptCommand => "SetVision";
 
@@ -1349,8 +1369,8 @@ public class SetVisionCommand(CommandConfiguration config, ITranslationLookup tr
 
 // These change what a match counts, which is up to the owner
 public class GivePerkCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "perk", "gpk", "gives a player a perk",
-        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Perks, true, Argument(translationLookup, "PERK", "perk name"))
+    : GameInterfaceCommand(config, translationLookup, state, "perk", "gpk", "gives yourself or a player a perk",
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Perks, CommandTarget.SelfOrPlayer, Argument(translationLookup, "PERK", "perk name"))
 {
     protected override string ScriptCommand => "GivePerk";
 
@@ -1359,8 +1379,8 @@ public class GivePerkCommand(CommandConfiguration config, ITranslationLookup tra
 }
 
 public class GivePointsCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "points", "pts", "gives a player points in zombies, or takes them if below 0",
-        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, true, Argument(translationLookup, "POINTS", "points"))
+    : GameInterfaceCommand(config, translationLookup, state, "points", "pts", "gives yourself or a player points in zombies, or takes them if below 0",
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.SelfOrPlayer, Argument(translationLookup, "POINTS", "points"))
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "GivePoints";
@@ -1372,8 +1392,8 @@ public class GivePointsCommand(CommandConfiguration config, ITranslationLookup t
 }
 
 public class SpawnPowerupCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "powerup", "pup", "drops a powerup at a player in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, true, Argument(translationLookup, "POWERUP", "powerup name"))
+    : GameInterfaceCommand(config, translationLookup, state, "powerup", "pup", "drops a powerup at yourself or a player in zombies",
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.SelfOrPlayer, Argument(translationLookup, "POWERUP", "powerup name"))
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "SpawnPowerup";
@@ -1383,16 +1403,16 @@ public class SpawnPowerupCommand(CommandConfiguration config, ITranslationLookup
 }
 
 public class ReviveCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "revive", "rv", "revives a player in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, true)
+    : GameInterfaceCommand(config, translationLookup, state, "revive", "rv", "revives yourself or a player in zombies",
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.SelfOrPlayer)
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "Revive";
 }
 
 public class RespawnCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "respawn", "rsp", "brings back a player who is out until the next round in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, true)
+    : GameInterfaceCommand(config, translationLookup, state, "respawn", "rsp", "brings back yourself or a player who is out until the next round in zombies",
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.SelfOrPlayer)
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "Respawn";
@@ -1400,7 +1420,7 @@ public class RespawnCommand(CommandConfiguration config, ITranslationLookup tran
 
 public class TurnOnPowerCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "power", "pwr", "turns on the power in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies)
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.Nobody)
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "TurnOnPower";
@@ -1408,7 +1428,7 @@ public class TurnOnPowerCommand(CommandConfiguration config, ITranslationLookup 
 
 public class OpenDoorsCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "opendoors", "od", "opens all doors in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies)
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.Nobody)
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "OpenDoors";
@@ -1416,7 +1436,7 @@ public class OpenDoorsCommand(CommandConfiguration config, ITranslationLookup tr
 
 public class SetRoundCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "round", "rnd", "goes to a round in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, false, Argument(translationLookup, "ROUND", "round"))
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.Nobody, Argument(translationLookup, "ROUND", "round"))
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "SetRound";

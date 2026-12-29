@@ -159,7 +159,7 @@ namespace IW4MAdmin.Application.Commands
         private static string CategoryOf(IManagerCommand command) =>
             string.IsNullOrWhiteSpace(command.Category) ? CommandCategories.Other : command.Category;
 
-        private string NameOf(string category) => Text($"COMMANDS_HELP_CATEGORY_{category.ToUpper()}", category);
+        private string NameOf(string category) => Text($"COMMANDS_HELP_CATEGORY_{category.ToUpperInvariant()}", category.ToLowerInvariant());
 
         /// <summary>English for texts that the translations do not have yet</summary>
         private string Text(string key, string english) =>

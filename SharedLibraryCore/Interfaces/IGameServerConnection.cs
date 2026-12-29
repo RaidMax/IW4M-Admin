@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Database.Models;
 
 namespace SharedLibraryCore.Interfaces;
@@ -54,30 +53,4 @@ public interface IGameServerConnection : IDisposable
     /// </summary>
     /// <returns>null if the game does not tell, or they have left</returns>
     Task<IReadOnlyDictionary<string, string>?> GetPlayerSettingsAsync(EFClient client, CancellationToken token);
-}
-
-/// <summary>A connection that also carries messages to and from the server's game scripts, so neither side has to poll dvars</summary>
-public interface IScriptMessageConnection : IGameServerConnection
-{
-    /// <summary>
-    /// Raised with the channel and the text of a message, in the order in which the scripts sent them and between the events
-    /// of the log. Handlers must not take long.
-    /// </summary>
-    event Action<string, string>? ScriptMessageReceived;
-
-    /// <summary>Leaves a message for the script that reads a channel. It waits there until the script asks for it</summary>
-    Task SendScriptMessageAsync(string channel, string text, CancellationToken token);
-}
-
-/// <summary>
-/// Knows how to talk to some servers in another way than over RCON. Register an implementation in
-/// <c>RegisterDependencies</c> of a compiled plugin.
-/// </summary>
-public interface IGameServerConnectionProvider
-{
-    /// <summary>
-    /// Asked each time a server is started, before anything else of it is known but its settings and parsers.
-    /// </summary>
-    /// <returns>the connection, or null if this server is none of the provider's</returns>
-    Task<IGameServerConnection?> ConnectAsync(Server server, ServerConfiguration configuration, CancellationToken token);
 }

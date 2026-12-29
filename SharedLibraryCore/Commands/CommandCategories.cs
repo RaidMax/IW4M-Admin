@@ -6,14 +6,14 @@ namespace SharedLibraryCore.Commands;
 /// </summary>
 public static class CommandCategories
 {
-    public const string Info = "info";
-    public const string Chat = "chat";
-    public const string Players = "players";
-    public const string Punish = "punish";
-    public const string Server = "server";
-    public const string Fun = "fun";
-    public const string Zombies = "zombies";
-    public const string Ranks = "ranks";
-    public const string Manage = "manage";
-    public const string Other = "other";
+    public const string Info = nameof(Info);
+    public const string Chat = nameof(Chat);
+    public const string Players = nameof(Players);
+    public const string Punish = nameof(Punish);
+    public const string Server = nameof(Server);
+    public const string Fun = nameof(Fun);
+    public const string Zombies = nameof(Zombies);
+    public const string Ranks = nameof(Ranks);
+    public const string Manage = nameof(Manage);
+    public const string Other = nameof(Other);
 }

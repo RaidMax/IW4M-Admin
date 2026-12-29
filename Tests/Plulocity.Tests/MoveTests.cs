@@ -107,9 +107,8 @@ public class MoveTests : IAsyncLifetime
         SetField("_serverCache", DispatchProxy.Create<ILookupCache<EFServer>, Servers>());
         SetField("_serviceProvider", new ServiceCollection().AddSingleton<IDatabaseContextFactory>(_contexts).BuildServiceProvider());
         SetField("_translationLookup", Utilities.CurrentLocalization.LocalizationIndex);
-        var property = typeof(IW4MAdmin.IW4MServer).GetProperty("ProxiedPlayers", Hidden)!;
-        property.SetValue(server, Activator.CreateInstance(property.PropertyType, server,
-            new ServerNetworks([_network], NullLogger<ServerNetworks>.Instance), _time, NullLogger.Instance));
+        SetField("_appConfig", new ApplicationConfiguration());
+        GroupTests.SetProxiedPlayers(server, new ServerNetworks([_network], NullLogger<ServerNetworks>.Instance), _time);
         return server;
 
         void Set(string of, object value) => typeof(Server).GetProperty(of, Hidden)!.SetValue(server, value);

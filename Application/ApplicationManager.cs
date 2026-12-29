@@ -712,7 +712,8 @@ namespace IW4MAdmin.Application
         private async Task InitializeServers()
         {
             var configurations = (_appConfig.Servers ?? []).ToList();
-            _serversInSettings.UnionWith(configurations.Select(KeyOf));
+            configurations.ForEach(configuration => configuration.IsInSettings = true);
+            var known = configurations.Select(KeyOf).ToHashSet();
             var failedSources = 0;
             var successServers = 0;
             Exception lastException = null;
@@ -724,7 +725,6 @@ namespace IW4MAdmin.Application
             {
                 try
                 {
-                    var known = configurations.Select(KeyOf).ToHashSet();
                     configurations.AddRange((await source).Where(server => known.Add(KeyOf(server))));
                 }
                 catch (Exception ex) when (!_isRunningTokenSource.IsCancellationRequested)
@@ -741,7 +741,7 @@ namespace IW4MAdmin.Application
             }
 
             // Handle case where no servers are configured - create dummy server
-            if (configurations.Count == 0 && lastException is null)
+            if (configurations is [] && lastException is null)
             {
                 var dummyServer = _serverInstanceFactory.CreateDummyServer(this) as DummyServer;
                 await dummyServer!.Initialize();
@@ -843,12 +843,6 @@ namespace IW4MAdmin.Application
         /// log are only learned from the server's first answers.
         /// </summary>
         private readonly ConcurrentDictionary<string, IW4MServer> _offlineServers = new();
-
-        /// <summary>
-        /// Those that were in the settings at the last sync. Only they are removed when they are taken out of the settings:
-        /// others were added while running, or by a plugin, and are up to whoever added them
-        /// </summary>
-        private readonly HashSet<string> _serversInSettings = [];
 
         private static string KeyOf(ServerConfiguration server) => $"{server.IPAddress}:{server.Port}";
 
@@ -1245,13 +1239,13 @@ namespace IW4MAdmin.Application
                 break;
             }
             
-            if (serverToRemove == null && _offlineServers.TryRemove(serverId, out _))
+            if (serverToRemove is null && _offlineServers.TryRemove(serverId, out _))
             {
                 _logger.LogInformation("No longer waiting for server {ServerId} to come online", serverId);
                 return true;
             }
 
-            if (serverToRemove == null)
+            if (serverToRemove is null)
             {
                 _logger.LogWarning("Server {ServerId} not found for removal", serverId);
                 return false;
@@ -1336,11 +1330,7 @@ namespace IW4MAdmin.Application
             existingServers.Add(config);
             _appConfig.Servers = existingServers.ToArray();
 
-            lock (_serversInSettings)
-            {
-                _serversInSettings.Add(KeyOf(config));
-            }
-
+            config.IsInSettings = true;
             await ConfigHandler.Set(_appConfig);
             _logger.LogInformation("Server configuration persisted to file");
         }
@@ -1427,19 +1417,20 @@ namespace IW4MAdmin.Application
                 .Select(KeyOf)
                 .ToHashSet();
 
-            // Find servers to remove (in config before, but no longer)
-            List<string> takenOut;
-
-            lock (_serversInSettings)
+            foreach (var (key, server) in _servers.Concat(_offlineServers.Select(offline =>
+                         KeyValuePair.Create(offline.Key, (Server)offline.Value))))
             {
-                takenOut = _serversInSettings.Except(configuredServerIds).ToList();
-                _serversInSettings.UnionWith(configuredServerIds);
+                server.ServerConfig.IsInSettings |= configuredServerIds.Contains(key);
             }
 
-            var serversToRemove = takenOut.Where(currentServerIds.Contains).ToList();
+            // Find servers to remove (in config before, but no longer). One that cannot be removed is tried again next time
+            var serversToRemove = _servers
+                .Where(server => server.Value.ServerConfig.IsInSettings && !configuredServerIds.Contains(server.Key))
+                .Select(server => server.Key).ToList();
 
             // Stop waiting for offline servers that are no longer in config
-            foreach (var serverKey in takenOut)
+            foreach (var (serverKey, _) in _offlineServers.Where(server =>
+                         server.Value.ServerConfig.IsInSettings && !configuredServerIds.Contains(server.Key)))
             {
                 _offlineServers.TryRemove(serverKey, out _);
             }
@@ -1458,17 +1449,12 @@ namespace IW4MAdmin.Application
                 await RemoveServerAsync(serverId, persistConfig: false, serverTokenSource?.Token ?? CancellationToken.None);
             }
 
-            // one that could not be removed is tried again at the next sync
-            lock (_serversInSettings)
-            {
-                _serversInSettings.ExceptWith(takenOut.Where(serverId => !_servers.ContainsKey(serverId)));
-            }
-
             // Add new servers from config
             foreach (var serverConfig in serversToAdd)
             {
                 _logger.LogInformation("Configuration sync: Adding server {IPAddress}:{Port}",
                     serverConfig.IPAddress, serverConfig.Port);
+                serverConfig.IsInSettings = true;
                 await AddServerAsync(serverConfig, persistConfig: false, CancellationToken.None);
             }
 

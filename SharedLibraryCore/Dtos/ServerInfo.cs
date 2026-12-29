@@ -16,7 +16,7 @@ namespace SharedLibraryCore.Dtos
 
         /// <summary>Shown in place of the map and gametype, if a plugin has something more fitting</summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string DisplayMap { get; set; }
+        public string StatusText { get; set; }
         public int ClientCount { get; set; }
         public int MaxClients { get; set; }
         public int PrivateClientSlots { get; set; }

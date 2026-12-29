@@ -134,10 +134,10 @@ public class WebfrontDataService : IWebfrontDataService
                 MaxClients = server.MaxClients,
                 PrivateClientSlots = server.PrivateClientSlots,
                 GameType = server.GametypeName,
-                DisplayMap = server.DisplayMap,
+                StatusText = server.StatusText,
                 ClientHistory = new ClientHistoryInfo
                 {
-                    ClientCounts = WithoutDisplayMap(server, GetCombinedClientHistory(
+                    ClientCounts = WithoutReplacedMap(server, GetCombinedClientHistory(
                         history?.ClientCounts?.Select(historyItem => new ClientCountSnapshot
                         {
                             Time = historyItem.Time,
@@ -243,7 +243,7 @@ public class WebfrontDataService : IWebfrontDataService
             MaxClients = server.MaxClients,
             PrivateClientSlots = server.PrivateClientSlots,
             GameType = server.GametypeName,
-            DisplayMap = server.DisplayMap,
+            StatusText = server.StatusText,
             ClientHistory = new ClientHistoryInfo
             {
                 ClientCounts = clientHistory.ToList()
@@ -725,7 +725,7 @@ public class WebfrontDataService : IWebfrontDataService
 
         return Task.FromResult<ScoreboardInfo?>(new ScoreboardInfo
         {
-            MapName = server.DisplayMap ?? server.CurrentMap.ToString(),
+            MapName = server.StatusText ?? server.CurrentMap.ToString(),
             ServerName = server.Hostname,
             ServerId = server.Id,
             GameCode = server.GameCode,
@@ -1565,7 +1565,7 @@ public class WebfrontDataService : IWebfrontDataService
             foundServer.ClientHistory.ClientCounts,
             _appConfig.MaxClientHistoryTime);
 
-        return WithoutDisplayMap(foundServer, clientCountSnapshots);
+        return WithoutReplacedMap(foundServer, clientCountSnapshots);
     }
 
     public async Task<InteractionResponse?> GetInteractionAsync(string interactionName,
@@ -1717,11 +1717,11 @@ public class WebfrontDataService : IWebfrontDataService
         : null;
 
     /// <summary>
-    /// Leaves the map out of the history where <see cref="Server.DisplayMap"/> stands in for it. What it said
+    /// Leaves the map out of the history where <see cref="Server.StatusText"/> stands in for it. What it said
     /// back then is not recorded, and the map itself says nothing.
     /// </summary>
-    private static List<ClientCountSnapshot> WithoutDisplayMap(Server server, List<ClientCountSnapshot> history) =>
-        server.DisplayMap is null
+    private static List<ClientCountSnapshot> WithoutReplacedMap(Server server, List<ClientCountSnapshot> history) =>
+        server.StatusText is null
             ? history
             : history.Select(item => item.Map != server.CurrentMap?.Name
                 ? item

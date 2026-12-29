@@ -17,7 +17,7 @@ namespace IW4MAdmin.Application.IO
     /// <summary>
     /// provides capability of reading log files over udp 
     /// </summary>
-    class NetworkGameLogReader : IGameLogReader
+    class NetworkGameLogReader : PollingGameLogReader
     {
         private readonly IEventParser _eventParser;
         private readonly ILogger _logger;
@@ -27,18 +27,16 @@ namespace IW4MAdmin.Application.IO
         private CancellationToken _token;
 
         public NetworkGameLogReader(IReadOnlyList<Uri> uris, IEventParser parser, ILogger<NetworkGameLogReader> logger)
+            : base(logger)
         {
             _eventParser = parser;
             _uri = uris[0];
             _logger = logger;
         }
 
-        public long Length => -1;
+        protected override TimeSpan UpdateInterval => TimeSpan.FromMilliseconds(150);
 
-        public int UpdateInterval => 150;
-
-        public Task<IEnumerable<GameEvent>> ReadEventsFromLog(long fileSizeDiff, long startPosition,
-            Server server = null)
+        protected override Task<IEnumerable<GameEvent>> ReadNewEventsAsync(Server server)
         {
             // todo: other games might support this
             var serverEndpoint = (server?.RemoteConnection as CodRConConnection)?.Endpoint;

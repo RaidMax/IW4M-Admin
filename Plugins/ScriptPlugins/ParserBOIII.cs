@@ -64,6 +64,7 @@ public class ParserBOIII : IParserDefinition
         eventParser.Version = version;
         eventParser.GameName = Server.Game.T7;
         eventParser.Configuration.GameDirectory = "usermaps";
+        eventParser.Configuration.HasSlotNumberedBots = true;
         eventParser.Configuration.Say.Pattern = @"^(chat|chatteam);(?:[0-9]+);([a-f0-9]+);([0-9]+);(.+);(.*)$";
 
         // T7x writes "0" as the GUID on its J;/Q; lines (e.g. "J;0;2;mohammed") while chat lines and

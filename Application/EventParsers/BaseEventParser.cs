@@ -308,8 +308,7 @@ namespace IW4MAdmin.Application.EventParsers
             {
                 var networkId = id.ConvertGuidToLong(Configuration.GuidNumberStyle, fallback);
 
-                // T7 logs a bot with a number for its slot and with its clan tag, but status lists it as bot0 and without
-                if (GameName != Game.T7 || networkId is < -256 or >= Utilities.WORLD_ID)
+                if (!Configuration.HasSlotNumberedBots || networkId is < -256 or >= Utilities.WORLD_ID)
                 {
                     return networkId;
                 }

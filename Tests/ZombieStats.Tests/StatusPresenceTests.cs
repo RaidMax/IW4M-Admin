@@ -106,7 +106,7 @@ public class StatusPresenceTests
     [InlineData(Server.Game.IW5, "ffffffffffffff05", 5, false)]
     public void A_logged_bot_with_a_cut_name_is_the_one_in_its_slot(Server.Game game, string id, int slot, bool isFound)
     {
-        typeof(Server).GetProperty("GameName")!.SetValue(_server, game);
+        _server.EventParser = LogParser(game);
         const string name = "ThunderCockKiller12";
         _server.Clients.Add(new EFClient { NetworkId = name.GenerateGuidFromString(), ClientNumber = 5, CurrentAlias = new Data.Models.EFAlias { Name = name } });
         var detection = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(IW4MAdmin.Application.IO.GameLogEventDetection));
@@ -119,9 +119,14 @@ public class StatusPresenceTests
         else Assert.Throws<InvalidOperationException>(() => find(kill.Target));
     }
 
-    private static IW4MAdmin.Application.EventParsers.BaseEventParser LogParser(Server.Game game) => new(
-        new ParserRegexFactory(new ServiceCollection().AddTransient<IParserPatternMatcher, IW4MAdmin.Application.EventParsers.ParserPatternMatcher>().BuildServiceProvider()),
-        new WarningLog(), new ApplicationConfiguration(), null!) { GameName = game };
+    private static IW4MAdmin.Application.EventParsers.BaseEventParser LogParser(Server.Game game)
+    {
+        var parser = new IW4MAdmin.Application.EventParsers.BaseEventParser(
+            new ParserRegexFactory(new ServiceCollection().AddTransient<IParserPatternMatcher, IW4MAdmin.Application.EventParsers.ParserPatternMatcher>().BuildServiceProvider()),
+            new WarningLog(), new ApplicationConfiguration(), null!) { GameName = game };
+        parser.Configuration.HasSlotNumberedBots = game == Server.Game.T7; // as its parsers say
+        return parser;
+    }
 
     /// <summary>
     /// Status pads the address to 22 characters and the qport to 5, so the longest of both run together. Missing

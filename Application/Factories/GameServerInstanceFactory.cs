@@ -44,7 +44,8 @@ namespace IW4MAdmin.Application.Factories
                 _serviceProvider.GetRequiredService<CommandConfiguration>(), _translationLookup, _metaService,
                 _serviceProvider, _serviceProvider.GetRequiredService<IClientNoticeMessageFormatter>(),
                 _serviceProvider.GetRequiredService<ILookupCache<EFServer>>(),
-                _serviceProvider.GetRequiredService<IServerStateChecker>());
+                _serviceProvider.GetRequiredService<IServerStateChecker>(),
+                _serviceProvider.GetRequiredService<ProxiedPlayers>());
         }
 
         /// <summary>
@@ -64,7 +65,8 @@ namespace IW4MAdmin.Application.Factories
                 _serviceProvider.GetRequiredService<CommandConfiguration>(), _translationLookup, _metaService,
                 _serviceProvider, _serviceProvider.GetRequiredService<IClientNoticeMessageFormatter>(),
                 _serviceProvider.GetRequiredService<ILookupCache<EFServer>>(), 
-                _serviceProvider.GetRequiredService<IServerStateChecker>());
+                _serviceProvider.GetRequiredService<IServerStateChecker>(),
+                _serviceProvider.GetRequiredService<ProxiedPlayers>());
         }
     }
 }

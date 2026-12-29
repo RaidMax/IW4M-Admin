@@ -8,9 +8,9 @@ using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using IW4MAdmin.Application.API.GameLogServer;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
 using SharedLibraryCore.Interfaces;
@@ -25,7 +25,7 @@ namespace IW4MAdmin.Application.IO;
 /// The address is that of a log server with the scheme <see cref="Scheme"/>: http+stream://user:password@host:port
 /// </para>
 /// </summary>
-internal sealed class GameLogReaderStream : IStreamedGameLogReader, IDisposable
+internal sealed class GameLogReaderStream : IGameLogReader
 {
     public const string Scheme = "http+stream";
     private const string FromNow = "next";
@@ -71,16 +71,9 @@ internal sealed class GameLogReaderStream : IStreamedGameLogReader, IDisposable
         }
     }
 
-    public long Length => -1;
-    public int UpdateInterval => 0;
-
-    public Task<IEnumerable<GameEvent>> ReadEventsFromLog(long fileSizeDiff, long startPosition, Server server) =>
-        throw new NotSupportedException($"This log is only read with {nameof(StreamEventsAsync)}");
-
-    public void Dispose() => _client.Dispose();
-
-    public async IAsyncEnumerable<GameEvent> StreamEventsAsync([EnumeratorCancellation] CancellationToken token)
+    public async IAsyncEnumerable<GameEvent> ReadEventsAsync(Server server, [EnumeratorCancellation] CancellationToken token)
     {
+        using var client = _client; // of no use to anyone after this
         _lastHeard = _timeProvider.GetUtcNow();
 
         while (!token.IsCancellationRequested)
@@ -130,7 +123,7 @@ internal sealed class GameLogReaderStream : IStreamedGameLogReader, IDisposable
     }
 
     /// <returns>null if the connection is of no more use</returns>
-    private async Task<Message?> ReadMessageAsync(StreamReader reader, CancellationToken token)
+    private async Task<GameLogStreamMessage?> ReadMessageAsync(StreamReader reader, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
 
@@ -150,7 +143,7 @@ internal sealed class GameLogReaderStream : IStreamedGameLogReader, IDisposable
 
                 if (line.Length > 0)
                 {
-                    return JsonSerializer.Deserialize<Message>(line) ?? new Message();
+                    return JsonSerializer.Deserialize<GameLogStreamMessage>(line) ?? new GameLogStreamMessage();
                 }
             }
         }
@@ -162,14 +155,8 @@ internal sealed class GameLogReaderStream : IStreamedGameLogReader, IDisposable
         }
     }
 
-    private IEnumerable<GameEvent> Accept(Message message)
+    private IEnumerable<GameEvent> Accept(GameLogStreamMessage message)
     {
-        // there may be others one day
-        if (message.Type != "log")
-        {
-            yield break;
-        }
-
         _key = message.NextKey ?? _key;
 
         if (message.Missed > 0)
@@ -206,13 +193,5 @@ internal sealed class GameLogReaderStream : IStreamedGameLogReader, IDisposable
 
         _lastError = reason;
         _logger.LogError(ex, "Cannot get the game log from {Address}: {Reason}", _client.BaseAddress, reason);
-    }
-
-    private sealed record Message
-    {
-        [JsonPropertyName("type")] public string? Type { get; init; }
-        [JsonPropertyName("next_key")] public string? NextKey { get; init; }
-        [JsonPropertyName("missed")] public long Missed { get; init; }
-        [JsonPropertyName("data")] public string? Data { get; init; }
     }
 }

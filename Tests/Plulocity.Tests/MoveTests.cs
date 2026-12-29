@@ -552,8 +552,7 @@ public class MoveTests : IAsyncLifetime
     [Fact]
     public async Task The_connection_history_has_the_time_on_each_server()
     {
-        _ = Activator.CreateInstance(typeof(ServerDataCollector), Hidden, null,
-            Arguments(typeof(ServerDataCollector).GetConstructors().Single()), null);
+        CollectData();
         await Arrive(_alpha, 3, Address);
         (_network.From, _network.To) = ("alpha", "bravo");
         await Arrive(_bravo, 5);
@@ -564,6 +563,29 @@ public class MoveTests : IAsyncLifetime
         await using var context = _contexts.CreateContext(false);
         Assert.Equal([(1L, Reference.ConnectionType.Connect), (1L, Reference.ConnectionType.Disconnect), (2L, Reference.ConnectionType.Connect), (2L, Reference.ConnectionType.Disconnect)],
             (await context.ConnectionHistory.OrderBy(item => item.ClientConnectionId).ToListAsync()).Select(item => (item.ServerId, item.ConnectionType)));
+    }
+
+    /// <summary>Events are handled side by side, so the last one can be the first to be saved</summary>
+    [Fact]
+    public async Task The_connection_history_is_in_order_for_someone_who_leaves_right_after_a_move()
+    {
+        CollectData();
+        await Arrive(_alpha, 3, Address);
+        (_network.From, _network.To) = ("alpha", "bravo");
+        await Arrive(_bravo, 5);
+        (_network.From, _network.To) = ("", "");
+        await Leave(_bravo, 5);
+        foreach (var item in Fakes.Events.OfType<ManagementEvent>().Reverse()) await IManagementEventSubscriptions.InvokeEventAsync(item, default);
+
+        await using var context = _contexts.CreateContext(false);
+        Assert.Equal([(1L, Reference.ConnectionType.Connect), (1L, Reference.ConnectionType.Disconnect), (2L, Reference.ConnectionType.Connect), (2L, Reference.ConnectionType.Disconnect)],
+            (await context.ConnectionHistory.OrderBy(item => item.CreatedDateTime).ToListAsync()).Select(item => (item.ServerId, item.ConnectionType)));
+    }
+
+    private void CollectData()
+    {
+        _ = Activator.CreateInstance(typeof(ServerDataCollector), Hidden, null,
+            Arguments(typeof(ServerDataCollector).GetConstructors().Single()), null);
 
         object?[] Arguments(ConstructorInfo constructor) => constructor.GetParameters().Select(parameter =>
             parameter.ParameterType == typeof(IDatabaseContextFactory) ? _contexts

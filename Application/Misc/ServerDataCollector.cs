@@ -12,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
+using SharedLibraryCore.Events;
 using SharedLibraryCore.Events.Management;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
 using SharedLibraryCore.Interfaces;
@@ -140,7 +141,7 @@ namespace IW4MAdmin.Application.Misc
         }
 
         private Task SaveConnectionInfo(ClientStateEvent stateEvent, CancellationToken token) =>
-            SaveConnections((stateEvent.Client, stateEvent is ClientStateAuthorizeEvent
+            SaveConnections(stateEvent, (stateEvent.Client, stateEvent is ClientStateAuthorizeEvent
                 ? Reference.ConnectionType.Connect
                 : Reference.ConnectionType.Disconnect));
 
@@ -150,12 +151,17 @@ namespace IW4MAdmin.Application.Misc
         /// </summary>
         private Task SaveMoveInfo(ClientMoveEvent moveEvent, CancellationToken token) =>
             moveEvent.Move.PreviousClient is { IsAuthorized: true } previous
-                ? SaveConnections((previous, Reference.ConnectionType.Disconnect), (moveEvent.Client, Reference.ConnectionType.Connect))
+                ? SaveConnections(moveEvent, (previous, Reference.ConnectionType.Disconnect), (moveEvent.Client, Reference.ConnectionType.Connect))
                 : Task.CompletedTask;
 
-        private async Task SaveConnections(params (SharedLibraryCore.Database.Models.EFClient Client, Reference.ConnectionType Type)[] connections)
+        /// <summary>
+        /// They have the time of what happened. Events are handled side by side, so whoever leaves right after a move could
+        /// be saved as gone before they came
+        /// </summary>
+        private async Task SaveConnections(CoreEvent happened, params (SharedLibraryCore.Database.Models.EFClient Client, Reference.ConnectionType Type)[] connections)
         {
             await using var context = _contextFactory.CreateContext(enableTracking: false);
+            var time = happened.CreatedAt.UtcDateTime;
 
             foreach (var (client, type) in connections)
             {
@@ -163,8 +169,10 @@ namespace IW4MAdmin.Application.Misc
                 {
                     ClientId = client.ClientId,
                     ServerId = await client.CurrentServer.GetIdForServer(),
-                    ConnectionType = type
+                    ConnectionType = type,
+                    CreatedDateTime = time
                 });
+                time = time.AddMicroseconds(1); // databases keep no more than that
             }
 
             await context.SaveChangesAsync();

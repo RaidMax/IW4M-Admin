@@ -8,7 +8,6 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Data.Abstractions;
@@ -57,9 +56,6 @@ public sealed class GameInterfacePlugin : IPluginV2
     private readonly IDatabaseContextFactory _contextFactory;
     private readonly IScriptCommandFactory _scriptCommandFactory;
 
-    private const string InDvar = "sv_iw4madmin_in";
-    private const string OutDvar = "sv_iw4madmin_out";
-    private const string MessageChannel = "iw4madmin";
     private const string IntegrationEnabledDvar = "sv_iw4madmin_integration_enabled";
     private const char GroupSeparator = '\x1d';
     private const char RecordSeparator = '\x1e';
@@ -152,8 +148,7 @@ public sealed class GameInterfacePlugin : IPluginV2
         if (serverState is not null)
         {
             _logger.LogInformation("[GameInterface] cleaning up server state for removed server {ServerId}", serverId);
-            serverState.Stop();
-            serverState.StopListening();
+            serverState.Dispose();
             _state.RemoveServerState(serverId);
         }
 
@@ -162,14 +157,12 @@ public sealed class GameInterfacePlugin : IPluginV2
 
     private Task OnMatchStart(MatchStartEvent matchStartEvent, CancellationToken token)
     {
-        // the scripts on the next map use them as well
-        if (_state.GetServerState(matchStartEvent.Server.Id) is not { UsesMessages: false } state) return Task.CompletedTask;
+        if (_state.GetServerState(matchStartEvent.Server.Id) is not { Bus.LastsForMatchOnly: true } state) return Task.CompletedTask;
 
-        state.BusMode = "rcon";
+        state.ChooseBus(null);
 
         // with nobody on, nothing is sent, and one is enough for all the maps until somebody comes
-        var request = FormatEventMessage(true, "GetBusModeRequested", null, -1, -1, []);
-        if (!state.CommandQueue.Contains(request)) state.CommandQueue.Enqueue(request);
+        state.Send(FormatEventMessage(true, "GetBusModeRequested", null, -1, -1, []), onlyOnce: true);
         return Task.CompletedTask;
     }
 
@@ -179,10 +172,9 @@ public sealed class GameInterfacePlugin : IPluginV2
 
     private void InitializeServer(Server server)
     {
-        _state.GetServerState(server.Id)?.StopListening();
+        _state.GetServerState(server.Id)?.Dispose();
         var state = new ServerState(server);
         _state.SetServerState(server.Id, state);
-        state.Listen(MessageChannel);
         _logger.LogDebug("[GameInterface] initializing game interface for {ServerId}", server.Id);
         StartLoop(server, state);
     }
@@ -214,15 +206,7 @@ public sealed class GameInterfacePlugin : IPluginV2
             // todo: this might not work for all games
             server.RconParser.Configuration.FloodProtectInterval = 150;
 
-            // Clear any stale dvar state from a previous session
-            await SetDvarValueAsync(server, InDvar, "", token);
-
-            // Only scripts that use messages answer this. Until one does, it is dvars or files
-            if (state.Messages is not null)
-            {
-                await state.Messages.SendScriptMessageAsync(MessageChannel,
-                    FormatEventMessage(true, "GetBusModeRequested", null, -1, -1, null), token);
-            }
+            await state.StartBusAsync(FormatEventMessage(true, "GetBusModeRequested", null, -1, -1, null), token);
 
             // Request bus mode and available commands from the game
             QueueEventMessage(server, true, "GetBusModeRequested", null, null, null,
@@ -233,22 +217,15 @@ public sealed class GameInterfacePlugin : IPluginV2
             // Phase 2: Main polling loop
             while (!token.IsCancellationRequested)
             {
-                if (!state.IncomingMessages.IsEmpty || state.UsesMessages)
-                {
-                    await ExchangeMessagesAsync(server, state, token);
-                    await Task.Delay(MessageInterval, token);
-                    continue;
-                }
+                await Task.Delay(state.Bus.Interval ?? TimeSpan.FromMilliseconds(CalculateDelay(server)), token);
 
-                await Task.Delay(CalculateDelay(server), token);
-
-                if (server.ConnectedClients.Count == 0 && !Utilities.IsDevelopment)
+                if (state.Bus.PausesWithoutPlayers && server.ConnectedClients.Count == 0 && !Utilities.IsDevelopment)
                 {
                     _logger.LogDebug("[GameInterface] no clients connected, pausing loop for {ServerId}", server.Id);
                     return; // loop exits; OnClientEnteredMatch will restart it
                 }
 
-                await PollServerAsync(server, state, token);
+                await ExchangeAsync(server, state, token);
             }
         }
         catch (OperationCanceledException)
@@ -266,59 +243,20 @@ public sealed class GameInterfacePlugin : IPluginV2
         }
     }
 
-    // nothing is asked of the server for this
-    private static readonly TimeSpan MessageInterval = TimeSpan.FromMilliseconds(50);
-
-    private async Task ExchangeMessagesAsync(Server server, ServerState state, CancellationToken token)
+    private async Task ExchangeAsync(Server server, ServerState state, CancellationToken token)
     {
         try
         {
-            while (state.IncomingMessages.TryDequeue(out var input))
+            // what is received may choose another bus, which goes on with what this one has not sent
+            var bus = state.Bus;
+
+            foreach (var input in await bus.ReceiveAsync(token))
             {
-                _logger.LogDebug("[GameInterface] received message from {ServerId}: {Input}", server.Id, input);
-                state.UsesMessages = true;
+                _logger.LogDebug("[GameInterface] received data from {ServerId}: {Input}", server.Id, input);
                 await ProcessEventMessageAsync(input, server, token);
             }
 
-            while (state.UsesMessages && state.CommandQueue.TryDequeue(out var outgoing))
-            {
-                await state.Messages!.SendScriptMessageAsync(MessageChannel, outgoing, token);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning("[GameInterface] messages could not be exchanged with {ServerId}: {Exception}",
-                server.Id, ex.ToString());
-        }
-    }
-
-    private async Task PollServerAsync(Server server, ServerState state, CancellationToken token)
-    {
-        try
-        {
-            var input = await GetDvarValueAsync(server, InDvar, token);
-
-            if (string.IsNullOrEmpty(input) || input == "null")
-            {
-                // No data from game — send next outgoing message if queued
-                if (!state.CommandQueue.TryDequeue(out var outgoing)) return;
-                _logger.LogDebug("[GameInterface] sending queued command to {ServerId}", server.Id);
-                await SetDvarValueAsync(server, OutDvar, outgoing, token);
-
-                return;
-            }
-
-            _logger.LogDebug("[GameInterface] received data from {ServerId}: {Input}", server.Id, input);
-
-            // Acknowledge receipt by clearing the inbound dvar
-            await SetDvarValueAsync(server, InDvar, "", token);
-
-            // Process the message from the game
-            await ProcessEventMessageAsync(input, server, token);
+            await bus.SendPendingAsync(token);
         }
         catch (OperationCanceledException)
         {
@@ -326,40 +264,9 @@ public sealed class GameInterfacePlugin : IPluginV2
         } // let the outer loop handle cancellation
         catch (Exception ex)
         {
-            _logger.LogWarning("[GameInterface] poll iteration failed for {ServerId}: {Exception}",
+            _logger.LogWarning("[GameInterface] data could not be exchanged with {ServerId}: {Exception}",
                 server.Id, ex.ToString());
         }
-    }
-
-    /// <summary>
-    /// Reads a dvar value, using file bus or direct RCon depending on current bus mode.
-    /// </summary>
-    private async Task<string> GetDvarValueAsync(Server server, string dvarName, CancellationToken token)
-    {
-        if (_state.GetServerState(server.Id) is { BusMode: "file" } state)
-        {
-            var path = Path.Combine(state.BusDir, state.FileFor(dvarName == InDvar));
-            return await File.ReadAllTextAsync(path, token);
-        }
-
-        var dvar = await server.GetDvarAsync(dvarName, "", token);
-        return dvar?.Value ?? "";
-    }
-
-    /// <summary>
-    /// Writes a dvar value, using file bus or direct RCon depending on current bus mode.
-    /// </summary>
-    private async Task SetDvarValueAsync(Server server, string dvarName, string value, CancellationToken token)
-    {
-        if (_state.GetServerState(server.Id) is { BusMode: "file" } state)
-        {
-            var path = Path.Combine(state.BusDir, state.FileFor(dvarName == InDvar));
-            _logger.LogDebug("[GameInterface] writing {Value} to {File}", value, path);
-            await File.WriteAllTextAsync(path, value, token);
-            return;
-        }
-
-        await server.SetDvarAsync(dvarName, value, token);
     }
 
     #endregion
@@ -557,10 +464,6 @@ public sealed class GameInterfacePlugin : IPluginV2
 
             _logger.LogDebug("[GameInterface] web response length={Length}", responseString.Length);
 
-            // a message arrives as it is, but a dvar goes through the console
-            var quoteReplace = _state.GetServerState(server.Id) is { UsesMessages: true } ? "\""
-                : server.GameCode == Reference.Game.T6 ? "\\\\\\\"" : "\\\"";
-
             var cleaned = responseString
                 .Replace("\n", "", StringComparison.Ordinal)
                 .Replace("\t", "", StringComparison.Ordinal);
@@ -583,7 +486,7 @@ public sealed class GameInterfacePlugin : IPluginV2
                     {
                         ["entity"] = entity,
                         ["remaining"] = (chunks.Count - (i + 1)).ToString(CultureInfo.InvariantCulture),
-                        ["response"] = chunks[i].Replace("\"", quoteReplace, StringComparison.Ordinal)
+                        ["response"] = chunks[i]
                     });
             }
         }
@@ -602,10 +505,12 @@ public sealed class GameInterfacePlugin : IPluginV2
         }
     }
 
-    // Scripts send "name:value,name:value," and a value can have both signs as well
+    /// <summary>Reads "name:value,name:value,". A value cannot have a comma</summary>
     internal static IEnumerable<(string Name, string Value)> ParseHeaders(string headers) =>
-        Regex.Matches(headers, @"(?:^|,)\s*(?<name>[A-Za-z0-9-]+)\s*:(?<value>.*?)(?=,\s*[A-Za-z0-9-]+\s*:|,?\s*$)")
-            .Select(match => (match.Groups["name"].Value, match.Groups["value"].Value.Trim()));
+        headers.Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(header => header.Split(':', 2, StringSplitOptions.TrimEntries))
+            .Where(header => header.Length == 2)
+            .Select(header => (header[0], header[1]));
 
     private void HandleRegisterCommandRequested(GameInterfaceEvent eventData)
     {
@@ -656,8 +561,7 @@ public sealed class GameInterfacePlugin : IPluginV2
 
     private void HandleGetBusModeRequested(GameInterfaceEvent eventData, IGameServer server)
     {
-        // that it came as a message says it all, and the other servers may use something else
-        if (_state.GetServerState(server.Id) is not { UsesMessages: false } state) return;
+        if (_state.GetServerState(server.Id) is not { } state) return;
 
         if (eventData.Data is not Dictionary<string, string> dataDict) return;
 
@@ -673,22 +577,9 @@ public sealed class GameInterfacePlugin : IPluginV2
             }
         }
 
-        if (!dataDict.TryGetValue("directory", out var directory) || !dataDict.TryGetValue("mode", out var mode))
-            return;
-
-        state.BusDir = directory.Replace("'", "", StringComparison.Ordinal)
-            .Replace("\"", "", StringComparison.Ordinal);
-
-        if (mode == "file"
-            && dataDict.TryGetValue("inLocation", out var inLoc)
-            && dataDict.TryGetValue("outLocation", out var outLoc))
-        {
-            state.BusFileIn = inLoc;
-            state.BusFileOut = outLoc;
-        }
-
-        state.BusMode = mode;
-        _logger.LogDebug("[GameInterface] setting bus mode of {ServerId} to {Mode} dir={Dir}", server.Id, mode, state.BusDir);
+        // files can only be used once the script has said where they are
+        state.ChooseBus(dataDict);
+        _logger.LogDebug("[GameInterface] {ServerId} uses {Bus}", server.Id, state.Bus.GetType().Name);
     }
 
     #endregion
@@ -704,7 +595,7 @@ public sealed class GameInterfacePlugin : IPluginV2
         var output = FormatEventMessage(responseExpected, eventType, subType,
             origin?.ClientNumber ?? -1, target?.ClientNumber ?? -1, data);
 
-        serverState.CommandQueue.Enqueue(output);
+        serverState.Send(output);
     }
 
     private void SendScriptCommand(IGameServer server, string command, EFClient? origin, EFClient? target,
@@ -752,7 +643,7 @@ public sealed class GameInterfacePlugin : IPluginV2
     {
         var enabled = _state.GetServerState(server.Id) is { Enabled: true };
         if (!enabled)
-            origin.Tell(Utilities.CurrentLocalization.LocalizationIndex["PLUGINS_GAMEINTERFACE_NOT_ENABLED"]);
+            origin.Tell(GameInterfaceTexts.Get(_translationLookup, "PLUGINS_GAMEINTERFACE_NOT_ENABLED", "Game interface is not enabled on this server"));
         return enabled;
     }
 
@@ -865,54 +756,69 @@ public class GameInterfaceState
     {
         foreach (var state in _servers.Values)
         {
-            state.Stop();
-            state.StopListening();
+            state.Dispose();
         }
     }
 }
 
-public class ServerState(Server server)
+public sealed class ServerState : IDisposable
 {
-    public Server Server { get; } = server;
-    public bool Enabled { get; set; }
+    private readonly Lock _lock = new();
+    private readonly MessageBus? _messages;
 
-    // How the server's scripts exchange data, if not by messages
-    public string BusMode { get; set; } = "rcon";
+    public ServerState(Server server)
+    {
+        Server = server;
+        Bus = new DvarBus(server);
+
+        // the server's connection carries messages, but its scripts may still use dvars
+        if (server.Connection is IScriptMessageConnection connection) _messages = new MessageBus(connection, () => UseBus(_messages!));
+    }
+
+    public Server Server { get; }
+    public bool Enabled { get; set; }
 
     /// <summary>Set if the server's scripts are from before they told their version</summary>
     public bool HasFormerScripts { get; set; }
 
-    public string BusDir { get; set; } = "";
-    public string BusFileIn { get; set; } = "";
-    public string BusFileOut { get; set; } = "";
-    public string FileFor(bool isInbound) => isInbound ? BusFileIn : BusFileOut;
+    /// <summary>How data is exchanged with the server's scripts</summary>
+    public ScriptBus Bus { get; private set; }
 
-    public ConcurrentQueue<string> CommandQueue { get; } = new();
     public CancellationTokenSource? LoopCts { get; set; }
     public Task? LoopTask { get; set; }
 
-    /// <summary>Set if the server's connection carries messages. Its scripts may still use dvars</summary>
-    public IScriptMessageConnection? Messages { get; } = server.Connection as IScriptMessageConnection;
-
-    public ConcurrentQueue<string> IncomingMessages { get; } = new();
-    public bool UsesMessages { get; set; }
-
-    private Action<string, string>? _listener;
-
-    public void Listen(string onChannel)
+    /// <summary>Sends something as soon as there is room for it</summary>
+    /// <param name="onlyOnce">Not if the same still waits to be sent</param>
+    public void Send(string message, bool onlyOnce = false)
     {
-        if (Messages is null) return;
-
-        _listener = (channel, text) =>
+        lock (_lock)
         {
-            if (channel == onChannel) IncomingMessages.Enqueue(text);
-        };
-        Messages.ScriptMessageReceived += _listener;
+            if (!onlyOnce || !Bus.Pending.Contains(message)) Bus.Pending.Enqueue(message);
+        }
     }
 
-    public void StopListening()
+    /// <summary>Uses what the scripts have said they do, or dvars until they have</summary>
+    public void ChooseBus(IReadOnlyDictionary<string, string>? settings) =>
+        UseBus(FileBus.TryCreate(settings) ?? (ScriptBus)new DvarBus(Server));
+
+    private void UseBus(ScriptBus bus)
     {
-        if (Messages is not null) Messages.ScriptMessageReceived -= _listener;
+        lock (_lock)
+        {
+            // that they have sent a message says it all
+            if (Bus is MessageBus) return;
+
+            while (Bus.Pending.TryDequeue(out var message)) bus.Pending.Enqueue(message);
+            Bus = bus;
+        }
+    }
+
+    /// <summary>Gets rid of what is left of an earlier session, and finds out if the scripts use messages</summary>
+    /// <param name="question">Only scripts that do can answer this</param>
+    public async Task StartBusAsync(string question, CancellationToken token)
+    {
+        await Bus.ClearAsync(token);
+        if (_messages is not null) await _messages.SendAsync(question, token);
     }
 
     public void Stop()
@@ -921,6 +827,149 @@ public class ServerState(Server server)
         LoopCts?.Dispose();
         LoopCts = null;
     }
+
+    public void Dispose()
+    {
+        Stop();
+        _messages?.Dispose();
+    }
+}
+
+/// <summary>A way to exchange data with the scripts of a server</summary>
+public abstract class ScriptBus
+{
+    /// <summary>What has to be sent, in this order</summary>
+    public ConcurrentQueue<string> Pending { get; } = new();
+
+    /// <summary>How long to wait between two exchanges. Null for the interval in the settings, if it asks something of the server</summary>
+    public virtual TimeSpan? Interval => null;
+
+    public virtual bool PausesWithoutPlayers => true;
+
+    /// <summary>The scripts of the next match may use another</summary>
+    public virtual bool LastsForMatchOnly => true;
+
+    public abstract Task ClearAsync(CancellationToken token);
+    public abstract Task<IReadOnlyCollection<string>> ReceiveAsync(CancellationToken token);
+    public abstract Task SendPendingAsync(CancellationToken token);
+}
+
+/// <summary>One place for each direction, which holds one message until the other side has emptied it</summary>
+public abstract class MailboxBus : ScriptBus
+{
+    private bool _hasReceived;
+
+    protected abstract Task<string> ReadInAsync(CancellationToken token);
+    protected abstract Task WriteInAsync(string value, CancellationToken token);
+    protected abstract Task WriteOutAsync(string value, CancellationToken token);
+
+    public override Task ClearAsync(CancellationToken token) => WriteInAsync("", token);
+
+    public override async Task<IReadOnlyCollection<string>> ReceiveAsync(CancellationToken token)
+    {
+        var message = await ReadInAsync(token);
+        _hasReceived = !string.IsNullOrEmpty(message) && message != "null";
+        if (!_hasReceived) return [];
+
+        await ClearAsync(token);
+        return [message];
+    }
+
+    public override async Task SendPendingAsync(CancellationToken token)
+    {
+        // one thing at a time, and what the game has to say goes first
+        if (!_hasReceived && Pending.TryDequeue(out var message)) await WriteOutAsync(message, token);
+    }
+}
+
+public sealed class DvarBus(Server server) : MailboxBus
+{
+    private const string InDvar = "sv_iw4madmin_in";
+    private const string OutDvar = "sv_iw4madmin_out";
+
+    protected override async Task<string> ReadInAsync(CancellationToken token) =>
+        (await server.GetDvarAsync(InDvar, "", token))?.Value ?? "";
+
+    protected override Task WriteInAsync(string value, CancellationToken token) =>
+        server.SetDvarAsync(InDvar, value, token);
+
+    // goes through the console, where a quote would end the value
+    protected override Task WriteOutAsync(string value, CancellationToken token) =>
+        server.SetDvarAsync(OutDvar, value.Replace("\"", "\\\"", StringComparison.Ordinal), token);
+}
+
+public sealed class FileBus(string inFile, string outFile) : MailboxBus
+{
+    /// <returns>null if the scripts do not use files</returns>
+    public static FileBus? TryCreate(IReadOnlyDictionary<string, string>? settings)
+    {
+        if (settings?.GetValueOrDefault("mode") != "file"
+            || !settings.TryGetValue("directory", out var directory)
+            || !settings.TryGetValue("inLocation", out var inFile)
+            || !settings.TryGetValue("outLocation", out var outFile))
+        {
+            return null;
+        }
+
+        directory = directory.Replace("'", "", StringComparison.Ordinal).Replace("\"", "", StringComparison.Ordinal);
+        return new FileBus(Path.Combine(directory, inFile), Path.Combine(directory, outFile));
+    }
+
+    protected override Task<string> ReadInAsync(CancellationToken token) => File.ReadAllTextAsync(inFile, token);
+
+    protected override Task WriteInAsync(string value, CancellationToken token) =>
+        File.WriteAllTextAsync(inFile, value, token);
+
+    protected override Task WriteOutAsync(string value, CancellationToken token) =>
+        File.WriteAllTextAsync(outFile, value, token);
+}
+
+/// <summary>Messages over the server's connection, which come by themselves and wait in line</summary>
+public sealed class MessageBus : ScriptBus, IDisposable
+{
+    private const string Channel = "iw4madmin";
+
+    private readonly ConcurrentQueue<string> _received = new();
+    private readonly IScriptMessageConnection _connection;
+    private readonly Action _onUsed;
+
+    /// <param name="onUsed">Called when the scripts send something</param>
+    public MessageBus(IScriptMessageConnection connection, Action onUsed)
+    {
+        _connection = connection;
+        _onUsed = onUsed;
+        _connection.ScriptMessageReceived += OnReceived;
+    }
+
+    public override TimeSpan? Interval => TimeSpan.FromMilliseconds(50);
+    public override bool PausesWithoutPlayers => false;
+    public override bool LastsForMatchOnly => false;
+
+    private void OnReceived(string channel, string message)
+    {
+        if (channel != Channel) return;
+        _received.Enqueue(message);
+        _onUsed();
+    }
+
+    public Task SendAsync(string message, CancellationToken token) =>
+        _connection.SendScriptMessageAsync(Channel, message, token);
+
+    public override Task ClearAsync(CancellationToken token) => Task.CompletedTask;
+
+    public override Task<IReadOnlyCollection<string>> ReceiveAsync(CancellationToken token)
+    {
+        var messages = new List<string>();
+        while (_received.TryDequeue(out var message)) messages.Add(message);
+        return Task.FromResult<IReadOnlyCollection<string>>(messages);
+    }
+
+    public override async Task SendPendingAsync(CancellationToken token)
+    {
+        while (Pending.TryDequeue(out var message)) await SendAsync(message, token);
+    }
+
+    public void Dispose() => _connection.ScriptMessageReceived -= OnReceived;
 }
 
 public class GameInterfaceEvent
@@ -940,45 +989,42 @@ public class GameInterfaceConfig
 
 #region Commands
 
+/// <summary>English for texts that the translations do not have yet</summary>
+internal static class GameInterfaceTexts
+{
+    public static string Get(ITranslationLookup lookup, string key, string english) =>
+        lookup[key] is { Length: > 0 } text && text != key ? text : english;
+}
+
+/// <summary>Which games have what a command needs</summary>
+public static class ScriptGames
+{
+    public static readonly Game[] All =
+        [Game.IW1, Game.UO, Game.IW2, Game.IW3, Game.IW4, Game.IW5, Game.IW6, Game.T4, Game.T5, Game.T6, Game.T7];
+
+    // the oldest games have nothing to make a player faster
+    public static readonly Game[] Speed =
+        [Game.IW3, Game.IW4, Game.IW5, Game.IW6, Game.T4, Game.T5, Game.T6, Game.T7];
+
+    public static readonly Game[] Perks = [Game.IW3, Game.IW4, Game.IW5, Game.T4, Game.T5, Game.T6, Game.T7];
+    public static readonly Game[] Killstreaks = [Game.IW3, Game.IW4, Game.IW5, Game.T4, Game.T5, Game.T6, Game.T7];
+    public static readonly Game[] Visions = [Game.IW4, Game.IW5];
+    public static readonly Game[] Zombies = [Game.T4, Game.T5, Game.T6, Game.T7];
+}
+
+/// <summary>Who a command is used on</summary>
+public enum CommandTarget
+{
+    Nobody,
+    Player,
+
+    /// <summary>Whoever uses it, if they name nobody</summary>
+    SelfOrPlayer
+}
+
 /// <summary>A command that a game's scripts carry out. They answer the player themselves</summary>
 public abstract class GameInterfaceCommand : Command
 {
-    private readonly GameInterfaceState _state;
-
-    protected GameInterfaceCommand(CommandConfiguration config, ITranslationLookup translationLookup,
-        GameInterfaceState state, string name, string alias, string description,
-        Data.Models.Client.EFClient.Permission permission, Game[]? games = null, bool requiresTarget = false,
-        params CommandArgument[] arguments) : base(config, translationLookup)
-    {
-        _state = state;
-        ForgetFormerGames(config);
-        Name = name;
-        Alias = alias;
-        Category = CommandCategories.Fun;
-        Description = description;
-        Permission = permission;
-        SupportedGames = games ?? AllScriptGames;
-        RequiresTarget = requiresTarget;
-        Arguments = requiresTarget ? [Required("player"), .. arguments] : arguments;
-    }
-
-    // What a command supported when it was first used stays in the settings. That is only for the owner to
-    // decide if they changed it, and not if it is the list of an earlier version
-    private static readonly Game[][] FormerGames =
-    [
-        [Game.IW4, Game.IW5], [Game.IW4, Game.IW5, Game.T5, Game.T6], [Game.IW4, Game.IW5, Game.T4, Game.T5, Game.T6]
-    ];
-
-    private void ForgetFormerGames(CommandConfiguration? config)
-    {
-        if (config?.Commands is null || !config.Commands.TryGetValue(GetType().Name, out var saved)) return;
-
-        if (FormerGames.Any(games => games.ToHashSet().SetEquals(saved.SupportedGames ?? [])))
-        {
-            saved.SupportedGames = [];
-        }
-    }
-
     // all that the scripts could do before they told their version
     private static readonly HashSet<string> FormerScriptCommands =
     [
@@ -986,18 +1032,39 @@ public abstract class GameInterfaceCommand : Command
         "PlayerToMe", "NoClip"
     ];
 
+    // which they only did to whoever used it
+    private static readonly HashSet<string> FormerSelfOnlyCommands = ["Hide", "NoClip"];
+
+    private readonly GameInterfaceState _state;
+
+    /// <param name="description">In English, for when there is no translation</param>
+    protected GameInterfaceCommand(CommandConfiguration config, ITranslationLookup translationLookup,
+        GameInterfaceState state, string name, string alias, string description,
+        Data.Models.Client.EFClient.Permission permission, Game[] games, CommandTarget target, params CommandArgument[] arguments) : base(config, translationLookup)
+    {
+        _state = state;
+        Name = name;
+        Alias = alias;
+        Category = CommandCategories.Fun;
+        Description = Text($"COMMANDS_{name.ToUpperInvariant()}_DESC", description);
+        Permission = permission;
+        SupportedGames = games;
+        RequiresTarget = target != CommandTarget.Nobody;
+        TargetsSelfByDefault = target == CommandTarget.SelfOrPlayer;
+        Arguments = RequiresTarget
+            ? [Player(translationLookup, required: !TargetsSelfByDefault), .. arguments]
+            : arguments;
+    }
+
     /// <summary>What the scripts know the command as</summary>
     protected abstract string ScriptCommand { get; }
 
+    /// <summary>What the scripts are told to do, and to whom</summary>
+    protected virtual (string ScriptCommand, EFClient? Target) GetOrder(GameEvent gameEvent) =>
+        (ScriptCommand, RequiresTarget ? gameEvent.Target : null);
+
     /// <summary>What goes with it. Nothing is sent if this is null, and the player has been told why</summary>
     protected virtual Dictionary<string, string>? GetData(GameEvent gameEvent) => [];
-
-    /// <summary>Who it is used on, if anybody. False if the player has been told that there is no such player</summary>
-    protected virtual bool TryGetTarget(GameEvent gameEvent, out EFClient? target)
-    {
-        target = gameEvent.Target;
-        return true;
-    }
 
     public override Task ExecuteAsync(GameEvent gameEvent)
     {
@@ -1005,56 +1072,48 @@ public abstract class GameInterfaceCommand : Command
 
         if (_state.GetServerState(gameEvent.Owner.Id) is not { Enabled: true } serverState)
         {
-            gameEvent.Origin.Tell(Utilities.CurrentLocalization.LocalizationIndex["PLUGINS_GAMEINTERFACE_NOT_ENABLED"]);
+            gameEvent.Origin.Tell(Text("NOT_ENABLED", "Game interface is not enabled on this server"));
             return Task.CompletedTask;
         }
+
+        var (scriptCommand, target) = GetOrder(gameEvent);
 
         // those ignore what they do not know, so nobody would get an answer
-        if (serverState.HasFormerScripts && !FormerScriptCommands.Contains(ScriptCommand))
+        if (serverState.HasFormerScripts && (!FormerScriptCommands.Contains(scriptCommand) ||
+                                             FormerSelfOnlyCommands.Contains(scriptCommand) && target != gameEvent.Origin))
         {
-            const string outdated = "PLUGINS_GAMEINTERFACE_OUTDATED";
-            var text = Utilities.CurrentLocalization.LocalizationIndex[outdated];
-            gameEvent.Origin.Tell(text == outdated
-                ? "The game interface scripts on this server are too old for this command and need to be updated"
-                : text);
+            gameEvent.Origin.Tell(Text("OUTDATED",
+                "The game interface scripts on this server are too old for this command and need to be updated"));
             return Task.CompletedTask;
         }
 
-        if (TryGetTarget(gameEvent, out var target) && GetData(gameEvent) is { } data)
+        var targetSlot = SlotOf(target, gameEvent.Owner);
+
+        // it must not fall back to whoever used it
+        if (target is not null && targetSlot < 0)
         {
-            serverState.CommandQueue.Enqueue(GameInterfacePlugin.FormatEventMessage(false, "ExecuteCommandRequested",
-                ScriptCommand, NumberOn(gameEvent, gameEvent.Origin), NumberOn(gameEvent, target), data));
+            gameEvent.Origin.Tell(_translationLookup["COMMAND_TARGET_NOTFOUND"]);
+            return Task.CompletedTask;
+        }
+
+        if (GetData(gameEvent) is { } data)
+        {
+            serverState.Send(GameInterfacePlugin.FormatEventMessage(false, "ExecuteCommandRequested", scriptCommand,
+                SlotOf(gameEvent.Origin, gameEvent.Owner), targetSlot, data));
         }
 
         return Task.CompletedTask;
     }
 
-    // Somebody on another server, or on the web front, has no number here, and theirs may be someone else's
-    private static int NumberOn(GameEvent gameEvent, EFClient? client) =>
-        client is not null && gameEvent.Owner.Clients.Contains(client) ? client.ClientNumber : -1;
+    /// <summary>
+    /// The slot of a client on a server, or -1 if they are not on it. Commands also come from the web front and from other
+    /// servers, and the slot such a client has there would be somebody else's here
+    /// </summary>
+    private static int SlotOf(EFClient? client, Server server) =>
+        client is not null && server.Clients.Contains(client) ? client.ClientNumber : -1;
 
-    /// <summary>The player named in the command, or whoever used it if none is</summary>
-    protected EFClient? GetOptionalTarget(GameEvent gameEvent)
-    {
-        var name = gameEvent.Data?.Trim().Trim('"') ?? "";
-
-        if (name.Length == 0) return gameEvent.Origin;
-
-        if (name.Length < 3 && int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
-                            && number < gameEvent.Owner.Clients.Count && gameEvent.Owner.Clients[number] is { } inSlot)
-        {
-            return inSlot;
-        }
-
-        var found = gameEvent.Owner.GetClientByName(name);
-        if (found.Count == 1) return found[0];
-
-        gameEvent.Origin.Tell(_translationLookup[found.Count == 0 ? "COMMAND_TARGET_NOTFOUND" : "COMMAND_TARGET_MULTI"]);
-        return null;
-    }
-
-    /// <summary>A number from the command, or null after telling how to use it</summary>
-    protected int? GetNumber(GameEvent gameEvent, string? text, int least, int most)
+    /// <summary>The number given to the command. Null if it is none or out of range, and the player has been told how to use it</summary>
+    protected int? ReadNumber(GameEvent gameEvent, string? text, int least, int most)
     {
         if (int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number)
             && number >= least && number <= most)
@@ -1066,38 +1125,23 @@ public abstract class GameInterfaceCommand : Command
         return null;
     }
 
-    protected static CommandArgument Required(string name) => new() { Name = name, Required = true };
-    protected static CommandArgument Optional(string name) => new() { Name = name, Required = false };
+    private string Text(string key, string english) =>
+        GameInterfaceTexts.Get(_translationLookup, $"PLUGINS_GAMEINTERFACE_{key}", english);
 
-    protected static readonly Game[] AllScriptGames =
-        [Game.IW1, Game.UO, Game.IW2, Game.IW3, Game.IW4, Game.IW5, Game.IW6, Game.T4, Game.T5, Game.T6, Game.T7];
+    /// <param name="name">In English, for when there is no translation</param>
+    protected static CommandArgument Argument(ITranslationLookup lookup, string key, string name, bool required = true) =>
+        new() { Name = GameInterfaceTexts.Get(lookup, $"PLUGINS_GAMEINTERFACE_ARGS_{key}", name), Required = required };
 
-    // the oldest games have nothing to make a player faster
-    protected static readonly Game[] SpeedGames =
-        [Game.IW3, Game.IW4, Game.IW5, Game.IW6, Game.T4, Game.T5, Game.T6, Game.T7];
+    protected static CommandArgument Player(ITranslationLookup lookup, bool required = true) =>
+        new() { Name = GameInterfaceTexts.Get(lookup, "COMMANDS_ARGS_PLAYER", "player"), Required = required };
 
-    protected static readonly Game[] PerkGames = [Game.IW3, Game.IW4, Game.IW5, Game.T4, Game.T5, Game.T6, Game.T7];
-    protected static readonly Game[] KillstreakGames = [Game.IW3, Game.IW4, Game.IW5, Game.T4, Game.T5, Game.T6, Game.T7];
-    protected static readonly Game[] VisionGames = [Game.IW4, Game.IW5];
-    protected static readonly Game[] ZombiesGames = [Game.T4, Game.T5, Game.T6, Game.T7];
-}
-
-/// <summary>Without a name, it is for whoever uses it</summary>
-public abstract class SelfOrPlayerCommand(CommandConfiguration config, ITranslationLookup translationLookup,
-    GameInterfaceState state, string name, string alias, string description, Data.Models.Client.EFClient.Permission permission)
-    : GameInterfaceCommand(config, translationLookup, state, name, alias, description, permission,
-        arguments: Optional("player"))
-{
-    protected override bool TryGetTarget(GameEvent gameEvent, out EFClient? target)
-    {
-        target = GetOptionalTarget(gameEvent);
-        return target is not null;
-    }
+    /// <summary>One that has to be written as it is shown</summary>
+    protected static CommandArgument Literal(string name) => new() { Name = name, Required = true };
 }
 
 public class GiveWeaponCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "giveweapon", "gw", "gives specified weapon",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, AllScriptGames, true, Required("weapon name"))
+    : GameInterfaceCommand(config, translationLookup, state, "giveweapon", "gw", "gives yourself or a player a weapon",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer, Argument(translationLookup, "WEAPON", "weapon name"))
 {
     protected override string ScriptCommand => "GiveWeapon";
 
@@ -1106,36 +1150,36 @@ public class GiveWeaponCommand(CommandConfiguration config, ITranslationLookup t
 }
 
 public class TakeWeaponsCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "takeweapons", "tw", "take all weapons from specified player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, AllScriptGames, true)
+    : GameInterfaceCommand(config, translationLookup, state, "takeweapons", "tw", "takes all weapons from yourself or a player",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "TakeWeapons";
 }
 
 public class GiveAmmoCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : SelfOrPlayerCommand(config, translationLookup, state, "ammo", "am", "refills the ammo of yourself or a player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "ammo", "am", "refills the ammo of yourself or a player",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "GiveAmmo";
 }
 
 public class HealCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : SelfOrPlayerCommand(config, translationLookup, state, "heal", "hl", "gives yourself or a player full health",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "heal", "hl", "gives yourself or a player full health",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "Heal";
 }
 
 public class GodCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : SelfOrPlayerCommand(config, translationLookup, state, "god", "gm", "switches god mode on or off for yourself or a player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "god", "gm", "switches god mode on or off for yourself or a player",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "God";
 }
 
 public class SwitchTeamCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "switchteam", "st", "switches specified player to the opposite team",
-        Data.Models.Client.EFClient.Permission.Administrator, AllScriptGames, true)
+    : GameInterfaceCommand(config, translationLookup, state, "switchteam", "st", "switches yourself or a player to the opposite team",
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     public override string Category => CommandCategories.Players;
     protected override string ScriptCommand => "SwitchTeams";
@@ -1143,7 +1187,7 @@ public class SwitchTeamCommand(CommandConfiguration config, ITranslationLookup t
 
 public class BalanceTeamsCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "balance", "bal", "moves players until the teams are balanced",
-        Data.Models.Client.EFClient.Permission.Administrator)
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.Nobody)
 {
     public override string Category => CommandCategories.Server;
     protected override string ScriptCommand => "BalanceTeams";
@@ -1151,21 +1195,25 @@ public class BalanceTeamsCommand(CommandConfiguration config, ITranslationLookup
 
 public class LockControlsCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "lockcontrols", "lc", "locks target player's controls",
-        Data.Models.Client.EFClient.Permission.Administrator, AllScriptGames, true)
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.Player)
 {
     protected override string ScriptCommand => "LockControls";
 }
 
 public class FreezeAllCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "freeze", "fz", "locks or unlocks the controls of everybody but yourself",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "freeze", "fz", "locks or unlocks the controls of a player, or of everybody but yourself",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "FreezeAll";
+
+    // without a name it is for everybody else
+    protected override (string ScriptCommand, EFClient? Target) GetOrder(GameEvent gameEvent) =>
+        gameEvent.Target == gameEvent.Origin ? (ScriptCommand, null) : ("LockControls", gameEvent.Target);
 }
 
 public class SlapCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "slap", "slp", "throws a player into the air, with damage if you want",
-        Data.Models.Client.EFClient.Permission.Administrator, AllScriptGames, true, Optional("damage"))
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.Player, Argument(translationLookup, "DAMAGE", "damage", required: false))
 {
     protected override string ScriptCommand => "Slap";
 
@@ -1173,41 +1221,41 @@ public class SlapCommand(CommandConfiguration config, ITranslationLookup transla
     {
         if (string.IsNullOrWhiteSpace(gameEvent.Data)) return [];
 
-        return GetNumber(gameEvent, gameEvent.Data, 0, 1000) is { } damage
+        return ReadNumber(gameEvent, gameEvent.Data, 0, 1000) is { } damage
             ? new() { ["damage"] = damage.ToString(CultureInfo.InvariantCulture) }
             : null;
     }
 }
 
 public class SetSpeedCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "speed", "spd", "sets how fast a player is in percent, 100 is normal",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, SpeedGames, true, Required("percent"))
+    : GameInterfaceCommand(config, translationLookup, state, "speed", "spd", "sets how fast you or a player are in percent, 100 is normal",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.Speed, CommandTarget.SelfOrPlayer, Argument(translationLookup, "PERCENT", "percent"))
 {
     protected override string ScriptCommand => "SetSpeed";
 
     protected override Dictionary<string, string>? GetData(GameEvent gameEvent) =>
-        GetNumber(gameEvent, gameEvent.Data, 10, 500) is { } number
+        ReadNumber(gameEvent, gameEvent.Data, 10, 500) is { } number
             ? new() { ["percent"] = number.ToString(CultureInfo.InvariantCulture) }
             : null;
 }
 
 public class NoClipCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "noclip", "nc", "enable noclip on yourself ingame",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "noclip", "nc", "switches noclip on or off for yourself or a player",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "NoClip";
 }
 
 public class HideCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "hide", "hi", "hide yourself ingame",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "hide", "hi", "hides or shows yourself or a player",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "Hide";
 }
 
 public class AlertCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "alert", "alr", "alert a player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, AllScriptGames, true, Required("message"))
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.Player, new CommandArgument { Name = GameInterfaceTexts.Get(translationLookup, "COMMANDS_ARGS_MESSAGE", "message"), Required = true })
 {
     protected override string ScriptCommand => "Alert";
 
@@ -1216,29 +1264,29 @@ public class AlertCommand(CommandConfiguration config, ITranslationLookup transl
 }
 
 public class WhereCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : SelfOrPlayerCommand(config, translationLookup, state, "where", "wh", "shows the position of yourself or a player, as goto takes it",
-        Data.Models.Client.EFClient.Permission.Administrator)
+    : GameInterfaceCommand(config, translationLookup, state, "where", "wh", "shows the position of yourself or a player, as goto takes it",
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "Where";
 }
 
 public class GotoPlayerCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "gotoplayer", "g2p", "teleport to a player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, AllScriptGames, true)
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.Player)
 {
     protected override string ScriptCommand => "Goto";
 }
 
 public class PlayerToMeCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "playertome", "p2m", "teleport a player to you",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, AllScriptGames, true)
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.Player)
 {
     protected override string ScriptCommand => "PlayerToMe";
 }
 
 public class GotoCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "goto", "g2", "teleport to a position",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, AllScriptGames, false, Required("x"), Required("y"), Required("z"))
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.Nobody, Literal("x"), Literal("y"), Literal("z"))
 {
     protected override string ScriptCommand => "Goto";
 
@@ -1249,37 +1297,31 @@ public class GotoCommand(CommandConfiguration config, ITranslationLookup transla
 
         foreach (var (axis, text) in new[] { "x", "y", "z" }.Zip(args))
         {
-            if (GetNumber(gameEvent, text, -200000, 200000) is not { } number) return null;
+            if (ReadNumber(gameEvent, text, -200000, 200000) is not { } number) return null;
             data[axis] = number.ToString(CultureInfo.InvariantCulture);
         }
 
         return data;
     }
-
-    protected override bool TryGetTarget(GameEvent gameEvent, out EFClient? target)
-    {
-        target = null;
-        return true;
-    }
 }
 
 public class ReturnCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : SelfOrPlayerCommand(config, translationLookup, state, "return", "ret", "teleports yourself or a player back to before the last teleport",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin)
+    : GameInterfaceCommand(config, translationLookup, state, "return", "ret", "teleports yourself or a player back to before the last teleport",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     protected override string ScriptCommand => "Return";
 }
 
 public class KillPlayerCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "kill", "kpl", "kill a player",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, AllScriptGames, true)
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.All, CommandTarget.Player)
 {
     protected override string ScriptCommand => "Kill";
 }
 
 public class SetSpectatorCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "setspectator", "spec", "sets a player as spectator",
-        Data.Models.Client.EFClient.Permission.Administrator, AllScriptGames, true)
+    : GameInterfaceCommand(config, translationLookup, state, "setspectator", "spec", "makes yourself or a player a spectator",
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.SelfOrPlayer)
 {
     public override string Category => CommandCategories.Players;
     protected override string ScriptCommand => "SetSpectator";
@@ -1287,7 +1329,7 @@ public class SetSpectatorCommand(CommandConfiguration config, ITranslationLookup
 
 public class SpectateCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "spectate", "spt", "makes you a spectator who watches a player",
-        Data.Models.Client.EFClient.Permission.Administrator, AllScriptGames, true)
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.Player)
 {
     public override string Category => CommandCategories.Players;
     protected override string ScriptCommand => "Spectate";
@@ -1295,15 +1337,15 @@ public class SpectateCommand(CommandConfiguration config, ITranslationLookup tra
 
 public class EndRoundCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "endround", "er", "ends the round as if its time was up",
-        Data.Models.Client.EFClient.Permission.Administrator)
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.All, CommandTarget.Nobody)
 {
     public override string Category => CommandCategories.Server;
     protected override string ScriptCommand => "EndRound";
 }
 
 public class GiveKillstreakCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "killstreak", "gks", "gives a player a killstreak",
-        Data.Models.Client.EFClient.Permission.SeniorAdmin, KillstreakGames, true, Required("killstreak name"))
+    : GameInterfaceCommand(config, translationLookup, state, "killstreak", "gks", "gives yourself or a player a killstreak",
+        Data.Models.Client.EFClient.Permission.SeniorAdmin, ScriptGames.Killstreaks, CommandTarget.SelfOrPlayer, Argument(translationLookup, "KILLSTREAK", "killstreak name"))
 {
     protected override string ScriptCommand => "GiveKillstreak";
 
@@ -1312,8 +1354,8 @@ public class GiveKillstreakCommand(CommandConfiguration config, ITranslationLook
 }
 
 public class SetVisionCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "vision", "vis", "switches your view to thermal, night or off",
-        Data.Models.Client.EFClient.Permission.Administrator, VisionGames, false, Required("thermal|night|off"))
+    : GameInterfaceCommand(config, translationLookup, state, "vision", "vis", "switches the view of yourself or a player to thermal, night or off",
+        Data.Models.Client.EFClient.Permission.Administrator, ScriptGames.Visions, CommandTarget.SelfOrPlayer, Literal("thermal|night|off"))
 {
     protected override string ScriptCommand => "SetVision";
 
@@ -1329,8 +1371,8 @@ public class SetVisionCommand(CommandConfiguration config, ITranslationLookup tr
 
 // These change what a match counts, which is up to the owner
 public class GivePerkCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "perk", "gpk", "gives a player a perk",
-        Data.Models.Client.EFClient.Permission.Owner, PerkGames, true, Required("perk name"))
+    : GameInterfaceCommand(config, translationLookup, state, "perk", "gpk", "gives yourself or a player a perk",
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Perks, CommandTarget.SelfOrPlayer, Argument(translationLookup, "PERK", "perk name"))
 {
     protected override string ScriptCommand => "GivePerk";
 
@@ -1339,21 +1381,21 @@ public class GivePerkCommand(CommandConfiguration config, ITranslationLookup tra
 }
 
 public class GivePointsCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "points", "pts", "gives a player points in zombies, or takes them if below 0",
-        Data.Models.Client.EFClient.Permission.Owner, ZombiesGames, true, Required("points"))
+    : GameInterfaceCommand(config, translationLookup, state, "points", "pts", "gives yourself or a player points in zombies, or takes them if below 0",
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.SelfOrPlayer, Argument(translationLookup, "POINTS", "points"))
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "GivePoints";
 
     protected override Dictionary<string, string>? GetData(GameEvent gameEvent) =>
-        GetNumber(gameEvent, gameEvent.Data, -10000000, 10000000) is { } number
+        ReadNumber(gameEvent, gameEvent.Data, -10000000, 10000000) is { } number
             ? new() { ["points"] = number.ToString(CultureInfo.InvariantCulture) }
             : null;
 }
 
 public class SpawnPowerupCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "powerup", "pup", "drops a powerup at a player in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ZombiesGames, true, Required("powerup name"))
+    : GameInterfaceCommand(config, translationLookup, state, "powerup", "pup", "drops a powerup at yourself or a player in zombies",
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.SelfOrPlayer, Argument(translationLookup, "POWERUP", "powerup name"))
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "SpawnPowerup";
@@ -1363,16 +1405,16 @@ public class SpawnPowerupCommand(CommandConfiguration config, ITranslationLookup
 }
 
 public class ReviveCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "revive", "rv", "revives a player in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ZombiesGames, true)
+    : GameInterfaceCommand(config, translationLookup, state, "revive", "rv", "revives yourself or a player in zombies",
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.SelfOrPlayer)
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "Revive";
 }
 
 public class RespawnCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
-    : GameInterfaceCommand(config, translationLookup, state, "respawn", "rsp", "brings back a player who is out until the next round in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ZombiesGames, true)
+    : GameInterfaceCommand(config, translationLookup, state, "respawn", "rsp", "brings back yourself or a player who is out until the next round in zombies",
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.SelfOrPlayer)
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "Respawn";
@@ -1380,7 +1422,7 @@ public class RespawnCommand(CommandConfiguration config, ITranslationLookup tran
 
 public class TurnOnPowerCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "power", "pwr", "turns on the power in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ZombiesGames)
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.Nobody)
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "TurnOnPower";
@@ -1388,7 +1430,7 @@ public class TurnOnPowerCommand(CommandConfiguration config, ITranslationLookup 
 
 public class OpenDoorsCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "opendoors", "od", "opens all doors in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ZombiesGames)
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.Nobody)
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "OpenDoors";
@@ -1396,13 +1438,13 @@ public class OpenDoorsCommand(CommandConfiguration config, ITranslationLookup tr
 
 public class SetRoundCommand(CommandConfiguration config, ITranslationLookup translationLookup, GameInterfaceState state)
     : GameInterfaceCommand(config, translationLookup, state, "round", "rnd", "goes to a round in zombies",
-        Data.Models.Client.EFClient.Permission.Owner, ZombiesGames, false, Required("round"))
+        Data.Models.Client.EFClient.Permission.Owner, ScriptGames.Zombies, CommandTarget.Nobody, Argument(translationLookup, "ROUND", "round"))
 {
     public override string Category => CommandCategories.Zombies;
     protected override string ScriptCommand => "SetRound";
 
     protected override Dictionary<string, string>? GetData(GameEvent gameEvent) =>
-        GetNumber(gameEvent, gameEvent.Data, 1, 255) is { } number
+        ReadNumber(gameEvent, gameEvent.Data, 1, 255) is { } number
             ? new() { ["round"] = number.ToString(CultureInfo.InvariantCulture) }
             : null;
 }

@@ -44,7 +44,7 @@ public class LinkTests : IDisposable
 
         try
         {
-            await foreach (var item in ((IStreamedGameLogReader)Connection.CreateLogReader(parser)).StreamEventsAsync(stop.Token))
+            await foreach (var item in Connection.CreateLogReader(parser).ReadEventsAsync(Alpha, stop.Token))
             {
                 all.Add(item);
                 if (item.Type == GameEvent.EventType.PreConnect)

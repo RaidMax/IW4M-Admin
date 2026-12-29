@@ -110,6 +110,7 @@ public class Plugin : IPluginV2
                     await calculator.CalculateForEvent(clientEvent);
                 }
             };
+        IManagementEventSubscriptions.ClientMoved += OnClientMoved;
         IGameEventSubscriptions.ClientMessaged += async (messageEvent, token) =>
         {
             if (!string.IsNullOrEmpty(messageEvent.Message) &&
@@ -127,6 +128,28 @@ public class Plugin : IPluginV2
         IGameEventSubscriptions.ClientDamaged += OnClientDamaged;
         IManagementEventSubscriptions.ClientCommandExecuted += OnClientCommandExecute;
         IManagementEventSubscriptions.Load += OnLoad;
+    }
+
+    /// <summary>Statistics are kept for each server, so those of the last one are saved, and the next one starts its own</summary>
+    private async Task OnClientMoved(ClientMoveEvent moveEvent, CancellationToken token)
+    {
+        if (moveEvent.Move.PreviousClient is not { } previous)
+        {
+            return;
+        }
+
+        await _statManager.RemovePlayer(previous, token);
+
+        if (!_statsConfig.EnableAdvancedMetrics)
+        {
+            return;
+        }
+
+        foreach (var calculator in _statCalculators)
+        {
+            await calculator.CalculateForEvent(new ClientStateDisposeEvent { Client = previous, Source = previous.CurrentServer });
+            await calculator.CalculateForEvent(new ClientStateInitializeEvent { Client = moveEvent.Client, Source = moveEvent.Source });
+        }
     }
 
     private async Task OnRoundEnded(RoundEndEvent roundEndedEvent, CancellationToken token)

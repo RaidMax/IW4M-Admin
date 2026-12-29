@@ -39,17 +39,12 @@ public class Plugin : IPluginV2
         _geoLocationService = geoLocationService;
 
         IManagementEventSubscriptions.ClientStateAuthorized += OnClientStateAuthorized;
+        IManagementEventSubscriptions.ClientMoved += OnClientMoved;
     }
 
     private async Task OnClientStateAuthorized(ClientStateEvent clientState, CancellationToken token)
     {
         var newPlayer = clientState.Client;
-
-        // they were welcomed when they came. The admins of this server have not been told of a flag yet, though
-        if (newPlayer.MoveInfo is not null && newPlayer.Level != Permission.Flagged)
-        {
-            return;
-        }
 
         if (newPlayer.Level >= Permission.Trusted && !newPlayer.Masked ||
             !string.IsNullOrEmpty(newPlayer.Tag) &&
@@ -59,33 +54,37 @@ public class Plugin : IPluginV2
                 await ProcessAnnouncement(_configuration.PrivilegedAnnouncementMessage,
                     newPlayer));
 
-        if (newPlayer.MoveInfo is null)
-        {
-            newPlayer.Tell(await ProcessAnnouncement(_configuration.UserWelcomeMessage, newPlayer));
-        }
+        newPlayer.Tell(await ProcessAnnouncement(_configuration.UserWelcomeMessage, newPlayer));
 
         if (newPlayer.Level == Permission.Flagged)
         {
-            string penaltyReason;
-
-            await using var context = _contextFactory.CreateContext(false);
-            {
-                penaltyReason = await context.Penalties
-                    .Where(p => p.OffenderId == newPlayer.ClientId && p.Type == EFPenalty.PenaltyType.Flag)
-                    .OrderByDescending(p => p.When)
-                    .Select(p => p.AutomatedOffense ?? p.Offense)
-                    .FirstOrDefaultAsync(cancellationToken: token);
-            }
-
-            newPlayer.CurrentServer.ToAdmins(Utilities.CurrentLocalization
-                .LocalizationIndex["PLUGINS_WELCOME_FLAG_MESSAGE"]
-                .FormatExt(newPlayer.Name, penaltyReason));
+            await TellAdminsOfFlag(newPlayer, token);
         }
         else
         {
             newPlayer.CurrentServer.Broadcast(await ProcessAnnouncement(_configuration.UserAnnouncementMessage,
                 newPlayer));
         }
+    }
+
+    /// <summary>They were welcomed when they came, but the admins of this server have not been told of a flag yet</summary>
+    private Task OnClientMoved(ClientMoveEvent moveEvent, CancellationToken token) =>
+        moveEvent.Move.PreviousClient is not null && moveEvent.Client.Level == Permission.Flagged
+            ? TellAdminsOfFlag(moveEvent.Client, token)
+            : Task.CompletedTask;
+
+    private async Task TellAdminsOfFlag(EFClient client, CancellationToken token)
+    {
+        await using var context = _contextFactory.CreateContext(false);
+        var penaltyReason = await context.Penalties
+            .Where(p => p.OffenderId == client.ClientId && p.Type == EFPenalty.PenaltyType.Flag)
+            .OrderByDescending(p => p.When)
+            .Select(p => p.AutomatedOffense ?? p.Offense)
+            .FirstOrDefaultAsync(cancellationToken: token);
+
+        client.CurrentServer.ToAdmins(Utilities.CurrentLocalization
+            .LocalizationIndex["PLUGINS_WELCOME_FLAG_MESSAGE"]
+            .FormatExt(client.Name, penaltyReason));
     }
 
     private async Task<string> ProcessAnnouncement(string msg, EFClient joining)

@@ -8,6 +8,7 @@ namespace IW4MAdmin.Plugins.Plulocity.Link;
 
 public enum Kind { Unknown = 0, Hello = 1, State = 2, Event = 3, Command = 4, Result = 5, Alive = 6 }
 public enum Arrival { Ordinary = 0, Moved = 1, Rescued = 2 }
+public enum Reason { Quit = 0, TimedOut = 1, Kicked = 2, LeftForAnother = 3, NeverArrived = 4 }
 public enum Outcome { Done = 0, Failed = 1, BrokenOff = 2, NotKnown = 3 }
 
 [ProtoContract]
@@ -130,6 +131,7 @@ public sealed class PlayerAddress
 public sealed class PlayerLeft
 {
     [ProtoMember(1)] public ulong Connection { get; set; }
+    [ProtoMember(4)] public Reason Why { get; set; }
 }
 
 [ProtoContract]

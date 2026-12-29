@@ -54,6 +54,7 @@ public class SubnetBanPlugin : IPluginV2
 
         // Subscribe to client authorization events
         IManagementEventSubscriptions.ClientStateAuthorized += OnClientAuthorized;
+        IManagementEventSubscriptions.ClientMoved += OnClientAuthorized; // it can be banned since
 
         // Register webfront interaction
         RegisterInteraction();
@@ -131,7 +132,7 @@ public class SubnetBanPlugin : IPluginV2
         });
     }
 
-    private Task OnClientAuthorized(ClientStateAuthorizeEvent clientEvent, CancellationToken token)
+    private Task OnClientAuthorized(ClientStateEvent clientEvent, CancellationToken token)
     {
         if (!IsSubnetBanned(clientEvent.Client.IPAddressString, _config.SubnetBanList))
         {
@@ -147,6 +148,7 @@ public class SubnetBanPlugin : IPluginV2
     public void Dispose()
     {
         IManagementEventSubscriptions.ClientStateAuthorized -= OnClientAuthorized;
+        IManagementEventSubscriptions.ClientMoved -= OnClientAuthorized;
         _interactionRegistration.UnregisterInteraction(SubnetBanlistKey);
         _logger.LogInformation("Subnet Ban unloaded");
     }

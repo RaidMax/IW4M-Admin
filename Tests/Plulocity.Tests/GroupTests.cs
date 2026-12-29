@@ -87,6 +87,7 @@ public class GroupTests : IDisposable
         Set(server, "MaxClients", 18);
         Set(server, "ChatHistory", new List<ChatInfo>());
         SetField(server, "_stateChecker", DispatchProxy.Create<IServerStateChecker, NoError>());
+        SetField(server, "_appConfig", new ApplicationConfiguration());
         SetProxiedPlayers(server, new ServerNetworks([], NullLogger<ServerNetworks>.Instance));
         SetField(server, "_serviceProvider", new ServiceCollection().BuildServiceProvider());
         return server;
@@ -96,8 +97,12 @@ public class GroupTests : IDisposable
         typeof(Server).GetProperty(property, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(server, value);
 
     /// <summary>What a server gets when it is set up, which those here are not</summary>
-    internal static void SetProxiedPlayers(Server server, IServerNetworks networks) => ProxiedPlayers.SetValue(server,
-        Activator.CreateInstance(ProxiedPlayers.PropertyType, server, networks, TimeProvider.System, NullLogger.Instance));
+    internal static void SetProxiedPlayers(Server server, IServerNetworks networks, TimeProvider? time = null)
+    {
+        var players = new IW4MAdmin.Application.Misc.ProxiedPlayers(networks, time ?? TimeProvider.System, NullLogger<IW4MAdmin.Application.Misc.ProxiedPlayers>.Instance);
+        players.Initialize((IW4MAdmin.IW4MServer)server);
+        SetField(server, "<ProxiedPlayers>k__BackingField", players);
+    }
 
     private static readonly PropertyInfo ProxiedPlayers = typeof(IW4MAdmin.IW4MServer).GetProperty("ProxiedPlayers", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
@@ -161,9 +166,7 @@ public class GroupTests : IDisposable
         catch (OperationCanceledException) { }
     }
 
-    private async Task<(string, EFClient?)?> Detect(EFClient client) =>
-        await _groups.DetectMoveAsync(client, CancellationToken.None) is { } move ? (move.From.Name, move.PreviousClient) : null;
-    private Task Leave(EFClient client) => _groups.OnClientLeft(new ClientStateDisposeEvent { Client = client }, CancellationToken.None);
+    private async Task<string?> Detect(EFClient client) => (await _groups.DetectMoveAsync(client, CancellationToken.None))?.From.Name;
     private List<Alert.AlertState> Alerts => ((FakeManager)(object)_manager).Alerts.Added;
 
     [Fact]
@@ -190,7 +193,7 @@ public class GroupTests : IDisposable
     {
         await Update();
         var group = Assert.Single(_groups.GetNetworks());
-        Assert.Equal(("Net", "2 servers"), (group.Name, group.DisplayMap));
+        Assert.Equal(("Net", "2 servers"), (group.Name, group.StatusText));
         Assert.Equal(_servers, group.Servers.Select(server => server.Monitored));
         Assert.Null(group.Monitored);
         Assert.All(_servers, server => Assert.Equal(("203.0.113.5", 29850), (server.JoinAddress!.Address, server.JoinPort)));
@@ -596,7 +599,7 @@ public class GroupTests : IDisposable
         Assert.Equal(_servers[0].Id, Assert.Single(cards).Id);
     }
 
-    private static IRConParser Named(string name) =>
+    internal static IRConParser Named(string name) =>
         new IW4MAdmin.Application.RConParsers.BaseRConParser(NullLogger<IW4MAdmin.Application.RConParsers.BaseRConParser>.Instance, Regexes()) { Name = name };
 
     internal static IW4MAdmin.Application.Factories.ParserRegexFactory Regexes() => new(new ServiceCollection()
@@ -605,35 +608,43 @@ public class GroupTests : IDisposable
     // ---- moves ----
 
     [Fact]
-    public async Task A_player_the_network_moved_did_not_come_anew()
+    public async Task The_network_says_who_was_moved()
     {
         await Update();
-        var before = Player(_servers[0]);
-        _servers[0].Clients.Add(before);
-        await Arrive("bravo", Arrival.Moved, "alpha");
-        Assert.Equal(("alpha", before), await Detect(Player(_servers[1], seconds: 0)));
-
-        _servers[0].Clients.Clear();
-        await Leave(before);
-        Assert.Equal(("alpha", before), await Detect(Player(_servers[1], seconds: 0)));
-    }
-
-    [Fact]
-    public async Task A_player_who_reconnects_comes_anew()
-    {
-        await Update();
-        await Leave(Player(_servers[0]));
         await Arrive("bravo");
-        Assert.Null(await Detect(Player(_servers[1], seconds: 0)));
+        Assert.Null(await Detect(Player(_servers[1]))); // they came by themselves
+        await Arrive("bravo", Arrival.Moved, "alpha", 2);
+        Assert.Equal("alpha", await Detect(Player(_servers[1])));
+        await Arrive("bravo", Arrival.Rescued, "alpha", 3);
+        Assert.True((await _groups.DetectMoveAsync(Player(_servers[1]), default))!.IsRescue);
+        Assert.Null(await Detect(Player(Monitored("other", 1234))));
     }
 
-    [Fact]
-    public async Task A_server_that_went_away_is_a_rescue()
+    [Theory]
+    [InlineData(Reason.LeftForAnother, true)]
+    [InlineData(Reason.Quit, false)]
+    [InlineData(Reason.Kicked, false)]
+    public async Task Someone_who_leaves_is_only_moving_if_the_server_says_so(Reason why, bool isMoving)
     {
         await Update();
-        await Leave(Player(_servers[0]));
-        await Arrive("bravo", Arrival.Rescued, "alpha");
-        Assert.True((await _groups.DetectMoveAsync(Player(_servers[1], seconds: 0), default))!.IsRescue);
+        await Arrive("alpha");
+        Assert.False(await _groups.IsMovingAwayAsync(Player(_servers[0]), default)); // such as when they are kicked
+        await Go(1, why);
+        Assert.Equal(isMoving, await _groups.IsMovingAwayAsync(Player(_servers[0]), default));
+        Assert.False(await _groups.IsMovingAwayAsync(Player(_servers[0], 99), default));
+        Assert.False(await _groups.IsMovingAwayAsync(Player(Monitored("other", 1234)), default));
+
+        // back again, that is long ago
+        await Arrive("alpha", visit: 2);
+        Assert.False(await _groups.IsMovingAwayAsync(Player(_servers[0]), default));
+
+        async Task Go(ulong visit, Reason reason)
+        {
+            _proxy.Happen("alpha", "player.left", new PlayerLeft { Connection = visit, Why = reason });
+            var linked = _links.Values.Single().Find("alpha")!;
+            await FakeNetwork.Until(() => linked.Received.Sequence == _proxy["alpha"].Sequence);
+            await ReadAll(linked);
+        }
     }
 
     [Fact]
@@ -642,109 +653,35 @@ public class GroupTests : IDisposable
         _servers.RemoveAt(0);
         await Update();
         await Arrive("bravo", Arrival.Moved, "alpha");
-        Assert.Null(await Detect(Player(_servers[0], seconds: 0)));
+        Assert.Null(await Detect(Player(_servers[0])));
     }
 
     [Fact]
-    public async Task Servers_outside_of_networks_know_no_moves()
-    {
-        await Update();
-        Assert.Null(await Detect(Player(Monitored("other", 1234))));
-    }
-
-    [Fact]
-    public async Task The_login_goes_along_with_a_move_whichever_server_is_heard_of_first()
+    public async Task The_login_goes_along_with_a_move_and_ends_with_the_visit()
     {
         var states = new LoginStates();
-        var plugin = new IW4MAdmin.Plugins.Login.Plugin(new LoginConfiguration { RequirePrivilegedClientLogin = true }, states);
-        typeof(IW4MAdmin.Plugins.Login.Plugin).GetField("_manager", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(plugin, _manager);
-        var active = ((FakeManager)(object)_manager).Active;
+        _ = new IW4MAdmin.Plugins.Login.Plugin(new LoginConfiguration { RequirePrivilegedClientLogin = true }, states);
         var before = Player(_servers[0]);
+        await IManagementEventSubscriptions.InvokeEventAsync(new ClientStateInitializeEvent { Client = before }, default);
+        Assert.False(states.AuthorizedClients[7]);
         before.SetAdditionalProperty(LoginStates.LoginKey, true);
         states.AuthorizedClients[7] = true;
-        var after = Player(_servers[1], seconds: 0);
         await Update();
         var network = _groups.GetNetworks().Single();
-        after.MoveInfo = new ClientMove { Network = network, From = network.Servers[0], To = network.Servers[1], PreviousClient = before };
+        var after = Player(_servers[1]);
 
-        active.AddRange([before, after]);
-        await IManagementEventSubscriptions.InvokeEventAsync(new ClientStateInitializeEvent { Client = after }, default);
-        await IManagementEventSubscriptions.InvokeEventAsync(new ClientStateDisposeEvent { Client = before }, default);
+        await IManagementEventSubscriptions.InvokeEventAsync(new ClientMoveEvent
+        {
+            Client = after, Source = _servers[1],
+            Move = new ClientMove { Network = network, From = network.Servers[0], To = network.Servers[1], PreviousClient = before }
+        }, default);
         Assert.True(states.AuthorizedClients[7]);
-
-        await IManagementEventSubscriptions.InvokeEventAsync(new ClientStateDisposeEvent { Client = after }, default);
-        active.Clear();
-        await IManagementEventSubscriptions.InvokeEventAsync(new ClientStateInitializeEvent { Client = after }, default);
-        Assert.True(states.AuthorizedClients[7]);
+        Assert.True(after.GetAdditionalProperty<bool>(LoginStates.LoginKey));
 
         await IManagementEventSubscriptions.InvokeEventAsync(new ClientStateDisposeEvent { Client = after }, default);
         await IManagementEventSubscriptions.InvokeEventAsync(new ClientStateInitializeEvent { Client = Player(_servers[1]) }, default);
         Assert.False(states.AuthorizedClients[7]);
     }
-
-    /// <summary>
-    /// A server that crashed never says that its players left. The whole way, from the join in the log of the next one.
-    /// </summary>
-    [Fact]
-    public async Task Someone_who_was_moved_never_counts_on_both_servers()
-    {
-        await using var connection = new SqliteConnection("Data Source=:memory:");
-        var (contexts, clients) = await Database(connection);
-        await Update();
-        foreach (var server in _servers)
-        {
-            SetProxiedPlayers(server, new ServerNetworks([_groups], NullLogger<ServerNetworks>.Instance));
-            for (var i = 0; i < 18; i++) server.Clients.Add(null!);
-        }
-
-        var before = await clients.GetUnique(735575, Data.Models.Reference.Game.T6);
-        before.CurrentServer = _servers[0];
-        before.CurrentAlias = new Data.Models.EFAlias { Name = "Ann", IPAddress = 16909060 };
-        before.ClientNumber = 3;
-        before.State = EFClient.ClientState.Connected;
-        before.ConnectionTime = DateTime.UtcNow.AddSeconds(-600);
-        _servers[0].Clients[3] = before;
-        await Arrive("bravo", Arrival.Rescued, "alpha");
-        var events = ((FakeManager)(object)_manager).GameEvents;
-
-        await Process(_servers[1], new GameEvent { Type = GameEvent.EventType.PreConnect, Owner = _servers[1], Origin = Listed(5) });
-
-        Assert.Same(before, _servers[1].Clients[5].MoveInfo.PreviousClient);
-        var leave = Assert.Single(events, e => e.Type == GameEvent.EventType.PreDisconnect);
-        Assert.Equal((_servers[0], before), (leave.Owner, leave.Origin));
-        await Process(_servers[0], leave);
-        Assert.Empty(_servers[0].GetClientsAsList());
-        Assert.Single(_servers[1].GetClientsAsList());
-        await using (var check = contexts.CreateContext(false))
-            Assert.InRange((await check.Clients.SingleAsync(client => client.NetworkId == 735575)).TotalConnectionTime, 1600, 1610);
-
-        // a status from before does not bring them back, but the log does, and then they are off the other one
-        Assert.True(HasMovedAway(_servers[0]));
-        Assert.False(HasMovedAway(_servers[1]));
-        await Arrive("alpha", Arrival.Moved, "bravo");
-        events.Clear();
-        await Process(_servers[0], new GameEvent { Type = GameEvent.EventType.PreConnect, Owner = _servers[0], Origin = Listed(3) });
-        await Process(_servers[1], Assert.Single(events, e => e.Type == GameEvent.EventType.PreDisconnect));
-        Assert.False(HasMovedAway(_servers[0]));
-        Assert.True(HasMovedAway(_servers[1]));
-        Assert.Equal([1, 0], _servers.Select(server => server.GetClientsAsList().Count));
-
-        // back on the same server by themselves. They were hidden there
-        var back = Assert.Single(_servers[0].GetClientsAsList());
-        _servers[0].Clients[back.ClientNumber] = null!;
-        await Leave(back);
-        await Arrive("alpha", visit: 2);
-        await Process(_servers[0], new GameEvent { Type = GameEvent.EventType.PreConnect, Owner = _servers[0], Origin = Listed(3) });
-        Assert.False(HasMovedAway(_servers[0]));
-    }
-
-    private static EFClient Listed(int slot) => new()
-    {
-        NetworkId = 735575, ClientNumber = slot, CurrentAlias = new Data.Models.EFAlias { Name = "Ann" },
-        State = EFClient.ClientState.Connecting
-    };
-
-    private static bool HasMovedAway(Server server) => !FilterStatus(server, Listed(0), []).Any();
 
     private static async Task Process(Server server, GameEvent gameEvent) => await (Task<bool>)typeof(IW4MAdmin.IW4MServer)
         .GetMethod("ProcessEvent", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(server, [gameEvent])!;
@@ -770,35 +707,6 @@ public class GroupTests : IDisposable
 
         await using var check = contexts.CreateContext(false);
         Assert.InRange((await check.Clients.SingleAsync(client => client.NetworkId == 735575)).TotalConnectionTime, 1900, 1903);
-    }
-
-    [Fact]
-    public async Task Everyone_hears_of_a_move_once_and_not_of_an_ordinary_join()
-    {
-        await using var connection = new SqliteConnection("Data Source=:memory:");
-        var (contexts, clients) = await Database(connection);
-        ((FakeManager)(object)_manager).Penalties = new PenaltyService(contexts, new ApplicationConfiguration());
-        await Update();
-        var client = await clients.GetUnique(735575, Data.Models.Reference.Game.T6);
-        client.CurrentServer = _servers[1];
-        client.CurrentAlias = new Data.Models.EFAlias { Name = "Ann" };
-        var events = ((FakeManager)(object)_manager).Events;
-
-        await client.OnJoin(16909060, false);
-        Assert.Single(events.OfType<ClientStateAuthorizeEvent>());
-        Assert.Empty(events.OfType<ClientMoveEvent>());
-
-        events.Clear();
-        var network = _groups.GetNetworks().Single();
-        client.MoveInfo = new ClientMove { Network = network, From = network.Servers[0], To = network.Servers[1] };
-        await client.OnJoin(null, false); // no address yet, so they are not in
-        Assert.Empty(events.OfType<ClientMoveEvent>());
-        await client.OnJoin(16909060, false);
-        await client.OnJoin(16909060, false);
-
-        var move = Assert.Single(events.OfType<ClientMoveEvent>());
-        Assert.Equal((client, client.MoveInfo, _servers[1]), (move.Client, move.Move, move.Source));
-        Assert.IsType<ClientStateAuthorizeEvent>(events[events.IndexOf(move) - 1]);
     }
 
     /// <summary>As when the game lists everyone with the address of the proxy for good.</summary>
@@ -1076,7 +984,7 @@ public class GroupTests : IDisposable
         const string a = "127.0.0.1:29861", b = "127.0.0.1:29862";
         var network = new ServerNetwork
         {
-            Id = Id, Name = "Net", DisplayMap = "2 servers",
+            Id = Id, Name = "Net", StatusText = "2 servers",
             Servers = [Item("alpha", _servers[0]), Item("gone"), Item("bravo", _servers[1])]
         };
         var asOne = network with { Id = "1:1", Servers = [Item("x")], Monitored = _servers[0] };
@@ -1084,7 +992,7 @@ public class GroupTests : IDisposable
 
         Assert.Equal(["1:1", Id, "c"], cards.Select(card => card.Id));
         var card = cards[1];
-        Assert.Equal(("Net", "2 servers", 36, 3), (card.Name, card.DisplayMap, card.MaxClients, card.ClientCount));
+        Assert.Equal(("Net", "2 servers", 36, 3), (card.Name, card.StatusText, card.MaxClients, card.ClientCount));
         Assert.Equal([7, 8, 9], card.Players.Select(player => player.ClientId).Order());
         Assert.Equal([1, 1, 9, 9], card.ChatHistory.Select(chat => chat.Time.Minute));
     }
@@ -1105,8 +1013,6 @@ public class GroupTests : IDisposable
         Assert.Equal([2, 3, 4, 5, 6], alpha.ChatHistory.Select(chat => chat.ClientId));
 
         var ann = Player(bravo);
-        ann.MoveInfo = new ClientMove { Network = _groups.GetNetworks()[0], From = _groups.GetNetworks()[0].Servers[0], To = _groups.GetNetworks()[0].Servers[1] };
-        Connecting(bravo, ann);
         Trim(alpha);
         Assert.Equal(5, alpha.ChatHistory.Count);
 
@@ -1191,6 +1097,7 @@ public class GroupTests : IDisposable
         public List<EFClient> Active { get; } = [];
         public ClientService? Clients { get; set; }
         public PenaltyService? Penalties { get; set; }
+        public CancellationTokenSource Stopping { get; } = new();
         public List<object> Events { get; } = [];
         private readonly IConfigurationHandler<ApplicationConfiguration> _settings = Create<IConfigurationHandler<ApplicationConfiguration>, Settings>();
         public AlertList Alerts { get; }
@@ -1209,6 +1116,7 @@ public class GroupTests : IDisposable
             "AddServerAsync" => Add((ServerConfiguration)args![0]!),
             "RemoveServerAsync" => Remove((string)args![0]!),
             "GetPenaltyService" => Penalties,
+            "get_CancellationToken" => Stopping.Token,
             "GetApplicationSettings" => _settings,
             "QueueEvent" => Keep(args![0]!),
             "AddEvent" => KeepGame((GameEvent)args![0]!),

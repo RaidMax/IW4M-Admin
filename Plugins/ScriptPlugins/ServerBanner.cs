@@ -304,8 +304,8 @@ public class ServerBannerPlugin : IPluginV2
         var location = _serverLocationCache.GetValueOrDefault(server.ListenAddress);
         var locationLower = location?.ToLowerInvariant() ?? string.Empty;
         var serverName = server.ServerName.StripColors();
-        var mapAlias = server.DisplayMap ?? server.Map?.Alias ?? string.Empty;
-        var gametype = server.DisplayMap is null ? server.GametypeName : string.Empty;
+        var mapAlias = server.Map?.Alias ?? string.Empty;
+        var gametype = server.GametypeName;
         var players = server.Throttled ? "-" : server.ClientNum.ToString();
 
         var status = server.Throttled

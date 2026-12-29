@@ -6,7 +6,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
-using Refit;
 using Serilog.Context;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
 
@@ -15,11 +14,9 @@ namespace IW4MAdmin.Application.IO
     public class GameLogEventDetection(
         ILogger<GameLogEventDetection> logger,
         IW4MServer server,
-        IGameLogReader reader,
-        TimeProvider timeProvider)
+        IGameLogReader reader)
         : IDisposable
     {
-        private long _previousFileSize;
         private readonly Server _server = server;
 
         private readonly IGameLogReader _reader = reader;
@@ -30,69 +27,16 @@ namespace IW4MAdmin.Application.IO
         private readonly ILogger _logger = logger;
         private readonly CancellationTokenSource _cts = new();
         private bool _disposed;
-        private string _lastError;
-        private DateTimeOffset? _unreachableSince;
-        private static readonly TimeSpan LogServerPatience = TimeSpan.FromSeconds(30);
 
-        public async Task PollForChanges()
+        /// <summary>
+        /// Handles what the game logs until the server is no longer monitored
+        /// </summary>
+        public async Task HandleLogAsync()
         {
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
                 _cts.Token, _server.Manager.CancellationToken);
+            var token = linkedCts.Token;
 
-            if (_reader is IStreamedGameLogReader streamedReader)
-            {
-                await HandleStreamAsync(streamedReader, linkedCts.Token);
-                return;
-            }
-
-            while (!linkedCts.Token.IsCancellationRequested)
-            {
-                if (_server.IsInitialized)
-                {
-                    try
-                    {
-                        await UpdateLogEvents();
-                        _lastError = null;
-                        _unreachableSince = null;
-                    }
-
-                    // a log server is back soon after a restart, so it is only worth mentioning if it is not
-                    catch (ApiRequestException) when (
-                        timeProvider.GetUtcNow() - (_unreachableSince ??= timeProvider.GetUtcNow()) < LogServerPatience)
-                    {
-                    }
-
-                    catch (Exception e)
-                    {
-                        using (LogContext.PushProperty("Server", _server.ToString()))
-                        {
-                            // the same reason several times a second is only worth saying once
-                            _logger.Log(e.Message == _lastError ? LogLevel.Debug : LogLevel.Error, e,
-                                "Failed to update log event for {endpoint}", _server.EndPoint);
-                        }
-
-                        _lastError = e.Message;
-                    }
-                }
-
-                try
-                {
-                    await Task.Delay(_reader.UpdateInterval, linkedCts.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-            }
-
-            _logger.LogDebug("Stopped polling for changes");
-        }
-
-        /// <summary>
-        /// Handles events as they are sent, instead of asking for them
-        /// </summary>
-        private async Task HandleStreamAsync(IStreamedGameLogReader reader, CancellationToken token)
-        {
             try
             {
                 while (!_server.IsInitialized)
@@ -100,7 +44,7 @@ namespace IW4MAdmin.Application.IO
                     await Task.Delay(100, token);
                 }
 
-                await foreach (var gameEvent in reader.StreamEventsAsync(token))
+                await foreach (var gameEvent in _reader.ReadEventsAsync(_server, token))
                 {
                     try
                     {
@@ -115,40 +59,8 @@ namespace IW4MAdmin.Application.IO
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                _logger.LogDebug("Stopped waiting for events");
+                _logger.LogDebug("Stopped reading the game log");
             }
-            finally
-            {
-                (reader as IDisposable)?.Dispose();
-            }
-        }
-
-        private async Task UpdateLogEvents()
-        {
-            var fileSize = _reader.Length;
-
-            if (_previousFileSize == 0)
-            {
-                _previousFileSize = fileSize;
-            }
-
-            var fileDiff = fileSize - _previousFileSize;
-
-            // this makes the http log get pulled
-            if (fileDiff < 1 && fileSize != -1)
-            {
-                _previousFileSize = fileSize;
-                return;
-            }
-
-            var events = await _reader.ReadEventsFromLog(fileDiff, _previousFileSize, _server);
-
-            foreach (var gameEvent in events)
-            {
-                HandleEvent(gameEvent);
-            }
-
-            _previousFileSize = fileSize;
         }
 
         private void HandleEvent(GameEvent gameEvent)
@@ -203,13 +115,13 @@ namespace IW4MAdmin.Application.IO
         }
 
         /// <summary>
-        /// Finds the client on the server that the log means. Bots go by a number made from their name, and T7 cuts long
-        /// names in its log, so those are found by their slot. Its accounts never fit in an int, as such a number does
+        /// Finds the client on the server that the log means. Bots go by a number made from their name. Logs that number
+        /// them by slot also cut long names, so then the slot tells who it is. Only a number from a name fits in an int
         /// </summary>
         private EFClient FindListed(EFClient logged)
         {
             var clients = _server.GetClientsAsList();
-            var isCutName = _server.GameName == Server.Game.T7 && logged.NetworkId is >= int.MinValue and <= int.MaxValue;
+            var isCutName = _server.EventParser.Configuration.HasSlotNumberedBots && logged.NetworkId is >= int.MinValue and <= int.MaxValue;
             return clients.FirstOrDefault(client => client.NetworkId == logged.NetworkId) ??
                    clients.First(client => isCutName && client.IsBot && client.ClientNumber == logged.ClientNumber);
         }

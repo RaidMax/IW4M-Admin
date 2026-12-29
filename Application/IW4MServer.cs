@@ -62,7 +62,7 @@ namespace IW4MAdmin
         private readonly ApplicationConfiguration _appConfig;
         private ServerLatencyMonitoringService _latencyMonitoringService;
 
-        internal ProxiedPlayers ProxiedPlayers { get; private set; }
+        internal ProxiedPlayers ProxiedPlayers { get; }
 
         public override bool IsErrorState => _stateChecker.IsInErrorState();
 
@@ -74,7 +74,8 @@ namespace IW4MAdmin
             IServiceProvider serviceProvider,
             IClientNoticeMessageFormatter messageFormatter,
             ILookupCache<EFServer> serverCache,
-            IServerStateChecker stateChecker) : base(serviceProvider.GetRequiredService<ILogger<Server>>(), 
+            IServerStateChecker stateChecker,
+            ProxiedPlayers proxiedPlayers) : base(serviceProvider.GetRequiredService<ILogger<Server>>(), 
 #pragma warning disable CS0612
             serviceProvider.GetRequiredService<SharedLibraryCore.Interfaces.ILogger>(), 
 #pragma warning restore CS0612
@@ -92,8 +93,8 @@ namespace IW4MAdmin
             _statManager = serviceProvider.GetRequiredService<StatManager>();
             _appConfig =  serviceProvider.GetService<ApplicationConfiguration>();
             _stateChecker = stateChecker;
-            ProxiedPlayers = new ProxiedPlayers(this, serviceProvider.GetRequiredService<IServerNetworks>(),
-                serviceProvider.GetRequiredService<TimeProvider>(), ServerLogger);
+            ProxiedPlayers = proxiedPlayers;
+            ProxiedPlayers.Initialize(this);
             
             IGameServerEventSubscriptions.MonitoringStarted += async (gameEvent, token) =>
             {
@@ -149,8 +150,13 @@ namespace IW4MAdmin
             client.State = ClientState.Connecting;
 
             Clients[client.ClientNumber] = client;
-            await ProxiedPlayers.OnArrivedAsync(client);
-            
+
+            if (await ProxiedPlayers.TakeOverAsync(client) is { } move)
+            {
+                await OnClientMoved(client, move);
+                return client;
+            }
+
             ServerLogger.LogDebug("End PreConnect for {client}", client.ToString());
             var e = new GameEvent
             {
@@ -165,7 +171,92 @@ namespace IW4MAdmin
                 Client = client,
                 Source = this,
             });
+
+            if (client.Level > Permission.Moderator)
+            {
+                TellReportCount(client);
+            }
+
             return client;
+        }
+
+        /// <summary>
+        /// Someone goes on here with the visit they began on another server. That is neither a disconnect there nor a
+        /// connect here
+        /// </summary>
+        private async Task OnClientMoved(EFClient client, ClientMove move)
+        {
+            var previous = move.PreviousClient;
+            client.ContinueFrom(previous);
+            await previous.OnMovedAway();
+
+            Manager.QueueEvent(new ClientMoveEvent
+            {
+                Client = client,
+                Source = this,
+                Move = move
+            });
+
+            try
+            {
+                await ((IW4MServer)previous.CurrentServer).RememberDeparture(previous);
+                await JoinClient(client, move);
+            }
+            catch (Exception ex)
+            {
+                ServerLogger.LogError(ex, "Could not let in {Client}, who was moved here", client.ToString());
+            }
+
+            // they are those of this server, so news to them if there are any
+            if (client.Level > Permission.Moderator && Reports.Count > 0)
+            {
+                TellReportCount(client);
+            }
+        }
+
+        private void TellReportCount(EFClient client) =>
+            client.Tell(loc["SERVER_REPORT_COUNT_V2"].FormatExt(Reports.Count));
+
+        /// <summary>
+        /// Checks if someone may be here, and shows them. Bans and the rules for names and reserved slots hold for those
+        /// who were moved here as well
+        /// </summary>
+        private async Task JoinClient(EFClient client, ClientMove move = null)
+        {
+            ChatHistory.Add(new ChatInfo
+            {
+                ClientId = client.ClientId,
+                Name = client.Name,
+                Message = "CONNECTED",
+                MovedFrom = move?.From.Name,
+                MovedTo = move?.To.Name,
+                Time = DateTime.UtcNow
+            });
+
+            var clientTag = await _metaService.GetPersistentMetaByLookup(EFMeta.ClientTagV2,
+                EFMeta.ClientTagNameV2, client.ClientId, Manager.CancellationToken);
+
+            if (clientTag?.Value != null)
+            {
+                client.Tag = clientTag.Value;
+            }
+
+            await client.OnJoin(client.IPAddress, _appConfig.EnableImplicitAccountLinking);
+            client.State = ClientState.Connected;
+        }
+
+        private async Task RememberDeparture(EFClient client)
+        {
+            ChatHistory.Add(new ChatInfo()
+            {
+                ClientId = client.ClientId,
+                Name = client.Name,
+                Message = "DISCONNECTED",
+                Time = DateTime.UtcNow
+            });
+
+            await _metaService.SetPersistentMeta("LastMapPlayed", CurrentMap.Alias, client.ClientId);
+            await _metaService.SetPersistentMeta("LastServerPlayed", Hostname, client.ClientId);
         }
 
         public override async Task OnClientDisconnected(EFClient client)
@@ -184,21 +275,30 @@ namespace IW4MAdmin
             {
 #endif
                 ServerLogger.LogDebug("Client {@client} disconnecting...", new { client=client.ToString(), client.State });
-                Clients[client.ClientNumber] = null;
-                
-                await client.OnDisconnect();
 
-                var e = new GameEvent()
+                // another server took them over just now
+                if (!ProxiedPlayers.TryRemove(client))
                 {
-                    Origin = client,
-                    Owner = this,
-                    Type = GameEvent.EventType.Disconnect
-                };
+                    return;
+                }
 
-                Manager.AddEvent(e);
+                await EndVisitAsync(client);
 #if DEBUG == true
             }
 #endif
+        }
+
+        /// <summary>Tells everyone that someone who is not on the list of players any more has disconnected</summary>
+        internal async Task EndVisitAsync(EFClient client)
+        {
+            await client.OnDisconnect();
+
+            Manager.AddEvent(new GameEvent
+            {
+                Origin = client,
+                Owner = this,
+                Type = GameEvent.EventType.Disconnect
+            });
         }
 
         public override async Task ExecuteEvent(GameEvent E)
@@ -452,35 +552,13 @@ namespace IW4MAdmin
 
                 else if (E.Type == GameEvent.EventType.Connect)
                 {
-                    if (E.Origin.State != ClientState.Connected)
+                    // they can have left or moved on since, and those are done with
+                    if (E.Origin.State == ClientState.Connecting)
                     {
                         ProxiedPlayers.OnConnecting(E.Origin);
-                        ChatHistory.Add(new ChatInfo
-                        {
-                            ClientId = E.Origin.ClientId,
-                            Name = E.Origin.Name,
-                            Message = "CONNECTED",
-                            MovedFrom = E.Origin.MoveInfo?.From.Name,
-                            MovedTo = E.Origin.MoveInfo?.To.Name,
-                            Time = DateTime.UtcNow
-                        });
-
-                        var clientTag = await _metaService.GetPersistentMetaByLookup(EFMeta.ClientTagV2,
-                            EFMeta.ClientTagNameV2, E.Origin.ClientId, Manager.CancellationToken);
-
-                        if (clientTag?.Value != null)
-                        {
-                            E.Origin.Tag = clientTag.Value;
-                        }
-                                 
                         // before OnJoin, which saves the client
-                        if (E.Origin.MoveInfo is null)
-                        {
-                            E.Origin.Connections += 1;
-                        }
-
-                        await E.Origin.OnJoin(E.Origin.IPAddress, Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking);
-                        E.Origin.State = ClientState.Connected;
+                        E.Origin.Connections += 1;
+                        await JoinClient(E.Origin);
 
                         try
                         {
@@ -490,7 +568,7 @@ namespace IW4MAdmin
                             var messageCount = await context.InboxMessages
                                 .CountAsync(msg => msg.DestinationClientId == E.Origin.ClientId && !msg.IsDelivered);
       
-                            if (messageCount > 0 && E.Origin.MoveInfo is null)
+                            if (messageCount > 0)
                             {
                                 E.Origin.Tell(_translationLookup["SERVER_JOIN_OFFLINE_MESSAGES"]);
                             }
@@ -564,12 +642,6 @@ namespace IW4MAdmin
                             return false;
                         }
 
-                        // they are those of this server, so also of interest to someone who was moved here, if there are any
-                        if (E.Origin.Level > Permission.Moderator &&
-                            (E.Origin.MoveInfo is null || E.Owner.Reports.Count > 0))
-                        {
-                            E.Origin.Tell(loc["SERVER_REPORT_COUNT_V2"].FormatExt(E.Owner.Reports.Count));
-                        }
                     }
 
                     // for some reason there's still a client in the spot
@@ -707,16 +779,7 @@ namespace IW4MAdmin
 
                 else if (E.Type == GameEvent.EventType.Disconnect)
                 {
-                    ChatHistory.Add(new ChatInfo()
-                    {
-                        ClientId = E.Origin.ClientId,
-                        Name = E.Origin.Name,
-                        Message = "DISCONNECTED",
-                        Time = DateTime.UtcNow
-                    });
-
-                    await _metaService.SetPersistentMeta("LastMapPlayed", CurrentMap.Alias, E.Origin.ClientId);
-                    await _metaService.SetPersistentMeta("LastServerPlayed", E.Owner.Hostname, E.Origin.ClientId);
+                    await RememberDeparture(E.Origin);
                 }
 
                 else if (E.Type == GameEvent.EventType.PreDisconnect)
@@ -748,6 +811,11 @@ namespace IW4MAdmin
 
                     else if (client.State != ClientState.Unknown)
                     {
+                        if (await ProxiedPlayers.IsMovingAwayAsync(client) && ProxiedPlayers.TryAwaitArrival(client))
+                        {
+                            return true;
+                        }
+
                         await OnClientDisconnected(client);
                         return true;
                     }
@@ -1074,7 +1142,7 @@ namespace IW4MAdmin
             {
                 try
                 {
-                    var enableImplicitLinking = Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking;
+                    var enableImplicitLinking = _appConfig.EnableImplicitAccountLinking;
                     await (origin.IsAddressUnknown
                         ? client.OnJoinWithoutAddress(enableImplicitLinking)
                         : client.OnJoin(origin.IPAddress, enableImplicitLinking));
@@ -1319,7 +1387,7 @@ namespace IW4MAdmin
         
         private async Task ShutdownInternal()
         {
-            foreach (var client in GetClientsAsList())
+            foreach (var client in ProxiedPlayers.ForgetAll().Concat(GetClientsAsList()))
             {
                 await client.OnDisconnect();
 
@@ -1792,10 +1860,10 @@ namespace IW4MAdmin
 
             LogEvent?.Dispose(); // this runs again when a server was offline the first time
             LogEvent = new GameLogEventDetection(_serviceProvider.GetRequiredService<ILogger<GameLogEventDetection>>(),
-                this, logReader, _serviceProvider.GetRequiredService<TimeProvider>());
+                this, logReader);
 
             await _serverCache.InitializeAsync();
-            _ = Task.Run(() => LogEvent.PollForChanges());
+            _ = Task.Run(() => LogEvent.HandleLogAsync());
 
             _latencyMonitoringService = new ServerLatencyMonitoringService(this, _appConfig, ServerLogger);
             LatencyMetrics = _latencyMonitoringService.LatencyMetrics;

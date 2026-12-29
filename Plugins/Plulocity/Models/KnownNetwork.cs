@@ -40,14 +40,14 @@ public sealed record KnownNetwork(string Id, GameNetwork Network, Server Host, N
     }
 
     /// <summary>This network as the rest of IW4MAdmin knows it</summary>
-    /// <param name="displayMap">what to show in place of its map</param>
-    public ServerNetwork Describe(string? displayMap) => new()
+    /// <param name="statusText">what to show in place of its map</param>
+    public ServerNetwork Describe(string? statusText) => new()
     {
         Id = Id,
         Name = Network.Name,
         CanMove = Network.CanControl,
         CanMessage = Network.CanControl,
-        DisplayMap = displayMap,
+        StatusText = statusText,
         Servers = Network.Servers.Select(server =>
         {
             var (clients, maxClients) = CountOn(server);

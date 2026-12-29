@@ -21,7 +21,8 @@ namespace IW4MAdmin.Application.Factories
             if (baseUri.Scheme == Uri.UriSchemeHttp || baseUri.Scheme == Uri.UriSchemeHttps)
             {
                 return new GameLogReaderHttp(logUris, eventParser,
-                    _serviceProvider.GetRequiredService<ILogger<GameLogReaderHttp>>());
+                    _serviceProvider.GetRequiredService<ILogger<GameLogReaderHttp>>(),
+                    _serviceProvider.GetRequiredService<TimeProvider>());
             }
 
             if (baseUri.Scheme == GameLogReaderStream.Scheme)

@@ -1,30 +1,17 @@
-﻿using System.Collections.Generic;
-using System.Threading.Tasks;
+using System.Collections.Generic;
+using System.Threading;
 
-namespace SharedLibraryCore.Interfaces
+namespace SharedLibraryCore.Interfaces;
+
+/// <summary>
+///     represents the abstraction of game log reading
+/// </summary>
+public interface IGameLogReader
 {
     /// <summary>
-    ///     represents the abstraction of game log reading
+    ///     Every new event of the log, however the reader gets them. Goes on until cancelled, and gets over errors by itself
     /// </summary>
-    public interface IGameLogReader
-    {
-        /// <summary>
-        ///     how long the log file is
-        /// </summary>
-        long Length { get; }
-
-        /// <summary>
-        ///     how often to poll the log file
-        /// </summary>
-        int UpdateInterval { get; }
-
-        /// <summary>
-        ///     get new events that have occured since the last poll
-        /// </summary>
-        /// <param name="fileSizeDiff"></param>
-        /// <param name="startPosition"></param>
-        /// <param name="server"></param>
-        /// <returns></returns>
-        Task<IEnumerable<GameEvent>> ReadEventsFromLog(long fileSizeDiff, long startPosition, Server server);
-    }
+    /// <param name="server">server that the log is of</param>
+    /// <param name="token">ends the reading</param>
+    IAsyncEnumerable<GameEvent> ReadEventsAsync(Server server, CancellationToken token);
 }

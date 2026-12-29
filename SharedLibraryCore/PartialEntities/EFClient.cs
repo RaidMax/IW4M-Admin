@@ -103,13 +103,8 @@ namespace SharedLibraryCore.Database.Models
 
         [NotMapped] public Server CurrentServer { get; set; }
 
-        /// <summary>
-        /// Set if they were moved here from another server, which is no new visit: there is no need to welcome them,
-        /// or to check again what their last server already did. Null if they connected by themself.
-        /// </summary>
-        [NotMapped] public ClientMove MoveInfo { get; set; }
-
-        [NotMapped] private bool _isMoveAnnounced;
+        /// <summary>If they passed all checks and everyone has heard of them. Stays through moves to other servers</summary>
+        [NotMapped] public bool IsAuthorized { get; private set; }
 
         /// <summary>
         /// Set on someone in a status reply whose own address the game does not know, and will not, so that they have
@@ -654,25 +649,55 @@ namespace SharedLibraryCore.Database.Models
                     Source = CurrentServer,
                     Client = this
                 });
-                
-                try
-                {
-                    // before the update, which only ever raises the total to that of this session
-                    await CurrentServer.Manager.GetClientService().AddConnectionTime(ClientId, sessionLength);
-                    await CurrentServer.Manager.GetClientService().Update(this);
-                }
 
-                catch (Exception e)
-                {
-                    Utilities.DefaultLogger.LogError(e, "Could not update disconnected client {client}",
-                        ToString());
-                }
-
-                finally
-                {
-                    State = ClientState.Unknown;
-                }
+                await SaveSession(sessionLength);
             }
+        }
+
+        /// <summary>
+        /// Ends their time on this server, but not their visit: they are on another one now, as another client that
+        /// goes on with <see cref="ContinueFrom"/>
+        /// </summary>
+        public async Task OnMovedAway()
+        {
+            using (LogContext.PushProperty("Server", CurrentServer?.ToString()))
+            {
+                var sessionLength = ConnectionLength;
+                TotalConnectionTime += sessionLength;
+                LastConnection = DateTime.UtcNow;
+                State = ClientState.Unknown; // nothing may be made of them here any more, such as a late join
+                await SaveSession(sessionLength);
+            }
+        }
+
+        private async Task SaveSession(int sessionLength)
+        {
+            try
+            {
+                // before the update, which only ever raises the total to that of this session
+                await CurrentServer.Manager.GetClientService().AddConnectionTime(ClientId, sessionLength);
+                await CurrentServer.Manager.GetClientService().Update(this);
+            }
+
+            catch (Exception e)
+            {
+                Utilities.DefaultLogger.LogError(e, "Could not update disconnected client {client}",
+                    ToString());
+            }
+
+            finally
+            {
+                State = ClientState.Unknown;
+            }
+        }
+
+        /// <summary>Takes over what holds for the whole visit of someone who was moved here</summary>
+        public void ContinueFrom(EFClient previous)
+        {
+            IPAddress ??= previous.IPAddress;
+            Warnings = previous.Warnings;
+            HasJoinedWithoutAddress = previous.HasJoinedWithoutAddress;
+            IsAuthorized = previous.IsAuthorized;
         }
 
         public async Task OnJoin(int? ipAddress, bool enableImplicitLinking)
@@ -699,8 +724,7 @@ namespace SharedLibraryCore.Database.Models
                             ToString());
                     }
 
-                    // everyone has heard of those who are in already
-                    else if (!HasJoinedWithoutAddress)
+                    else
                     {
                         AnnounceJoin();
                     }
@@ -742,6 +766,13 @@ namespace SharedLibraryCore.Database.Models
 
         private void AnnounceJoin()
         {
+            // they were moved here, or were let in without an address before. Or they have moved on meanwhile
+            if (IsAuthorized || State == ClientState.Unknown)
+            {
+                return;
+            }
+
+            IsAuthorized = true;
             Utilities.DefaultLogger.LogDebug("Creating join event for {client}", ToString());
             var e = new GameEvent
             {
@@ -757,17 +788,6 @@ namespace SharedLibraryCore.Database.Models
                 Source = CurrentServer,
                 Client = this
             });
-
-            if (MoveInfo is not null && !_isMoveAnnounced)
-            {
-                _isMoveAnnounced = true;
-                CurrentServer.Manager.QueueEvent(new ClientMoveEvent
-                {
-                    Source = CurrentServer,
-                    Client = this,
-                    Move = MoveInfo
-                });
-            }
         }
 
         public async Task<bool> CanConnect(int? ipAddress, bool enableImplicitLinking)

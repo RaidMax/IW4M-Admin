@@ -832,6 +832,7 @@ namespace IW4MAdmin.Application
                 .AddSingleton<IServerDataViewer, ServerDataViewer>()
                 .AddSingleton<IServerDataCollector, ServerDataCollector>()
                 .AddTransient<IServerStateChecker, ServerStateChecker>()
+                .AddTransient<ProxiedPlayers>()
                 .AddSingleton<IGeoLocationService>(serviceProvider =>
                     new GeoLocationService(Path.Join(".", "Resources", "GeoLite2-Country.mmdb"),
                         serviceProvider.GetRequiredService<IMasterApi>(),

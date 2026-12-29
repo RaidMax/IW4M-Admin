@@ -36,7 +36,13 @@ public interface IServerNetworks
 
     /// <summary>
     /// If a player who is joining was moved there, or null. Never takes longer than a join can wait. IW4MAdmin asks this
-    /// itself: <see cref="EFClient.MoveInfo"/> has the answer, and <see cref="Events.IManagementEventSubscriptions.ClientMoved"/> tells of it.
+    /// itself, and <see cref="Events.IManagementEventSubscriptions.ClientMoved"/> tells of it.
     /// </summary>
     Task<ClientMove?> DetectMoveAsync(EFClient client, CancellationToken token = default);
+
+    /// <summary>
+    /// If a player who is gone from a server is on their way to another monitored one, so that they have not
+    /// disconnected. IW4MAdmin asks this itself. Never takes longer than a disconnect can wait.
+    /// </summary>
+    Task<bool> IsMovingAwayAsync(EFClient client, CancellationToken token = default);
 }

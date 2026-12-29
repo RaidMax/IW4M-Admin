@@ -14,9 +14,9 @@ namespace SharedLibraryCore.Dtos
         public string Map { get; set; }
         public string GameType { get; set; }
 
-        /// <summary>Shown in place of the map and gametype, if a plugin has something more fitting</summary>
+        /// <summary>Shown in place of the map and gametype, on the card of a network where they say nothing</summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string DisplayMap { get; set; }
+        public string StatusText { get; set; }
         public int ClientCount { get; set; }
         public int MaxClients { get; set; }
         public int PrivateClientSlots { get; set; }

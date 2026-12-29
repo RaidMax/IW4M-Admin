@@ -159,7 +159,7 @@ public sealed class ProxiedPlayers(IServerNetworks networks, TimeProvider timePr
         }
         catch (OperationCanceledException)
         {
-            return; // the server ends all visits when it is stopped
+            // IW4MAdmin is stopping, so nobody will hear of an arrival
         }
 
         if (TryForget(departure.Client.NetworkId, departure.At) is { } client)

@@ -275,6 +275,7 @@ public class ServerSourceTests
         public static Server Make(ServerConfiguration configuration)
         {
             var server = Check.Server(new Data.Models.Server.EFServer { Port = configuration.Port });
+            GroupTests.SetProxiedPlayers(server, new IW4MAdmin.Application.Misc.ServerNetworks([], NullLogger<IW4MAdmin.Application.Misc.ServerNetworks>.Instance));
             typeof(Server).GetField("<ServerConfig>k__BackingField", Hidden)!.SetValue(server, configuration);
             return server;
         }

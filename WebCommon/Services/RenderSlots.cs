@@ -1,5 +1,3 @@
-using SharedLibraryCore.Dtos;
-
 namespace WebCommon.Services;
 
 /// <summary>
@@ -52,57 +50,4 @@ public static class RenderSlots
     /// Beside the name of a player who is on a server, on the server card and the scoreboard. Keep it small.
     /// </summary>
     public static readonly RenderSlot<ServerPlayerParams> ServerPlayer = new("server-player");
-}
-
-/// <summary>Parameter contract for the <see cref="RenderSlots.ClientAdvancedStats"/> slot.</summary>
-public sealed record ClientAdvancedStatsParams
-{
-    /// <summary>The profile owner's client id.</summary>
-    public required int ClientId { get; init; }
-
-    /// <summary>The stats server scope (server endpoint), or null for the aggregate/all-servers view.</summary>
-    public string? ServerId { get; init; }
-}
-
-/// <summary>Placement of a <see cref="RenderSlots.ServerCardZombie"/> widget within the server card.</summary>
-public enum ServerCardVariant
-{
-    /// <summary>Desktop header row (compact, typically interactive).</summary>
-    Desktop,
-
-    /// <summary>Mobile detail panel row (static).</summary>
-    Mobile
-}
-
-/// <summary>Parameter contract for the <see cref="RenderSlots.ServerCardZombie"/> slot.</summary>
-public sealed record ServerCardParams
-{
-    /// <summary>The server the card represents.</summary>
-    public required ServerInfo Server { get; init; }
-
-    /// <summary>Where in the card this instance renders.</summary>
-    public ServerCardVariant Variant { get; init; } = ServerCardVariant.Desktop;
-
-    /// <summary>Chooses who the card's player list shows. Only given to <see cref="RenderSlots.ServerCardDetails"/>.</summary>
-    public PlayerFilter? Players { get; init; }
-}
-
-/// <summary>Parameter contract for the <see cref="RenderSlots.ServerPlayer"/> slot.</summary>
-public sealed record ServerPlayerParams
-{
-    /// <summary>The server the player is on.</summary>
-    public required string ServerId { get; init; }
-
-    /// <summary>The player's client id.</summary>
-    public required int ClientId { get; init; }
-}
-
-/// <summary>Parameter contract for the <see cref="RenderSlots.ScoreboardDetails"/> slot.</summary>
-public sealed record ScoreboardParams
-{
-    /// <summary>The server the scoreboard is of.</summary>
-    public required string ServerId { get; init; }
-
-    /// <summary>Chooses who the scoreboard shows.</summary>
-    public required PlayerFilter Players { get; init; }
 }

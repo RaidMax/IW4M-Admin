@@ -62,7 +62,7 @@ namespace IW4MAdmin
         private readonly ApplicationConfiguration _appConfig;
         private ServerLatencyMonitoringService _latencyMonitoringService;
 
-        internal ProxiedPlayers ProxiedPlayers { get; private set; }
+        internal ProxiedPlayers ProxiedPlayers { get; }
 
         public override bool IsErrorState => _stateChecker.IsInErrorState();
 
@@ -74,7 +74,8 @@ namespace IW4MAdmin
             IServiceProvider serviceProvider,
             IClientNoticeMessageFormatter messageFormatter,
             ILookupCache<EFServer> serverCache,
-            IServerStateChecker stateChecker) : base(serviceProvider.GetRequiredService<ILogger<Server>>(), 
+            IServerStateChecker stateChecker,
+            ProxiedPlayers proxiedPlayers) : base(serviceProvider.GetRequiredService<ILogger<Server>>(), 
 #pragma warning disable CS0612
             serviceProvider.GetRequiredService<SharedLibraryCore.Interfaces.ILogger>(), 
 #pragma warning restore CS0612
@@ -92,8 +93,8 @@ namespace IW4MAdmin
             _statManager = serviceProvider.GetRequiredService<StatManager>();
             _appConfig =  serviceProvider.GetService<ApplicationConfiguration>();
             _stateChecker = stateChecker;
-            ProxiedPlayers = new ProxiedPlayers(this, serviceProvider.GetRequiredService<IServerNetworks>(),
-                serviceProvider.GetRequiredService<TimeProvider>(), ServerLogger);
+            ProxiedPlayers = proxiedPlayers;
+            ProxiedPlayers.Initialize(this);
             
             IGameServerEventSubscriptions.MonitoringStarted += async (gameEvent, token) =>
             {
@@ -1074,7 +1075,7 @@ namespace IW4MAdmin
             {
                 try
                 {
-                    var enableImplicitLinking = Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking;
+                    var enableImplicitLinking = _appConfig.EnableImplicitAccountLinking;
                     await (origin.IsAddressUnknown
                         ? client.OnJoinWithoutAddress(enableImplicitLinking)
                         : client.OnJoin(origin.IPAddress, enableImplicitLinking));
@@ -1792,10 +1793,10 @@ namespace IW4MAdmin
 
             LogEvent?.Dispose(); // this runs again when a server was offline the first time
             LogEvent = new GameLogEventDetection(_serviceProvider.GetRequiredService<ILogger<GameLogEventDetection>>(),
-                this, logReader, _serviceProvider.GetRequiredService<TimeProvider>());
+                this, logReader);
 
             await _serverCache.InitializeAsync();
-            _ = Task.Run(() => LogEvent.PollForChanges());
+            _ = Task.Run(() => LogEvent.HandleLogAsync());
 
             _latencyMonitoringService = new ServerLatencyMonitoringService(this, _appConfig, ServerLogger);
             LatencyMetrics = _latencyMonitoringService.LatencyMetrics;

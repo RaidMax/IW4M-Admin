@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Data.Abstractions;
 using Data.Models.Server;
 using IW4MAdmin.Application.EventParsers;
+using IW4MAdmin.Application.Misc;
 using IW4MAdmin.Application.RConParsers;
 using Microsoft.Extensions.DependencyInjection;
 using SharedLibraryCore;
@@ -25,9 +26,10 @@ public class DummyServer(
     IServiceProvider serviceProvider,
     IClientNoticeMessageFormatter messageFormatter,
     ILookupCache<EFServer> serverCache,
-    IServerStateChecker stateChecker)
+    IServerStateChecker stateChecker,
+    ProxiedPlayers proxiedPlayers)
     : IW4MServer(serverConfiguration, commandConfiguration, lookup, metaService,
-        serviceProvider, messageFormatter, serverCache, stateChecker)
+        serviceProvider, messageFormatter, serverCache, stateChecker, proxiedPlayers)
 {
     public new async Task Initialize()
     {

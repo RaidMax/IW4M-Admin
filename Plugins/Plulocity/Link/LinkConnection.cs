@@ -278,18 +278,12 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
 
     // ---- what happens ----
 
-    private sealed class Reader(LinkConnection connection, IEventParser parser) : IStreamedGameLogReader
+    private sealed class Reader(LinkConnection connection, IEventParser parser) : IGameLogReader
     {
         // a command that was typed while IW4MAdmin was away for long is not what anyone still wants
         private static readonly TimeSpan CommandAge = TimeSpan.FromSeconds(60);
 
-        public long Length => -1;
-        public int UpdateInterval => 0;
-
-        public Task<IEnumerable<GameEvent>> ReadEventsFromLog(long fileSizeDiff, long startPosition, Server server) =>
-            throw new NotSupportedException();
-
-        public async IAsyncEnumerable<GameEvent> StreamEventsAsync([EnumeratorCancellation] CancellationToken token)
+        public async IAsyncEnumerable<GameEvent> ReadEventsAsync(Server server, [EnumeratorCancellation] CancellationToken token)
         {
             await foreach (var item in connection.Linked.ReadAsync(token))
             {

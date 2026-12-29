@@ -11,16 +11,17 @@ using ILogger = Microsoft.Extensions.Logging.ILogger;
 
 namespace IW4MAdmin.Application.IO
 {
-    class GameLogReader : IGameLogReader
+    class GameLogReader : PollingGameLogReader
     {
         private readonly IEventParser _parser;
         private readonly string _logFile;
         private readonly ILogger _logger;
+        private long _previousFileSize;
 
         // FileInfo describes a symbolic link itself, not its target, so Length would be the size
         // of the link and never grow (e.g. Plutainer's logs/games_*.log links). Resolve on every
         // read in case the link is re-pointed while running.
-        public long Length
+        private long Length
         {
             get
             {
@@ -34,16 +35,32 @@ namespace IW4MAdmin.Application.IO
             }
         }
 
-        public int UpdateInterval => 300;
+        protected override TimeSpan UpdateInterval => TimeSpan.FromMilliseconds(300);
 
-        public GameLogReader(string logFile, IEventParser parser, ILogger<GameLogReader> logger)
+        public GameLogReader(string logFile, IEventParser parser, ILogger<GameLogReader> logger) : base(logger)
         {
             _logFile = logFile;
             _parser = parser;
             _logger = logger;
         }
 
-        public async Task<IEnumerable<GameEvent>> ReadEventsFromLog(long fileSizeDiff, long startPosition, Server server = null)
+        protected override async Task<IEnumerable<GameEvent>> ReadNewEventsAsync(Server server)
+        {
+            var fileSize = Length;
+
+            // only what is written from now on is new
+            if (_previousFileSize == 0)
+            {
+                _previousFileSize = fileSize;
+            }
+
+            var fileSizeDiff = fileSize - _previousFileSize;
+            var events = fileSizeDiff < 1 ? [] : await ReadEventsFromLog(fileSizeDiff, _previousFileSize);
+            _previousFileSize = fileSize;
+            return events;
+        }
+
+        private async Task<IEnumerable<GameEvent>> ReadEventsFromLog(long fileSizeDiff, long startPosition)
         {
             // allocate the bytes for the new log lines
             List<string> logLines = new List<string>();

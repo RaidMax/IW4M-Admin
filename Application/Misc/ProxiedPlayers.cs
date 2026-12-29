@@ -9,7 +9,6 @@ using SharedLibraryCore;
 using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
-using ILogger = Microsoft.Extensions.Logging.ILogger;
 
 namespace IW4MAdmin.Application.Misc;
 
@@ -17,7 +16,7 @@ namespace IW4MAdmin.Application.Misc;
 /// What is different about the players of a server that is behind a proxy: they can be moved to and from other servers,
 /// and the game may list them with the proxy's address. Does nothing for any other server.
 /// </summary>
-internal sealed class ProxiedPlayers(IW4MServer server, IServerNetworks networks, TimeProvider timeProvider, ILogger logger)
+public sealed class ProxiedPlayers(IServerNetworks networks, TimeProvider timeProvider, ILogger<ProxiedPlayers> logger)
 {
     // as long as a status reply from before they left can take to be dealt with
     private static readonly TimeSpan LateStatusTime = TimeSpan.FromSeconds(15);
@@ -26,6 +25,11 @@ internal sealed class ProxiedPlayers(IW4MServer server, IServerNetworks networks
     private static readonly TimeSpan ProxyAddressPatience = TimeSpan.FromSeconds(30);
 
     private readonly ConcurrentDictionary<long, DateTimeOffset> _movedAway = new();
+    private IW4MServer _server = null!;
+
+    /// <summary>To be called before anything else</summary>
+    /// <param name="server">whose players these are</param>
+    public void Initialize(IW4MServer server) => _server = server;
 
     /// <summary>
     /// Finds out if someone who is joining was moved here, before anyone hears of the join: whoever does has to know
@@ -33,7 +37,7 @@ internal sealed class ProxiedPlayers(IW4MServer server, IServerNetworks networks
     /// </summary>
     public async Task OnArrivedAsync(EFClient client)
     {
-        client.MoveInfo = client.IsBot ? null : await networks.DetectMoveAsync(client, server.Manager.CancellationToken);
+        client.MoveInfo = client.IsBot ? null : await networks.DetectMoveAsync(client, _server.Manager.CancellationToken);
         _movedAway.TryRemove(client.NetworkId, out _);
 
         if (client.MoveInfo is not { } move)
@@ -56,7 +60,7 @@ internal sealed class ProxiedPlayers(IW4MServer server, IServerNetworks networks
 
         // only now, as those who hear of them leaving have to be able to see that they were moved
         // Never on this server: it would hide someone who is here
-        if (previous.CurrentServer is IW4MServer other && other != server)
+        if (previous.CurrentServer is IW4MServer other && other != _server)
         {
             other.ProxiedPlayers.OnMovedAway(previous);
         }
@@ -70,16 +74,16 @@ internal sealed class ProxiedPlayers(IW4MServer server, IServerNetworks networks
     {
         _movedAway[client.NetworkId] = timeProvider.GetUtcNow();
 
-        if (!server.GetClientsAsList().Any(current => ReferenceEquals(current, client)))
+        if (!_server.GetClientsAsList().Any(current => ReferenceEquals(current, client)))
         {
             return;
         }
 
-        server.Manager.AddEvent(new GameEvent
+        _server.Manager.AddEvent(new GameEvent
         {
             Type = GameEvent.EventType.PreDisconnect,
             Origin = client,
-            Owner = server,
+            Owner = _server,
             Source = GameEvent.EventSource.Status
         });
     }
@@ -91,14 +95,14 @@ internal sealed class ProxiedPlayers(IW4MServer server, IServerNetworks networks
     public void TrimChatHistory()
     {
         var others = OthersOfNetwork();
-        var players = server.ClientNum + others.Sum(other => other.ClientNum);
+        var players = _server.ClientNum + others.Sum(other => other.ClientNum);
         var limit = (others.Count == 0 ? players : Math.Max(1, players)) * 5;
 
-        lock (server.ChatHistory)
+        lock (_server.ChatHistory)
         {
-            while (server.ChatHistory.Count > limit)
+            while (_server.ChatHistory.Count > limit)
             {
-                server.ChatHistory.RemoveAt(0);
+                _server.ChatHistory.RemoveAt(0);
             }
         }
     }
@@ -108,13 +112,13 @@ internal sealed class ProxiedPlayers(IW4MServer server, IServerNetworks networks
     {
         var others = OthersOfNetwork();
 
-        if (client.MoveInfo is not null || others.Count == 0 || others.Append(server)
+        if (client.MoveInfo is not null || others.Count == 0 || others.Append(_server)
                 .SelectMany(other => other.GetClientsAsList()).Any(other => other.NetworkId != client.NetworkId))
         {
             return;
         }
 
-        foreach (var other in others.Append(server))
+        foreach (var other in others.Append(_server))
         {
             lock (other.ChatHistory)
             {
@@ -123,8 +127,8 @@ internal sealed class ProxiedPlayers(IW4MServer server, IServerNetworks networks
         }
     }
 
-    private List<Server> OthersOfNetwork() => networks.Find(server)?.Servers.Select(member => member.Monitored)
-        .OfType<Server>().Where(other => other.Id != server.Id).ToList() ?? [];
+    private List<Server> OthersOfNetwork() => networks.Find(_server)?.Servers.Select(member => member.Monitored)
+        .OfType<Server>().Where(other => other.Id != _server.Id).ToList() ?? [];
 
     /// <summary>
     /// The players of a status reply who are on this server, without those it lists from before they were moved away.
@@ -147,7 +151,7 @@ internal sealed class ProxiedPlayers(IW4MServer server, IServerNetworks networks
     /// </summary>
     private void DisregardProxyAddress(List<EFClient> listedClients, IReadOnlyCollection<EFClient> currentClients)
     {
-        if (server.ProxyAddress?.ToString().ConvertToIP() is not { } proxyAddress)
+        if (_server.ProxyAddress?.ToString().ConvertToIP() is not { } proxyAddress)
         {
             return;
         }

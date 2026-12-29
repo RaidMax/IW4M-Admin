@@ -23,6 +23,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -109,6 +110,9 @@ namespace IW4MAdmin.Application
 
             Console.CancelKeyPress += OnCancelKey;
             AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+            // from "docker stop" or a closed console. Since .NET 10 they end the process without ProcessExit
+            using var onTerminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnTerminate);
+            using var onHangup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, OnTerminate);
             AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
             TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
 
@@ -170,6 +174,13 @@ namespace IW4MAdmin.Application
             // Prevent the OS from terminating the process, allowing our cleanup to run.
             e.Cancel = true;
             await PerformShutdownAsync();
+        }
+
+        /// <summary>The process ends when this returns, so it waits for the shutdown</summary>
+        private static void OnTerminate(PosixSignalContext context)
+        {
+            Utilities.DefaultLogger.LogDebug("{Signal} received, performing synchronous shutdown", context.Signal);
+            PerformShutdownAsync().GetAwaiter().GetResult();
         }
 
         /// <summary>

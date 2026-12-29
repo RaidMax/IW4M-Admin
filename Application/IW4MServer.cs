@@ -1333,8 +1333,16 @@ namespace IW4MAdmin
             MaxClients = maxPlayers.Value;
         }
         
+        private int _isShutDown;
+
         private async Task ShutdownInternal()
         {
+            // a stop that interrupts a status poll is noticed there first, and play time counts only once
+            if (Interlocked.Exchange(ref _isShutDown, 1) == 1)
+            {
+                return;
+            }
+
             foreach (var client in GetClientsAsList())
             {
                 await client.OnDisconnect();

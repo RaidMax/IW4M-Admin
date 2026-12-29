@@ -928,6 +928,7 @@ public class GroupTests : IDisposable
         private object? KeepGame(GameEvent item)
         {
             GameEvents.Add(item);
+            if (item.Type == GameEvent.EventType.Disconnect) item.Complete(); // a server that stops waits for it
             return null;
         }
 

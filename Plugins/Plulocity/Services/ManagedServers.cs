@@ -57,9 +57,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
     public event Action<IManager, string, string, string>? HasSameAddress;
 
     /// <summary>The network that a server at this address was added for, or null if it was not</summary>
-    public string? NetworkOf(ServerConfiguration server) => _managed.GetValueOrDefault(KeyOf(server))?.NetworkId;
-
-    private static string KeyOf(ServerConfiguration server) => $"{server.IPAddress}:{server.Port}";
+    public string? NetworkOf(ServerConfiguration server) => _managed.GetValueOrDefault(server.Endpoint)?.NetworkId;
 
     /// <summary>The servers to monitor from the start, whether they are up or not</summary>
     public async Task<IReadOnlyList<ServerConfiguration>> StartWithAsync(IManager manager, string networkId,
@@ -84,7 +82,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
 
     private bool Claim(IManager manager, string networkId, GameNetwork network, GameNetworkServer item, ServerConfiguration server)
     {
-        var key = KeyOf(server);
+        var key = server.Endpoint;
 
         if (_managed.TryAdd(key, new Managed(networkId, item.Name, server, timeProvider.GetUtcNow())))
         {
@@ -120,7 +118,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
             }
 
             handled.Add(item.Name);
-            var key = KeyOf(server);
+            var key = server.Endpoint;
 
             if (IsTaken(networkId, key))
             {
@@ -219,7 +217,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         }
 
         // it was added there in the meantime, so it is up to them now
-        if (appConfig.Servers?.Any(server => KeyOf(server) == key) ?? false)
+        if (appConfig.Servers?.Any(server => server.Endpoint == key) ?? false)
         {
             return;
         }

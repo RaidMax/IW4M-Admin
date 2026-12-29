@@ -719,7 +719,7 @@ namespace IW4MAdmin.Application
         {
             var configurations = (_appConfig.Servers ?? []).ToList();
             configurations.ForEach(configuration => configuration.IsInSettings = true);
-            var known = configurations.Select(KeyOf).ToHashSet();
+            var known = configurations.Select(server => server.Endpoint).ToHashSet();
             var failedSources = 0;
             var successServers = 0;
             Exception lastException = null;
@@ -731,7 +731,7 @@ namespace IW4MAdmin.Application
             {
                 try
                 {
-                    configurations.AddRange((await source).Where(server => known.Add(KeyOf(server))));
+                    configurations.AddRange((await source).Where(server => known.Add(server.Endpoint)));
                 }
                 catch (Exception ex) when (!_isRunningTokenSource.IsCancellationRequested)
                 {
@@ -798,7 +798,7 @@ namespace IW4MAdmin.Application
                 catch (Exception e) when (AllowOfflineServers && serverInstance is not null &&
                                           !_isRunningTokenSource.IsCancellationRequested)
                 {
-                    var serverKey = $"{configuration.IPAddress}:{configuration.Port}";
+                    var serverKey = configuration.Endpoint;
                     _offlineServers[serverKey] = serverInstance;
                     Console.WriteLine($"Server [{serverKey}] is offline. IW4MAdmin will start monitoring it when it comes online");
                     _logger.LogWarning(e, "Server {ServerKey} is offline, waiting for it to come online", serverKey);
@@ -849,8 +849,6 @@ namespace IW4MAdmin.Application
         /// log are only learned from the server's first answers.
         /// </summary>
         private readonly ConcurrentDictionary<string, IW4MServer> _offlineServers = new();
-
-        private static string KeyOf(ServerConfiguration server) => $"{server.IPAddress}:{server.Port}";
 
         /// <summary>Servers added before this would be polled twice</summary>
         private readonly TaskCompletionSource _isPolling = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1169,7 +1167,7 @@ namespace IW4MAdmin.Application
         
         public async Task<Server> AddServerAsync(ServerConfiguration config, bool persistConfig = true, CancellationToken token = default)
         {
-            var serverKey = $"{config.IPAddress}:{config.Port}";
+            var serverKey = config.Endpoint;
             await _isPolling.Task.WaitAsync(token);
 
             // Check if server already exists
@@ -1349,7 +1347,7 @@ namespace IW4MAdmin.Application
             }
             
             var updatedServers = _appConfig.Servers
-                .Where(s => $"{s.IPAddress}:{s.Port}" != $"{server.ListenAddress}:{server.ListenPort}")
+                .Where(s => s.Endpoint != $"{server.ListenAddress}:{server.ListenPort}")
                 .ToArray();
             
             _appConfig.Servers = updatedServers;
@@ -1420,7 +1418,7 @@ namespace IW4MAdmin.Application
 
             // Build configured server IDs
             var configuredServerIds = configuredServers
-                .Select(KeyOf)
+                .Select(server => server.Endpoint)
                 .ToHashSet();
 
             foreach (var (key, server) in _servers.Concat(_offlineServers.Select(offline =>
@@ -1443,8 +1441,8 @@ namespace IW4MAdmin.Application
 
             // Find servers to add (in config but not current)
             var serversToAdd = configuredServers
-                .Where(s => !currentServerIds.Contains($"{s.IPAddress}:{s.Port}") &&
-                            !_offlineServers.ContainsKey($"{s.IPAddress}:{s.Port}"))
+                .Where(s => !currentServerIds.Contains(s.Endpoint) &&
+                            !_offlineServers.ContainsKey(s.Endpoint))
                 .ToList();
 
             // Remove servers that are no longer in config

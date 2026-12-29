@@ -47,8 +47,6 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
 
     private readonly ConcurrentDictionary<string, Managed> _managed = new();
 
-    private static string KeyOf(ServerConfiguration server) => $"{server.IPAddress}:{server.Port}";
-
     /// <summary>The servers to monitor from the start, whether they are up or not</summary>
     public async Task<IReadOnlyList<ServerConfiguration>> StartWithAsync(IManager manager, string networkId,
         NetworkConfiguration settings, GameNetwork network, IPEndPoint proxy)
@@ -58,7 +56,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         foreach (var item in network.Servers)
         {
             if (Configure(manager, settings, network, item, proxy) is { } server && !await IsInSettingsAsync(server) &&
-                _managed.TryAdd(KeyOf(server), new Managed(networkId, item.Name, server, timeProvider.GetUtcNow())))
+                _managed.TryAdd(server.Endpoint, new Managed(networkId, item.Name, server, timeProvider.GetUtcNow())))
             {
                 servers.Add(server);
             }
@@ -85,7 +83,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
             }
 
             handled.Add(item.Name);
-            var key = KeyOf(server);
+            var key = server.Endpoint;
 
             // a new one that is down is left until it is up. This one is monitored already, or will be
             if (_managed.ContainsKey(key) || item.IsOnline && !monitored.Contains(item.Name) && !await IsInSettingsAsync(server))
@@ -171,7 +169,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         }
 
         // it was added there in the meantime, so it is up to them now
-        if (appConfig.Servers?.Any(server => KeyOf(server) == key) ?? false)
+        if (appConfig.Servers?.Any(server => server.Endpoint == key) ?? false)
         {
             return;
         }

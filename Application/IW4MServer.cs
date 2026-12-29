@@ -1017,7 +1017,7 @@ namespace IW4MAdmin
             }
 
             var endPoint = $"{_reportedAddress}:{ListenPort}";
-            var isConfigured = _appConfig.Servers?.Any(server => $"{server.IPAddress}:{server.Port}" == endPoint) ?? false;
+            var isConfigured = _appConfig.Servers?.Any(server => server.Endpoint == endPoint) ?? false;
             var isShared = Manager.GetServers().OfType<IW4MServer>().Any(server => server.Id != Id &&
                 $"{server._reportedAddress}:{server.ListenPort}" == endPoint);
 

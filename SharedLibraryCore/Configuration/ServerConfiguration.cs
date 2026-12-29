@@ -57,6 +57,12 @@ namespace SharedLibraryCore.Configuration
         [JsonIgnore]
         public bool IsInSettings { get; set; }
 
+        /// <summary>
+        /// What tells one configured server from another
+        /// </summary>
+        [JsonIgnore]
+        public string Endpoint => $"{IPAddress}:{Port}";
+
         public IBaseConfiguration Generate()
         {
             ModifyParsers();

@@ -28,6 +28,7 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
     private readonly ConcurrentDictionary<string, KnownNetwork> _networks = new();
     private readonly ConcurrentDictionary<string, bool> _updating = new();
     private readonly ConcurrentDictionary<string, bool> _warnings = new();
+    private readonly ConcurrentDictionary<string, bool> _silent = new();
     private readonly ConcurrentDictionary<string, Dictionary<EFClient, string>> _places = new();
 
     // the line that marks a network can be lost with its packet, so it has to be missing more than once
@@ -223,7 +224,17 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
         server.JoinAddress = null;
     }
 
-    public void SetGroup(KnownNetwork known) => _networks[known.Id] = known;
+    public void SetGroup(KnownNetwork known)
+    {
+        _networks[known.Id] = known;
+        _silent.TryRemove(known.Id, out _);
+    }
+
+    /// <summary>
+    /// A network that did not answer is not asked where players are until it answers again. Each of them would wait, and
+    /// so would the status of their server
+    /// </summary>
+    public void SetSilent(string id) => _silent[id] = true;
 
     public void RemoveGroup(string id)
     {
@@ -322,7 +333,7 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
     /// <summary>Where a player is and was. Null if the network cannot say</summary>
     public async Task<GameNetworkLocation?> LocateAsync(KnownNetwork known, EFClient client, CancellationToken token)
     {
-        if (!known.Network.KnowsMoves)
+        if (!known.Network.KnowsMoves || _silent.ContainsKey(known.Id))
         {
             return null;
         }
@@ -332,8 +343,10 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
             return PlulocityProtocol.ReadLocation(await QueryAsync(known.Connection,
                 PlulocityProtocol.WhereCommand(known.IdOf(client)), LocationTimeout, token));
         }
-        catch (Exception ex) when (ex is RConException or NetworkException or ServerException)
+        catch (Exception ex) when (ex is RConException or NetworkException or ServerException ||
+                                   ex is OperationCanceledException && !token.IsCancellationRequested)
         {
+            SetSilent(known.Id);
             logger.LogDebug(ex, "{Network} did not say where {Client} is", known.Network.Name, client.ToString());
             return null;
         }

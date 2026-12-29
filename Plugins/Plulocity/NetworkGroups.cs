@@ -107,6 +107,7 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
                 logger.Log(isKnown ? LogLevel.Debug : LogLevel.Warning, ex,
                     "Could not ask the network at {Address} about its servers", network.Address);
                 _problems[network.Address] = ex.Message;
+                networks.SetSilent(IdOf(network));
             }
         }));
     }
@@ -321,6 +322,13 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
         }
 
         var location = await networks.LocateAsync(known, client, token);
+
+        // the status that lists them can be from before they went on to yet another server
+        if (location is not null && !(monitored.TryGetValue(location.Server, out var current) && current.Id == server.Id))
+        {
+            return null;
+        }
+
         // a network that cannot say has moved them if they are still on another of its servers
         var from = location is not null
             ? location.From

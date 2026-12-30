@@ -20,7 +20,15 @@ public static class ServerNetworkMerge
 
     /// <summary>Puts each network where the first of its servers was, and takes its servers out</summary>
     public static List<ServerInfo> Cards(IReadOnlyList<ServerInfo> servers, IEnumerable<ServerNetwork> networks,
-        TimeSpan historyInterval)
+        TimeSpan historyInterval) =>
+        Cards(servers, networks, server => server.Id, (network, members) => Merge(network, members, historyInterval));
+
+    /// <summary>The ids of the cards that these servers have</summary>
+    public static List<string> CardIds(IReadOnlyList<string> serverIds, IEnumerable<ServerNetwork> networks) =>
+        Cards(serverIds, networks, id => id, (network, _) => network.Id);
+
+    private static List<T> Cards<T>(IReadOnlyList<T> servers, IEnumerable<ServerNetwork> networks, Func<T, string> idOf,
+        Func<ServerNetwork, List<T>, T> merge)
     {
         var cards = servers.ToList();
 
@@ -33,13 +41,13 @@ public static class ServerNetworkMerge
             }
 
             var ids = MonitoredIds(network);
-            var members = cards.Where(server => ids.Contains(server.Id)).ToList();
+            var members = cards.Where(server => ids.Contains(idOf(server))).ToList();
             if (members.Count == 0)
             {
                 continue;
             }
 
-            cards[cards.IndexOf(members[0])] = Merge(network, members, historyInterval);
+            cards[cards.IndexOf(members[0])] = merge(network, members);
             cards.RemoveAll(members.Contains);
         }
 

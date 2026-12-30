@@ -201,6 +201,14 @@ public class WebfrontDataService : IWebfrontDataService
     public async Task<List<ServerInfo>> GetServerCardsAsync(Reference.Game? game = null) =>
         ServerNetworkMerge.Cards(await GetServersAsync(game), ServerNetworks, _appConfig.ServerDataCollectionInterval);
 
+    public IReadOnlyList<string> GetServerIds(Reference.Game? game = null) => _manager.GetServers()
+        .Where(server => game is null || server.GameName == (Server.Game?)game)
+        .Select(server => server.Id)
+        .ToList();
+
+    public IReadOnlyList<string> GetServerCardIds(Reference.Game? game = null) =>
+        ServerNetworkMerge.CardIds(GetServerIds(game), ServerNetworks);
+
     private async Task<ServerInfo?> GetServerNetwork(string id)
     {
         if (ServerNetworks.FirstOrDefault(network => network.Id == id) is not { } network)

@@ -1012,10 +1012,21 @@ public class GroupTests : IDisposable
         var cards = ServerNetworkMerge.Cards([Info("1:1", 1), Info(a, 1, 7, 8), Info("c", 1), Info(b, 9, 8, 9)], [asOne, network], TimeSpan.FromMinutes(5));
 
         Assert.Equal(["1:1", Id, "c"], cards.Select(card => card.Id));
+        Assert.Equal(["1:1", Id, "c"], ServerNetworkMerge.CardIds(["1:1", a, "c", b], [asOne, network]));
         var card = cards[1];
         Assert.Equal(("Net", "2 servers", 36, 3), (card.Name, card.StatusText, card.MaxClients, card.ClientCount));
         Assert.Equal([7, 8, 9], card.Players.Select(player => player.ClientId).Order());
         Assert.Equal([1, 1, 9, 9], card.ChatHistory.Select(chat => chat.Time.Minute));
+    }
+
+    [Fact]
+    public async Task Cards_follow_servers_that_come_and_go_and_stay_in_their_order()
+    {
+        List<ServerInfo> shown = [Info("a", 1), Info("b", 1), Info("c", 1)];
+        Assert.Same(shown, await shown.FollowAsync(["c", "a", "b"], () => throw new InvalidOperationException()));
+
+        var now = await shown.FollowAsync(["d", "c", "a"], () => Task.FromResult<List<ServerInfo>>([Info("d", 1), Info("c", 1), Info("a", 1)]));
+        Assert.Equal(["a", "c", "d"], now.Select(server => server.Id));
     }
 
     [Fact]

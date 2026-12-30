@@ -16,6 +16,8 @@ public partial class ServerScoreboard
     private PeriodicTimer? _refreshTimer;
     private CancellationTokenSource? _cts;
     private string? _previousId;
+    private List<ServerInfo> _servers = [];
+    private bool _isServerGone;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -25,6 +27,8 @@ public partial class ServerScoreboard
             _previousId = Id;
             ScoreboardModel = null; // Reset to show loader on ID change
             ContextItems = null;
+            _servers = [];
+            _isServerGone = false;
 
             // Cancel previous timer if running
             await (_cts?.CancelAsync() ?? Task.CompletedTask);
@@ -44,33 +48,41 @@ public partial class ServerScoreboard
     {
         try
         {
-            // Fetch the specific server scoreboard
-            ScoreboardModel = await DataService.GetServerScoreboardAsync(Id);
-
-            // Only load context menu once (server list doesn't change often)
-            if (ContextItems == null)
-            {
-                var servers = await DataService.GetServersAsync();
-
-                ContextItems = new SideContextMenuItems
-                {
-                    MenuTitle = AppState.Loc("WEBFRONT_CONTEXT_MENU_GLOBAL_SERVER"),
-                    Items = servers.Select(server => new SideContextMenuItem
-                    {
-                        IsLink = true,
-                        Reference = $"/scoreboard/{server.Id}",
-                        Title = server.Name,
-                        IsActive = server.Id == Id,
-                        IsCollapse = true,
-                        Meta = server.Game.ToString()
-                    }).ToList()
-                };
-            }
+            await RefreshAsync();
         }
         catch (Exception ex)
         {
             Logger.LogError(ex, "Error loading scoreboard data for server {ServerId}", Id);
         }
+    }
+
+    private async Task RefreshAsync()
+    {
+        // Fetch the specific server scoreboard
+        ScoreboardModel = await DataService.GetServerScoreboardAsync(Id);
+        _isServerGone = ScoreboardModel == null;
+
+        // Only load context menu again when servers were added or removed
+        var servers = await _servers.FollowAsync(DataService.GetServerIds(), () => DataService.GetServersAsync());
+        if (ContextItems != null && ReferenceEquals(servers, _servers))
+        {
+            return;
+        }
+
+        _servers = servers;
+        ContextItems = new SideContextMenuItems
+        {
+            MenuTitle = AppState.Loc("WEBFRONT_CONTEXT_MENU_GLOBAL_SERVER"),
+            Items = servers.Select(server => new SideContextMenuItem
+            {
+                IsLink = true,
+                Reference = $"/scoreboard/{server.Id}",
+                Title = server.Name,
+                IsActive = server.Id == Id,
+                IsCollapse = true,
+                Meta = server.Game.ToString()
+            }).ToList()
+        };
     }
 
     private async Task RefreshScoreboardAsync()
@@ -81,7 +93,7 @@ public partial class ServerScoreboard
             {
                 try
                 {
-                    ScoreboardModel = await DataService.GetServerScoreboardAsync(Id);
+                    await RefreshAsync();
                     await InvokeAsync(StateHasChanged);
                 }
                 catch

@@ -36,8 +36,7 @@ public partial class ScoreboardModalWrapper : IAsyncDisposable
     {
         try
         {
-            _scoreboardInfo = await ServerDataService.GetServerScoreboardAsync(ServerId);
-            _error = null;
+            await RefreshAsync();
         }
         catch (Exception ex)
         {
@@ -51,6 +50,12 @@ public partial class ScoreboardModalWrapper : IAsyncDisposable
         }
     }
 
+    private async Task RefreshAsync()
+    {
+        _scoreboardInfo = await ServerDataService.GetServerScoreboardAsync(ServerId);
+        _error = _scoreboardInfo == null ? AppState.Loc("WEBFRONT_RESPONSE_SERVER_NOT_FOUND") : null;
+    }
+
     private async Task RefreshLoopAsync()
     {
         if (_refreshTimer == null || _cts == null)
@@ -62,7 +67,7 @@ public partial class ScoreboardModalWrapper : IAsyncDisposable
             {
                 try
                 {
-                    _scoreboardInfo = await ServerDataService.GetServerScoreboardAsync(ServerId);
+                    await RefreshAsync();
                     await InvokeAsync(StateHasChanged);
                 }
                 catch

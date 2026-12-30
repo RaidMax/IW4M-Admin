@@ -28,6 +28,7 @@ public partial class StatsOverview : IAsyncDisposable
     private string? _previousBucket;
     private bool _firstLoad = true;
     private bool _isLoadingMore;
+    private List<ServerInfo> _menuServers = [];
 
     private const int InitialBatchSize = 25;
     private const int LoadMoreBatchSize = 25;
@@ -185,7 +186,8 @@ public partial class StatsOverview : IAsyncDisposable
     private async Task GenerateMenu()
     {
         if (State == null) return;
-        var servers = await DataService.GetServersAsync();
+        var servers = await _menuServers.FollowAsync(DataService.GetServerIds(), () => DataService.GetServersAsync());
+        _menuServers = servers;
 
         var items = new List<SideContextMenuItem>();
 
@@ -230,6 +232,17 @@ public partial class StatsOverview : IAsyncDisposable
             MenuTitle = AppState.Loc("WEBFRONT_CONTEXT_MENU_GLOBAL_GAME"),
             Items = items
         };
+    }
+
+    private async Task RefreshMenu()
+    {
+        var servers = _menuServers;
+        await GenerateMenu();
+
+        if (!ReferenceEquals(servers, _menuServers))
+        {
+            StateHasChanged();
+        }
     }
 
     // Properties that proxy to State

@@ -5,6 +5,8 @@
 
 <PageTitle>@AppState.Loc("WEBFRONT_CONSOLE_TITLE") | @AppState.WebfrontBranding</PageTitle>
 
+<RefreshTimer OnTick="RefreshServersAsync"/>
+
 <div class="h-[calc(100vh-10rem)] max-w-7xl mx-auto p-4 md:p-8 flex flex-col">
     <div class="flex items-center gap-3 mb-6">
         <div class="flex items-center justify-center p-2.5 rounded-lg bg-surface-alt/50 border border-line shadow-sm">
@@ -85,9 +87,9 @@
                     </div>
                     <select @bind="SelectedServerId" 
                             class="appearance-none pl-10 pr-9 h-full w-full bg-surface border border-line rounded-lg text-sm font-medium text-foreground hover:border-primary/50 focus:border-primary focus:outline-none transition-all cursor-pointer md:min-w-[180px] md:max-w-[240px] truncate shadow-sm flex items-center">
-                        @foreach (var server in Servers)
+                        @foreach (var server in SelectableServers)
                         {
-                            <option value="@server.Id">@server.Name.StripColors() (@server.Game)</option>
+                            <option @key="server.Id" value="@server.Id">@server.Name.StripColors() (@server.Game)</option>
                         }
                     </select>
                     <div class="absolute inset-y-0 right-3 flex items-center pointer-events-none text-muted">

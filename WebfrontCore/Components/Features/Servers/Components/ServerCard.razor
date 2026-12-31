@@ -33,11 +33,8 @@
                     }
                 </div>
 
-                @* Free baseline: a passive skull + round-number badge (uses only the generic ServerInfo
-                   fields the host already RCon-parses). The ZombieStatsPremium plugin fills the slot to
-                   replace this with an interactive badge that opens the live-match modal. Renders nothing
-                   on non-zombie servers. *@
-                <PluginRenderSlot Slot="RenderSlots.ServerCardZombie"
+                @* The round the host reads from the server by itself. A plugin that fills the slot can replace it. *@
+                <PluginRenderSlot Slot="RenderSlots.ServerCard"
                                   Params="@(new ServerCardParams { Server = Model, Variant = ServerCardVariant.Desktop })">
                     @if (Model.RoundNumber is not null)
                     {
@@ -114,7 +111,7 @@
                     <span class="text-foreground">@Model.GameType</span>
                 </div>
             }
-            <PluginRenderSlot Slot="RenderSlots.ServerCardZombie"
+            <PluginRenderSlot Slot="RenderSlots.ServerCard"
                               Params="@(new ServerCardParams { Server = Model, Variant = ServerCardVariant.Mobile })">
                 @if (Model.RoundNumber is not null)
                 {

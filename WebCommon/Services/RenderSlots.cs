@@ -28,15 +28,15 @@ public static class RenderSlots
 {
     /// <summary>
     /// Player Advanced Stats page, below the stat-card grid. Intended for per-player rich stat
-    /// extensions (e.g. zombie match history).
+    /// extensions (e.g. a match history).
     /// </summary>
     public static readonly RenderSlot<ClientAdvancedStatsParams> ClientAdvancedStats = new("client-advanced-stats");
 
     /// <summary>
-    /// Server card — a live per-server indicator rendered in both the desktop header row and the
+    /// Server card, for live per-server indicators. Rendered in both the desktop header row and the
     /// mobile detail panel (distinguished by <see cref="ServerCardParams.Variant"/>).
     /// </summary>
-    public static readonly RenderSlot<ServerCardParams> ServerCardZombie = new("server-card-zombie");
+    public static readonly RenderSlot<ServerCardParams> ServerCard = new("server-card");
 }
 
 /// <summary>Parameter contract for the <see cref="RenderSlots.ClientAdvancedStats"/> slot.</summary>
@@ -49,7 +49,7 @@ public sealed record ClientAdvancedStatsParams
     public string? ServerId { get; init; }
 }
 
-/// <summary>Placement of a <see cref="RenderSlots.ServerCardZombie"/> widget within the server card.</summary>
+/// <summary>Placement of a <see cref="RenderSlots.ServerCard"/> widget within the server card.</summary>
 public enum ServerCardVariant
 {
     /// <summary>Desktop header row (compact, typically interactive).</summary>
@@ -59,7 +59,7 @@ public enum ServerCardVariant
     Mobile
 }
 
-/// <summary>Parameter contract for the <see cref="RenderSlots.ServerCardZombie"/> slot.</summary>
+/// <summary>Parameter contract for the <see cref="RenderSlots.ServerCard"/> slot.</summary>
 public sealed record ServerCardParams
 {
     /// <summary>The server the card represents.</summary>

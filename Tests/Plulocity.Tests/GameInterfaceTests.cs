@@ -114,7 +114,7 @@ public class GameInterfaceTests
     }
 
     /// <summary>What the scripts get if somebody types it: the command, the slots of who used it and on whom, and the data</summary>
-    private static async Task<(string? Sent, List<string> Told)> TypeAsync(string text, bool hasFormerScripts = false, bool isOnServer = true)
+    private static async Task<(string? Sent, List<string> Told)> TypeAsync(string text, bool? isUpToDate = true, bool isOnServer = true)
     {
         var plugin = await Compiled.Value;
         var manager = (GroupTests.FakeManager)(object)DispatchProxy.Create<IManager, GroupTests.FakeManager>();
@@ -126,7 +126,7 @@ public class GameInterfaceTests
         server.Clients[7] = bob; server.Clients[8] = Client(8, "Bobby");
 
         var state = Activator.CreateInstance(plugin.GetType("GameInterfaceState")!)!; dynamic serverState = Activator.CreateInstance(plugin.GetType("ServerState")!, server)!;
-        serverState.Enabled = true; serverState.HasFormerScripts = hasFormerScripts;
+        serverState.Enabled = true; serverState.IsUpToDate = isUpToDate;
         state.GetType().GetMethod("SetServerState")!.Invoke(state, [server.Id, serverState]);
         var commands = plugin.GetTypes().Where(type => type.IsSubclassOf(typeof(Command)) && !type.IsAbstract).Select(type => (Command)Activator.CreateInstance(type, new CommandConfiguration(), new Texts(), state)!).ToList();
 
@@ -168,13 +168,81 @@ public class GameInterfaceTests
         Assert.Equal((null, "COMMAND_TARGET_NOTFOUND"), (alone.Sent, Assert.Single(alone.Told)));
     }
 
-    [Fact]
-    public async Task Older_scripts_only_know_noclip_for_whoever_uses_it()
+    [Theory]
+    [InlineData(false, "are too old and need to be updated")]
+    [InlineData(null, "have not answered yet")]
+    public async Task Nothing_is_sent_to_scripts_that_are_too_old_or_not_there_yet_but_the_player_hears_of_it(bool? isUpToDate, string told)
     {
-        Assert.Equal("NoClip 3 3", (await TypeAsync("!noclip", hasFormerScripts: true)).Sent);
-        Assert.Null((await TypeAsync("!noclip 7", hasFormerScripts: true)).Sent);
-        Assert.Null((await TypeAsync("!heal", hasFormerScripts: true)).Sent);
-        Assert.Equal("Kill 3 7", (await TypeAsync("!kill 7", hasFormerScripts: true)).Sent);
+        foreach (var text in new[] { "!noclip", "!kill 7", "!heal" })
+        {
+            var result = await TypeAsync(text, isUpToDate);
+            Assert.Null(result.Sent);
+            Assert.Contains(told, Assert.Single(result.Told));
+        }
+    }
+
+    /// <summary>Over dvars as over the agent link: only an answer without a version makes them old, not that there is none yet</summary>
+    [Fact]
+    public async Task Old_scripts_are_warned_of_once_and_left_alone_until_they_are_updated()
+    {
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        var plugin = await Compiled.Value; var type = plugin.GetType("GameInterfacePlugin")!;
+        var connection = DispatchProxy.Create<IScriptMessageConnection, FakeMessages>(); var messages = (FakeMessages)connection;
+        var server = TestNetwork.Server("alpha", 1, (GroupTests.FakeManager)(object)DispatchProxy.Create<IManager, GroupTests.FakeManager>());
+        typeof(Server).GetProperty(nameof(Server.Connection))!.SetValue(server, connection);
+        dynamic serverState = Activator.CreateInstance(plugin.GetType("ServerState")!, server)!;
+        serverState.Enabled = true;
+        var state = Activator.CreateInstance(plugin.GetType("GameInterfaceState")!)!;
+        state.GetType().GetMethod("SetServerState")!.Invoke(state, [server.Id, serverState]);
+        var game = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+        dynamic warnings = Activator.CreateInstance(typeof(Warnings<>).MakeGenericType(type))!;
+        type.GetField("_logger", hidden)!.SetValue(game, warnings);
+        type.GetField("_state", hidden)!.SetValue(game, state);
+        List<string> heard = warnings.Heard;
+
+        async Task Says(string message)
+        {
+            messages.Heard!("iw4madmin", message);
+            await (Task)type.GetMethod("ExchangeAsync", hidden)!.Invoke(game, [server, serverState, CancellationToken.None])!;
+        }
+
+        const string answer = "0\u001dGetBusModeRequested\u001d\u001d-1\u001dmode\u001frcon";
+        const string asks = "1\u001dClientDataRequested\u001dNone\u001d5\u001d"; // nobody is in that slot, which is answered and logged
+
+        await Says(asks); // a player can be there before the scripts have answered
+        Assert.Contains("could not find client slot", Assert.Single(heard));
+        Assert.Single(messages.Sent);
+        Assert.Null((bool?)serverState.IsUpToDate);
+        heard.Clear();
+
+        await Says(answer + "\u001eversion\u001f3");
+        await Says(answer + "\u001eversion\u001f3"); // as after each change of the map
+        Assert.True((bool?)serverState.IsUpToDate);
+        Assert.Empty(heard);
+
+        await Says(answer);
+        await Says(answer);
+        await Says(asks);
+        Assert.False((bool?)serverState.IsUpToDate);
+        Assert.Contains("too old", Assert.Single(heard));
+        Assert.Single(messages.Sent);
+
+        serverState.AskedAt = DateTime.UtcNow.AddMinutes(-1); // they are asked again now and then, in case they were updated
+        await Says(asks);
+        await Says(asks);
+        Assert.Equal(2, messages.Sent.Count);
+        Assert.Contains("GetBusModeRequested", messages.Sent[1]);
+
+        await Says(answer + "\u001eversion\u001f3");
+        Assert.True((bool?)serverState.IsUpToDate);
+        Assert.Single(heard);
+    }
+
+    [Fact]
+    public void All_scripts_tell_their_version()
+    {
+        string[] answering = ["Shared/_integration_shared.gsc", "IW1/_integration_iw1.gsc", "IW2/_integration_iw2.gsc", "T7/_integration_t7.gsc"];
+        Assert.All(answering, script => Assert.Contains("data[\"version\"] = ", File.ReadAllText(Path.Combine(Scripts, script))));
     }
 
     [Fact]

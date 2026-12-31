@@ -61,6 +61,8 @@ public sealed class GameInterfacePlugin : IPluginV2
     private const char RecordSeparator = '\x1e';
     private const char UnitSeparator = '\x1f';
 
+    private static readonly TimeSpan AskAgainAfter = TimeSpan.FromSeconds(15);
+
     public GameInterfacePlugin(
         ILogger<GameInterfacePlugin> logger,
         GameInterfaceConfig config,
@@ -247,6 +249,13 @@ public sealed class GameInterfacePlugin : IPluginV2
     {
         try
         {
+            // an answer can get lost while a map loads, and scripts can be updated at any time
+            if (state.IsUpToDate != true && DateTime.UtcNow - state.AskedAt >= AskAgainAfter)
+            {
+                state.AskedAt = DateTime.UtcNow;
+                state.Send(FormatEventMessage(true, "GetBusModeRequested", null, -1, -1, []), onlyOnce: true);
+            }
+
             // what is received may choose another bus, which goes on with what this one has not sent
             var bus = state.Bus;
 
@@ -292,6 +301,9 @@ public sealed class GameInterfacePlugin : IPluginV2
 
         switch (eventData.EventType)
         {
+            // their own commands are still taken, so that whoever uses one hears why it does nothing
+            case not ("RegisterCommandRequested" or "GetBusModeRequested") when _state.GetServerState(server.Id) is { IsUpToDate: false }:
+                break;
             case "ClientDataRequested":
                 await HandleClientDataRequestedAsync(eventData, server, token);
                 break;
@@ -575,17 +587,16 @@ public sealed class GameInterfacePlugin : IPluginV2
 
         if (eventData.Data is not Dictionary<string, string> dataDict) return;
 
-        if (state.HasFormerScripts != !dataDict.ContainsKey("version"))
-        {
-            state.HasFormerScripts = !state.HasFormerScripts;
+        var isUpToDate = dataDict.ContainsKey("version");
 
-            if (state.HasFormerScripts)
-            {
-                _logger.LogWarning(
-                    "[GameInterface] the scripts on {Server} are older than this plugin, so they lack the newer commands. Update them from GameFiles/GameInterface",
-                    server.Id);
-            }
+        if (!isUpToDate && state.IsUpToDate != false)
+        {
+            _logger.LogWarning(
+                "[GameInterface] the scripts on {Server} are too old, so the game interface stays off there. Replace them with those from GameFiles/GameInterface, as its README.MD says",
+                server.Id);
         }
+
+        state.IsUpToDate = isUpToDate;
 
         // files can only be used once the script has said where they are
         state.ChooseBus(dataDict);
@@ -612,7 +623,7 @@ public sealed class GameInterfacePlugin : IPluginV2
         Dictionary<string, string>? data)
     {
         var serverState = _state.GetServerState(server.Id);
-        if (serverState is not { Enabled: true }) return;
+        if (serverState is not { Enabled: true, IsUpToDate: true }) return;
 
         QueueEventMessage(server, false, "ExecuteCommandRequested", command, origin, target,
             data ?? new Dictionary<string, string>());
@@ -651,10 +662,10 @@ public sealed class GameInterfacePlugin : IPluginV2
 
     private bool ValidateEnabled(IGameServer server, EFClient origin)
     {
-        var enabled = _state.GetServerState(server.Id) is { Enabled: true };
-        if (!enabled)
-            origin.Tell(GameInterfaceTexts.Get(_translationLookup, "PLUGINS_GAMEINTERFACE_NOT_ENABLED", "Game interface is not enabled on this server"));
-        return enabled;
+        var problem = GameInterfaceTexts.GetProblem(_translationLookup, _state.GetServerState(server.Id));
+        if (problem is not null)
+            origin.Tell(problem);
+        return problem is null;
     }
 
 
@@ -788,8 +799,11 @@ public sealed class ServerState : IDisposable
     public Server Server { get; }
     public bool Enabled { get; set; }
 
-    /// <summary>Set if the server's scripts are from before they told their version</summary>
-    public bool HasFormerScripts { get; set; }
+    /// <summary>If the server's scripts tell their version, as all since 3.0 do. Null until they have loaded and answered</summary>
+    public bool? IsUpToDate { get; set; }
+
+    /// <summary>When they were last asked for it</summary>
+    public DateTime AskedAt { get; set; } = DateTime.UtcNow;
 
     /// <summary>How data is exchanged with the server's scripts</summary>
     public ScriptBus Bus { get; private set; }
@@ -1005,6 +1019,17 @@ internal static class GameInterfaceTexts
 {
     public static string Get(ITranslationLookup lookup, string key, string english) =>
         lookup[key] is { Length: > 0 } text && text != key ? text : english;
+
+    /// <summary>Why nothing can be asked of a server's scripts, or null if it can</summary>
+    public static string? GetProblem(ITranslationLookup lookup, ServerState? server) => server switch
+    {
+        { Enabled: true, IsUpToDate: true } => null,
+        { Enabled: true, IsUpToDate: false } => Get(lookup, "PLUGINS_GAMEINTERFACE_OUTDATED",
+            "The game interface scripts on this server are too old and need to be updated"),
+        { Enabled: true } => Get(lookup, "PLUGINS_GAMEINTERFACE_NOT_READY",
+            "The game interface scripts on this server have not answered yet. If they never do, they need to be updated"),
+        _ => Get(lookup, "PLUGINS_GAMEINTERFACE_NOT_ENABLED", "Game interface is not enabled on this server")
+    };
 }
 
 /// <summary>Which games have what a command needs</summary>
@@ -1036,16 +1061,6 @@ public enum CommandTarget
 /// <summary>A command that a game's scripts carry out. They answer the player themselves</summary>
 public abstract class GameInterfaceCommand : Command
 {
-    // all that the scripts could do before they told their version
-    private static readonly HashSet<string> FormerScriptCommands =
-    [
-        "GiveWeapon", "TakeWeapons", "SwitchTeams", "Hide", "Alert", "Goto", "Kill", "SetSpectator", "LockControls",
-        "PlayerToMe", "NoClip"
-    ];
-
-    // which they only did to whoever used it
-    private static readonly HashSet<string> FormerSelfOnlyCommands = ["Hide", "NoClip"];
-
     private readonly GameInterfaceState _state;
 
     /// <param name="description">In English, for when there is no translation</param>
@@ -1081,23 +1096,15 @@ public abstract class GameInterfaceCommand : Command
     {
         ArgumentNullException.ThrowIfNull(gameEvent);
 
-        if (_state.GetServerState(gameEvent.Owner.Id) is not { Enabled: true } serverState)
+        var serverState = _state.GetServerState(gameEvent.Owner.Id);
+
+        if (GameInterfaceTexts.GetProblem(_translationLookup, serverState) is { } problem)
         {
-            gameEvent.Origin.Tell(Text("NOT_ENABLED", "Game interface is not enabled on this server"));
+            gameEvent.Origin.Tell(problem);
             return Task.CompletedTask;
         }
 
         var (scriptCommand, target) = GetOrder(gameEvent);
-
-        // those ignore what they do not know, so nobody would get an answer
-        if (serverState.HasFormerScripts && (!FormerScriptCommands.Contains(scriptCommand) ||
-                                             FormerSelfOnlyCommands.Contains(scriptCommand) && target != gameEvent.Origin))
-        {
-            gameEvent.Origin.Tell(Text("OUTDATED",
-                "The game interface scripts on this server are too old for this command and need to be updated"));
-            return Task.CompletedTask;
-        }
-
         var targetSlot = SlotOf(target, gameEvent.Owner);
 
         // it must not fall back to whoever used it
@@ -1109,7 +1116,7 @@ public abstract class GameInterfaceCommand : Command
 
         if (GetData(gameEvent) is { } data)
         {
-            serverState.Send(GameInterfacePlugin.FormatEventMessage(false, "ExecuteCommandRequested", scriptCommand,
+            serverState!.Send(GameInterfacePlugin.FormatEventMessage(false, "ExecuteCommandRequested", scriptCommand,
                 SlotOf(gameEvent.Origin, gameEvent.Owner), targetSlot, data));
         }
 

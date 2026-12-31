@@ -49,7 +49,12 @@ If you use a mod already, put them into its folder. If it has a `_callbacksetup.
 
 **Servers on [Plutainer](https://github.com/Ayymoss/Plutainer)** can install all of this by themselves, with `PLUTAINER_IW4MADMIN_SCRIPTS`. They go by `install.json`, which lists what each game needs and where. Whoever adds, renames or moves a script has to change it there too.
 
-**Scripts from before version 3.0** still work, but only know the commands of that time. For the others, IW4MAdmin tells players that the scripts need an update.
+**Scripts from before version 3.0** no longer work. The game interface stays off on a server that still has them: the log has a warning, and players who use one of its commands are told that the scripts need an update. To update a server:
+1. Replace all `_integration_*` files on it with those from the table above. The files are in other folders here than before, but on the server they go where they were. `_integration_commands.gsc` is new, and most games do not start without it.
+2. Delete `_integration.gsc`, and copies of any of these files in other script folders of the game.
+3. Start a new map, or restart the server.
+
+Scripts of your own can stay. IW4MAdmin itself needs no restart.
 
 **Changing the scripts:** `Shared/make_scripts.py` makes those of Call of Duty, Call of Duty 2 and Black Ops III from the shared ones and the `_game` file in each folder. Run it after every change. Black Ops III's also have to be compiled again.
 

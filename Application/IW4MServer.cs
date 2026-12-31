@@ -1213,8 +1213,8 @@ namespace IW4MAdmin
                 return;
             }
 
-            var oldName = WithoutColorReset(client.Name);
-            client.Name = WithoutColorReset(name).CapClientName(EFAlias.MAX_NAME_LENGTH);
+            var oldName = client.Name;
+            client.Name = name.CapClientName(EFAlias.MAX_NAME_LENGTH);
 
             // nobody has heard of them yet, and it is saved with their address
             if (client.IPAddress is null && !client.HasJoinedWithoutAddress)
@@ -1252,12 +1252,7 @@ namespace IW4MAdmin
         }
 
         private static bool IsNameOf(EFClient client, string name) => name is not null &&
-            (client.Name == name.CapClientName(EFAlias.MAX_NAME_LENGTH) ||
-             client.Name == WithoutColorReset(name).CapClientName(EFAlias.MAX_NAME_LENGTH) ||
-             WithoutColorReset(client.Name) == WithoutColorReset(name));
-
-        // status puts it after each name
-        private static string WithoutColorReset(string name) => name.EndsWith("^7") ? name[..^2].TrimEnd() : name;
+            (client.Name == name || client.Name == name.CapClientName(EFAlias.MAX_NAME_LENGTH));
 
         /// <summary>
         /// lists the connecting and disconnecting clients via RCon response

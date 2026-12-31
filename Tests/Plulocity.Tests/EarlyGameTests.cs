@@ -83,8 +83,23 @@ public class EarlyGameTests
         var status = await (await ParsersAsync(game)).Item1.GetStatusAsync(new LinkTests.Printing("map: mp_carentan", Header, Line, line));
         Assert.Equal("mp_carentan", status.Map);
         var client = Assert.Single(status.Clients);
-        Assert.Equal((id, "Amos^7", ping, address, port, false), (client.NetworkId, client.Name, client.Ping, client.IPAddressString,
+        Assert.Equal((id, "Amos", ping, address, port, false), (client.NetworkId, client.Name, client.Ping, client.IPAddressString,
             client.GetAdditionalProperty<int>("QPort"), client.IsBot));
+    }
+
+    /// <summary>Status puts it after each name, also after one that ends with it already, and the log does not.</summary>
+    [Theory]
+    [InlineData("Amos", "Amos")]
+    [InlineData("^1Amos", "^1Amos")]
+    [InlineData("Amos^7", "Amos")]
+    [InlineData("^7Amos ^7", "^7Amos")]
+    public async Task A_name_is_the_same_in_status_and_log(string name, string expected)
+    {
+        var (rcon, log) = await ParsersAsync("cod1");
+        var status = await rcon.GetStatusAsync(new LinkTests.Printing("map: mp_carentan", Header, Line,
+            $"  0     0    3 2157264 {name}^7                 50 10.10.1.20:28960      19671 99999"));
+        Assert.Equal(expected, Assert.Single(status.Clients).Name);
+        Assert.Equal(expected, Assert.IsType<ClientMessageEvent>(log.GenerateGameEvent($"  1:07 say;2157264;0;{name};\u0015Hello")).ClientName);
     }
 
     [Theory]

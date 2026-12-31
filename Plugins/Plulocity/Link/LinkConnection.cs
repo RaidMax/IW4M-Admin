@@ -88,7 +88,7 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
     /// </summary>
     private EFClient? ClientOf(string id, string name, uint slot, bool isBot, string address, Person? person = null)
     {
-        var shown = name.TrimNewLine();
+        var shown = name.TrimNewLine().TrimColorReset();
 
         if (IdOf(id, shown, isBot) is not { } networkId)
         {
@@ -130,7 +130,7 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
 
     /// <summary>The number of a player's visit, which commands about them go by. Null if they have left</summary>
     public ulong? VisitOf(EFClient client) => linked.Visits.Values
-        .Where(visit => IdOf(visit.Id, visit.Name.TrimNewLine(), visit.Bot) == client.NetworkId)
+        .Where(visit => IdOf(visit.Id, visit.Name.TrimNewLine().TrimColorReset(), visit.Bot) == client.NetworkId)
         .OrderByDescending(visit => visit.Slot == client.ClientNumber).ThenByDescending(visit => visit.Connection)
         .FirstOrDefault()?.Connection;
 
@@ -333,7 +333,7 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
 
         private EFClient? Listed(PlayerJoined visit)
         {
-            var id = connection.IdOf(visit.Id, visit.Name.TrimNewLine(), visit.Bot);
+            var id = connection.IdOf(visit.Id, visit.Name.TrimNewLine().TrimColorReset(), visit.Bot);
             return connection.Server.GetClientsAsList().FirstOrDefault(client => client.NetworkId == id && client.ClientNumber == visit.Slot) ??
                    (visit.Bot || IsBack(visit) ? null : connection.Server.GetClientsAsList().FirstOrDefault(client => client.NetworkId == id));
         }

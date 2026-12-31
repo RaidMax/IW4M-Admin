@@ -368,7 +368,7 @@ namespace IW4MAdmin.Application.RConParsers
                     }
 
                     long networkId;
-                    var name = match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConName]].TrimNewLine();
+                    var name = match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConName]].TrimNewLine().TrimColorReset();
                     string networkIdString;
                     
                     var ip = match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConIpAddress]].Split(':')[0].ConvertToIP();

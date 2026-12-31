@@ -822,12 +822,12 @@ public class GroupTests : IDisposable
         var ann = await Joined(clients, "1.2.3.4");
         var (aliasId, linkId, count) = (ann.CurrentAliasId, ann.AliasLinkId, await Aliases());
 
-        foreach (var same in new[] { "Ann", "Ann^7", "Ann", "Ann^7" }) await Listed("Ann^7", same);
+        await Listed("Ann", "Ann");
         await Says("Ann");
         Assert.Equal((aliasId, count), (ann.CurrentAliasId, await Aliases()));
         Assert.Empty(Renames);
 
-        await Listed("^1Jeff^7", "^1Jeff^7");
+        await Listed("^1Jeff", "^1Jeff");
         Assert.Equal(("^1Jeff", "1.2.3.4", linkId), (ann.Name, ann.IPAddressString, ann.AliasLinkId));
         var renamed = Assert.Single(Renames);
         Assert.Equal((ann, "Ann", "^1Jeff", (object)_servers[0]), (renamed.Client, renamed.OldName, renamed.NewName, renamed.Source));
@@ -840,9 +840,9 @@ public class GroupTests : IDisposable
         // the log is first this time, and the status after it is from before
         await Says("Dave");
         Assert.Equal("Dave", _servers[0].ChatHistory[^1].Name);
-        await Listed("^1Jeff^7");
+        await Listed("^1Jeff");
         Assert.Equal("Dave", ann.Name);
-        await Listed("Dave^7", "Dave^7");
+        await Listed("Dave", "Dave");
         Assert.Equal(["^1Jeff", "Dave"], Renames.Select(item => item.NewName));
         await using var check = contexts.CreateContext(false);
         Assert.Equal("Dave", (await check.Clients.Include(client => client.CurrentAlias).SingleAsync(client => client.NetworkId == 735575)).CurrentAlias.Name);
@@ -891,12 +891,12 @@ public class GroupTests : IDisposable
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         var (_, clients) = await Database(connection);
-        const string name = "ABCDEFGHIJKLMNOPQRSTUVWX"; // as long as it can be, but for the ^7
-        var ann = await Joined(clients, "1.2.3.4", name + "^7");
+        const string name = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"; // longer than what is kept of it
+        var ann = await Joined(clients, "1.2.3.4", name);
         Assert.EndsWith("...", ann.Name);
-        await Listed(name + "^7", name + "^7");
+        await Listed(name, name);
         await Says(name);
-        await Listed(name + "YZ12^7", name + "YZ12^7");
+        await Listed(name + "12", name + "12");
         Assert.Empty(Renames);
         Assert.Equal(24, ann.Name.Length);
     }
@@ -908,7 +908,7 @@ public class GroupTests : IDisposable
         await using var connection = new SqliteConnection("Data Source=:memory:");
         var (contexts, clients) = await Database(connection);
         var client = await Joined(clients, null, "Unknown Soldier");
-        await Listed("Amos^7");
+        await Listed("Amos");
         Assert.Equal(("Amos", "1.2.3.4"), (client.Name, client.IPAddressString));
         Assert.Empty(Renames);
         await using (var check = contexts.CreateContext(false))

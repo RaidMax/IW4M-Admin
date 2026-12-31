@@ -1052,6 +1052,21 @@ namespace SharedLibraryCore
             return str.Trim().TrimEnd('\r', '\n');
         }
 
+        /// <summary>
+        ///     trims the color reset (^7) that some games put after each name in their status, but not in their log
+        /// </summary>
+        /// <param name="name">client name</param>
+        /// <returns></returns>
+        public static string TrimColorReset(this string name)
+        {
+            while (name.EndsWith("^7", StringComparison.Ordinal))
+            {
+                name = name[..^2].TrimEnd();
+            }
+
+            return name;
+        }
+
         public static Vector3 FixIW4Angles(this Vector3 vector)
         {
             var X = vector.X >= 0 ? vector.X : 360.0f + vector.X;

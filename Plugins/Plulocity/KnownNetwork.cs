@@ -56,6 +56,7 @@ public sealed record KnownNetwork(string Id, GameNetwork Network, Server Host, I
         CanMessage = Network.CanMessage,
         Monitored = Monitored is null ? Host : null,
         StatusText = statusText,
+        JoinAddress = new ServerJoinAddress(Network.Address, Network.Port),
         Servers = Network.Servers.Select(server =>
         {
             var (clients, maxClients) = CountOn(server);

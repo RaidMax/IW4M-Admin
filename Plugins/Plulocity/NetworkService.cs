@@ -43,6 +43,9 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
     public KnownNetwork? FindFor(Server server) => Find(server.Id) ??
         _networks.Values.FirstOrDefault(known => known.Monitored?.Values.Any(member => member.Id == server.Id) ?? false);
 
+    /// <summary>If a server passes for a network, even if that has not answered yet</summary>
+    public bool IsNetwork(Server server) => _marked.ContainsKey(server.Id);
+
     public IEnumerable<KnownNetwork> All => _networks.Values;
 
     /// <summary>A network as the rest of IW4MAdmin knows it</summary>
@@ -103,11 +106,7 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
 
         _misses.TryRemove(server.Id, out _);
 
-        if (_marked.TryAdd(server.Id, server))
-        {
-            // not known until it answers, and players cannot use the address it is monitored at
-            server.JoinAddress = new ServerJoinAddress(null, null);
-        }
+        _marked.TryAdd(server.Id, server);
 
         if (!_updating.TryAdd(server.Id, true))
         {
@@ -126,7 +125,6 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
             _networks[server.Id] = known;
             AnnounceMoves(known);
             server.StatusText = Summarize(server, network);
-            server.JoinAddress = new ServerJoinAddress(network.Address, network.Port);
 
             if (network.Servers.Any(item => server.Manager.GetServers()?.Any(other => other.Id != server.Id &&
                     KnownNetwork.IsGameAddress(other, item.GameAddress, server.ResolvedIpEndPoint?.Address)) ?? false))
@@ -221,7 +219,6 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
         _networks.TryRemove(serverId, out _);
         _places.TryRemove(serverId, out _);
         server.StatusText = null;
-        server.JoinAddress = null;
     }
 
     public void SetGroup(KnownNetwork known)
@@ -252,7 +249,6 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
     /// <summary>Makes it an ordinary server again</summary>
     public static void Release(Server server)
     {
-        server.JoinAddress = null;
         server.ProxyAddress = null;
     }
 

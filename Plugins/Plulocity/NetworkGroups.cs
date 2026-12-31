@@ -202,10 +202,6 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
         {
             // it can reach the servers from another address than the one in the settings
             server.ProxyAddress = network.Servers.First(item => item.Name == name).ProxyAddress ?? proxy.Address;
-            // the servers themselves can only be reached through the network
-            server.JoinAddress = new ServerJoinAddress(
-                network.Address ?? (proxy.Address.IsInternal() ? manager.ExternalIPAddress : proxy.Address.ToString()),
-                network.Port);
         }
 
         if (networks.Find(id)?.Monitored?.Keys.ToHashSet().SetEquals(monitored.Keys) is not true)
@@ -214,8 +210,12 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
                 string.Join(", ", monitored.Select(item => $"{item.Key} ({item.Value.Id})")));
         }
 
-        // slots are those of the view, so without ids nobody can be named to it
-        networks.SetGroup(new KnownNetwork(id, network with { CanMove = network.CanMove && network.KnowsIds }, monitored.Values.First(), connection, monitored));
+        networks.SetGroup(new KnownNetwork(id, network with
+        {
+            // slots are those of the view, so without ids nobody can be named to it
+            CanMove = network.CanMove && network.KnowsIds,
+            Address = network.Address ?? (proxy.Address.IsInternal() ? manager.ExternalIPAddress : proxy.Address.ToString())
+        }, monitored.Values.First(), connection, monitored));
     }
 
     private void Warn(IManager manager, NetworkConfiguration settings, GameNetwork network, List<Server> servers,
@@ -292,6 +292,24 @@ public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration
     }
 
     public IReadOnlyList<ServerNetwork> GetNetworks() => networks.All.Select(networks.Export).ToList();
+
+    /// <summary>
+    /// Players cannot use the address that a server of a network is monitored at, so it is part of one from the start, also
+    /// if nothing is known of that network yet
+    /// </summary>
+    public ServerNetwork? Find(Server server)
+    {
+        var networkId = servers.NetworkOf(server);
+
+        if ((networks.FindFor(server) ?? networks.Find(networkId)) is { } known)
+        {
+            return networks.Export(known);
+        }
+
+        return networks.IsNetwork(server) ? new ServerNetwork { Id = server.Id, Name = server.Id, Monitored = server }
+            : networkId is not null ? new ServerNetwork { Id = networkId, Name = networkId }
+            : null;
+    }
 
     public ServerNetworkMember? Locate(EFClient client) => client.CurrentServer is { } current &&
         networks.FindFor(current) is { } known && known.ServerOf(client) is { } server

@@ -34,7 +34,9 @@ public class ServerNetworksTests : IDisposable
         _proxy = new Proxy(command => command == "plulocity" ? [List()] : ["{\"ok\":true}\n"]);
         _view = Server(_proxy);
         _view.EventParser = DispatchProxy.Create<IEventParser, GroupTests.Parser>();
-        var provider = new NetworkGroups(NullLogger<NetworkGroups>.Instance, new PlulocityConfiguration(), null!, _service, new ApplicationConfiguration(), null!, TimeProvider.System);
+        var settings = new ApplicationConfiguration();
+        var provider = new NetworkGroups(NullLogger<NetworkGroups>.Instance, new PlulocityConfiguration(), null!, _service, settings,
+            new ManagedServers(NullLogger<ManagedServers>.Instance, settings, TimeProvider.System), TimeProvider.System);
         _networks = new ServerNetworks([new Broken(), provider], NullLogger<ServerNetworks>.Instance);
     }
 

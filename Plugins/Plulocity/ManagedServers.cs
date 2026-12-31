@@ -3,7 +3,6 @@ using System.Net;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
-using SharedLibraryCore.Events.Server;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
 
@@ -163,7 +162,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
 
     private async Task RemoveAsync(IManager manager, string key, string reason, CancellationToken token)
     {
-        if (!_managed.TryRemove(key, out var managed))
+        if (!_managed.TryGetValue(key, out var managed))
         {
             return;
         }
@@ -171,26 +170,18 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         // it was added there in the meantime, so it is up to them now
         if (appConfig.Servers?.Any(server => server.Endpoint == key) ?? false)
         {
+            _managed.TryRemove(key, out _);
             return;
         }
 
         logger.LogInformation("Removing {Server} at {Address}, as {Reason}", managed.Name, key, reason);
         await manager.RemoveServerAsync(key, false, token);
+        // not before, as it is still monitored until then, and players cannot use its address
+        _managed.TryRemove(key, out _);
     }
 
-    /// <summary>
-    /// Players cannot use the address that a server of a network is monitored at, so that must not be shown until the
-    /// network's is known
-    /// </summary>
-    public Task OnMonitoringStarted(MonitorStartEvent startEvent, CancellationToken token)
-    {
-        if (startEvent.Server is Server server && _managed.ContainsKey(server.Id))
-        {
-            server.JoinAddress ??= new ServerJoinAddress(null, null);
-        }
-
-        return Task.CompletedTask;
-    }
+    /// <summary>The id of the network that a server is monitored for, or null if that is not why it is</summary>
+    public string? NetworkOf(Server server) => _managed.GetValueOrDefault(server.Id)?.NetworkId;
 
     /// <summary>What IW4MAdmin needs to monitor a server, or null if that is not known or not wanted</summary>
     private ServerConfiguration? Configure(IManager manager, NetworkConfiguration settings, GameNetwork network,

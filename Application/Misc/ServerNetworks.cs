@@ -23,8 +23,9 @@ public class ServerNetworks(IEnumerable<IServerNetworkProvider> providers, ILogg
 
     public IReadOnlyList<ServerNetwork> GetAll() => providers.SelectMany(NetworksOf).ToList();
 
-    public ServerNetwork? Find(Server server) => GetAll().FirstOrDefault(network => network.Monitored?.Id == server.Id ||
-        network.Servers.Any(item => item.Monitored?.Id == server.Id));
+    public ServerNetwork? Find(Server server) => providers
+        .Select(provider => Try(provider, () => provider.Find(server), null))
+        .FirstOrDefault(network => network is not null);
 
     public ServerNetworkMember? Locate(EFClient client) => providers
         .Select(provider => Try(provider, () => provider.Locate(client), null))

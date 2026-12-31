@@ -117,11 +117,22 @@ public class GroupTests : IDisposable
         SetField(server, "_stateChecker", DispatchProxy.Create<IServerStateChecker, NoError>());
         SetField(server, "_appConfig", new ApplicationConfiguration());
         SetProxiedPlayers(server, new ServerNetworks([], NullLogger<ServerNetworks>.Instance));
+        SetNetworks(server, () => [_groups]);
         return server;
     }
 
     private static void Set(Server server, string property, object value) =>
         typeof(Server).GetProperty(property, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(server, value);
+
+    /// <summary>What it asks where players connect. The networks can be made after it</summary>
+    internal static void SetNetworks(Server server, Func<IServerNetworkProvider[]> providers) =>
+        typeof(Server).GetField("_networks", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(server, new ServerNetworks(Later(providers), NullLogger<ServerNetworks>.Instance));
+
+    private static IEnumerable<IServerNetworkProvider> Later(Func<IServerNetworkProvider[]> providers)
+    {
+        foreach (var provider in providers()) yield return provider;
+    }
 
     /// <summary>What a server gets when it is set up, which those here are not</summary>
     internal static void SetProxiedPlayers(Server server, IServerNetworks networks, TimeProvider? time = null)
@@ -483,19 +494,32 @@ public class GroupTests : IDisposable
     {
         using var game = new Proxy(_ => []);
         var server = Server(game);
-        var started = new MonitorStartEvent { Server = server, Source = server };
-
-        await _managed.OnMonitoringStarted(started, CancellationToken.None);
+        SetNetworks(server, () => [_groups]);
         Assert.Null(server.JoinAddress); // any other server is left alone
+        Assert.Equal(server.ListenPort, server.JoinPort);
 
+        // monitored from the start, before there is a network to group it in
         _games = ["127.0.0.1:29861", server.Id];
         _settings.ServerPassword = "rcon";
-        _servers.RemoveAt(1);
-        await UpdateAll();
-        await _managed.OnMonitoringStarted(started, CancellationToken.None);
-        Assert.NotNull(server.JoinAddress);
+        _servers.Clear();
+        await Start();
+        Assert.Equal(new ServerJoinAddress(null!, null), server.JoinAddress);
         Assert.Null(server.JoinPort); // which keeps it off the master list
+
+        // the network is known now, but this server is not in it yet
+        _servers.Add(Monitored("alpha", 29861));
+        await UpdateAll();
+        Assert.Equal(new ServerJoinAddress("203.0.113.5", 29850), server.JoinAddress);
         Assert.Empty(game.Received); // it need not write a log
+
+        // nor is it an ordinary one while it is being removed
+        ServerJoinAddress? removing = null;
+        Fakes.Removing = _ => removing = server.JoinAddress;
+        _configuration.Networks = [];
+        await UpdateAll();
+        Assert.Contains(server.Id, Fakes.Removed);
+        Assert.Equal(new ServerJoinAddress(null!, null), removing);
+        Assert.Null(server.JoinAddress);
     }
 
     [Fact]
@@ -919,8 +943,11 @@ public class GroupTests : IDisposable
             return Fails ? Task.FromException<Server?>(new SharedLibraryCore.Exceptions.ServerException("down")) : Task.FromResult<Server?>(null);
         }
 
+        public Action<string>? Removing { get; set; }
+
         private Task<bool> Remove(string id)
         {
+            Removing?.Invoke(id);
             Removed.Add(id);
             return Task.FromResult(true);
         }

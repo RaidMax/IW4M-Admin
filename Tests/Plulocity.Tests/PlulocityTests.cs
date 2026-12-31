@@ -184,7 +184,7 @@ public class PlulocityTests
     public async Task Players_connect_where_the_network_says(string where, int? port, string? address)
     {
         using var proxy = new Proxy(_ => [$$"""{"plulocity":1,"name":"N"{{where}}}""" + "\n" + Hub + "\n"]);
-        var server = Server(proxy);
+        var server = InNetworks(Server(proxy));
         Assert.Equal(proxy.Address.Port, server.JoinPort);
 
         await Refresh(server, isNetwork: true);
@@ -201,11 +201,21 @@ public class PlulocityTests
     public async Task A_network_that_never_answered_offers_no_port_until_it_is_an_ordinary_server_again()
     {
         using var proxy = new Proxy(_ => ["nonsense\n"]);
-        var server = Server(proxy);
+        var server = InNetworks(Server(proxy));
         await Refresh(server, isNetwork: true);
         Assert.Null(server.JoinPort);
         for (var i = 0; i < 3; i++) await Refresh(server, isNetwork: false);
         Assert.Equal(proxy.Address.Port, server.JoinPort);
+    }
+
+    /// <summary>Has a server ask these networks where players connect.</summary>
+    private Server InNetworks(Server server)
+    {
+        var settings = new ApplicationConfiguration();
+        var groups = new NetworkGroups(NullLogger<NetworkGroups>.Instance, new PlulocityConfiguration(), null!, _networks, settings,
+            new ManagedServers(NullLogger<ManagedServers>.Instance, settings, TimeProvider.System), TimeProvider.System);
+        GroupTests.SetNetworks(server, () => [groups]);
+        return server;
     }
 
     /// <summary>What a click on a server of the network shows.</summary>

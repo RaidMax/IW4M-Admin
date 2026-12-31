@@ -1,5 +1,6 @@
 #nullable enable
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using SharedLibraryCore.Database.Models;
@@ -15,6 +16,13 @@ public interface IServerNetworkProvider
 {
     /// <summary>Called often, so it should answer from memory</summary>
     IReadOnlyList<ServerNetwork> GetNetworks();
+
+    /// <summary>
+    /// The network this server belongs to or stands for, or null if it is an ordinary one. It has to be known from the
+    /// moment the server is monitored, even if nothing else about the network is, or the server is taken for an ordinary one.
+    /// </summary>
+    ServerNetwork? Find(Server server) => GetNetworks().FirstOrDefault(network => network.Monitored?.Id == server.Id ||
+        network.Servers.Any(item => item.Monitored?.Id == server.Id));
 
     /// <inheritdoc cref="IServerNetworks.Locate"/>
     ServerNetworkMember? Locate(EFClient client);

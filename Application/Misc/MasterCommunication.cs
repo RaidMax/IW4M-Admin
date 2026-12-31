@@ -138,9 +138,10 @@ namespace IW4MAdmin.Application.Misc
                 Uptime = (int)(DateTime.UtcNow - (_manager as ApplicationManager).StartTime).TotalSeconds,
                 Version = Program.Version,
                 // one behind a proxy is not listed until it is known where players connect
-                Servers = _manager.GetServers()
-                            .Where(s => s.JoinPort is not null).Select(s =>
-                            new ApiServer
+                Servers = (from s in _manager.GetServers()
+                            let joinAddress = s.JoinAddress
+                            where joinAddress is not { Port: null }
+                            select new ApiServer
                             {
                                 ClientNum = s.ClientNum,
                                 Game = s.GameName.ToString(),
@@ -151,9 +152,9 @@ namespace IW4MAdmin.Application.Misc
                                 MaxClientNum = s.MaxClients,
                                 Id = s.EndPoint,
                                 HasValidConnection = !s.Throttled && !s.IsErrorState,
-                                Port = (short)s.JoinPort!.Value,
-                                IPAddress = s.JoinAddress?.Address ?? s.ListenAddress,
-                                ResolvedExternalIPAddress = s.JoinAddress?.Address is null && s.ResolvedIpEndPoint.Address.IsInternal() ? _manager.ExternalIPAddress : null
+                                Port = (short)(joinAddress?.Port ?? s.ListenPort),
+                                IPAddress = joinAddress?.Address ?? s.ListenAddress,
+                                ResolvedExternalIPAddress = joinAddress?.Address is null && s.ResolvedIpEndPoint.Address.IsInternal() ? _manager.ExternalIPAddress : null
                             }).ToList(),
                 WebfrontUrl = _appConfig.WebfrontUrl
             };

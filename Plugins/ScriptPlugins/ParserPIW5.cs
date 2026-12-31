@@ -42,7 +42,6 @@ public class ParserPIW5 : IParserDefinition
         rcon.Status.AddMapping(ParserRegex.GroupType.RConPing, 4);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConNetworkId, 5);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConName, 6);
-        rcon.Status.MetadataMapping["QPort"] = 8;
         // basegame should not contain an absolute directory, but alas...
         rcon.OverrideDvarNameMapping.Add("fs_homepath", "fs_basegame");
 

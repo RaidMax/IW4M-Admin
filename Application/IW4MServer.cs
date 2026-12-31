@@ -1841,7 +1841,7 @@ namespace IW4MAdmin
 
             if (logReader is not null)
             {
-                LogPath = "";
+                LogPath = string.Empty;
             }
 
             // they've manually specified the log path

@@ -141,7 +141,7 @@ Check.Equal(true, File.Exists(Path.Combine(extractionPath, "sub", "kept.gsc")), 
 Check.Equal(1, skippedEntries.Count, "Escaping bundle entry is reported as skipped");
 
 var thrownByFramework =
-    typeof(IW4MAdmin.Application.Program).GetMethod("IsThrownByFrameworkCode", BindingFlags.NonPublic | BindingFlags.Static)!;
+    typeof(IW4MAdmin.Application.Misc.GlobalExceptionHandler).GetMethod("IsThrownByFrameworkCode", BindingFlags.NonPublic | BindingFlags.Static)!;
 bool FrameworkThrown(string stack) => (bool)thrownByFramework.Invoke(null, [stack])!;
 Check.Equal(true,
     FrameworkThrown(

@@ -12,9 +12,8 @@ public static class PerformanceBucketCodes
     public static bool IsDefault(string code) =>
         string.IsNullOrEmpty(code) || string.Equals(code, Default, System.StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Lower-cases the code (the DB writer in IW4MServer normalises on insert)
-    /// and collapses null/empty to <see cref="Default"/>. All cache keys, DB filter
-    /// values, and writer FK lookups must run through this.</summary>
+    /// <summary>The code in lower case as it is stored, or <see cref="Default"/> if there is none.
+    /// Needed before a code is compared, looked up or used as a cache key.</summary>
     public static string Normalize(string code) =>
         string.IsNullOrEmpty(code) ? Default : code.ToLowerInvariant();
 }

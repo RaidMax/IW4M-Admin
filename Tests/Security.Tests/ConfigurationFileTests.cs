@@ -47,6 +47,35 @@ public sealed class ConfigurationFileTests : IDisposable
         finally { File.Delete(outside); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Settings_of_the_old_vpn_plugin_are_imported_unless_it_is_still_there(bool isStillThere)
+    {
+        var old = Path.Combine(Utilities.PluginsDirectory, "VPNDetection.js");
+        var settings = Path.Combine(_configuration, "ScriptPluginSettings.json");
+        var folder = Path.Combine(Utilities.PluginsDirectory, "VPNDetection");
+        try
+        {
+            File.WriteAllText(settings, """{"VPN Detection Plugin":{"vpnExceptionIds":[12,"34",12],"enabled":false}}""");
+            if (isStillThere) File.WriteAllText(old, "");
+            typeof(IW4MAdmin.Application.Program).Assembly.GetType("IW4MAdmin.Application.Migration.ConfigurationMigration")!
+                .GetMethod("ImportVpnDetectionSettings")!.Invoke(null, [Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance]);
+            var imported = Path.Combine(folder, "VPNDetectionSettings.json");
+            Assert.Equal(!isStillThere, File.Exists(imported));
+            if (isStillThere) return;
+            var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(imported)).RootElement;
+            Assert.False(json.GetProperty("Enabled").GetBoolean());
+            Assert.Equal([12, 34], json.GetProperty("VpnExceptionIds").EnumerateArray().Select(id => id.GetInt32()));
+        }
+        finally
+        {
+            File.Delete(old);
+            File.Delete(settings);
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Edits_to_a_plugins_own_folder_are_noticed()
     {

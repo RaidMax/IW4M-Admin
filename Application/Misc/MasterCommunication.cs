@@ -141,6 +141,8 @@ namespace IW4MAdmin.Application.Misc
                 Servers = (from s in _manager.GetServers()
                             let joinAddress = s.JoinAddress
                             where joinAddress is not { Port: null }
+                            // nor one whose public address could not be found, as its own is not where they connect
+                            where joinAddress is not { Address: null } || !s.ResolvedIpEndPoint.Address.IsInternal() || _manager.ExternalIPAddress is not null
                             select new ApiServer
                             {
                                 ClientNum = s.ClientNum,

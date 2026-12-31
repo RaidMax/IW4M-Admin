@@ -78,6 +78,8 @@ public class GroupTests : IDisposable
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
+    private string _address = "203.0.113.5";
+
     public void Dispose() => _proxy.Dispose();
 
     private string[] Answer(string command)
@@ -89,7 +91,7 @@ public class GroupTests : IDisposable
         var online = _online ? "true" : "false";
         string[] lines =
         [
-            $$"""{"plulocity":1,"name":"Net","game":"t6mp","port":29850,"address":"203.0.113.5","servers":{{_listed}},"can":[{{_can}}]}""" + "\n",
+            $$"""{"plulocity":1,"name":"Net","game":"t6mp","port":29850,"address":"{{_address}}","servers":{{_listed}},"can":[{{_can}}]}""" + "\n",
             $$"""{"server":"alpha","slots":18,"online":true,"open":true,"game":"{{games[0]}}"{{_seenAs}},"players":[0],"ids":["735575"]}""" + "\n",
             $$"""{"server":"bravo","slots":18,"online":{{online}},"open":true,"game":"{{games[1]}}","players":[],"ids":[]}""" + "\n",
             """{"moves":[{"id":"735575","from":"alpha","to":"bravo","seconds":2,"rescued":false}]}""" + "\n"
@@ -119,6 +121,55 @@ public class GroupTests : IDisposable
         SetProxiedPlayers(server, new ServerNetworks([], NullLogger<ServerNetworks>.Instance));
         SetNetworks(server, () => [_groups]);
         return server;
+    }
+
+    /// <summary>Where the master server is told that players connect to these</summary>
+    private static async Task<List<string>> OnMasterList(params Server[] servers)
+    {
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var manager = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(IW4MAdmin.Application.ApplicationManager));
+        manager.GetType().GetField("_servers", hidden)!.SetValue(manager,
+            new System.Collections.Concurrent.ConcurrentDictionary<string, Server>(servers.ToDictionary(server => server.Id)));
+
+        foreach (var server in servers)
+        {
+            Set(server, "CurrentMap", new Map { Name = "mp_raid", Alias = "Raid" });
+        }
+
+        var api = DispatchProxy.Create<IW4MAdmin.Application.API.Master.IMasterApi, Master>();
+        var type = typeof(ServerNetworks).Assembly.GetType("IW4MAdmin.Application.Misc.MasterCommunication")!;
+        var logger = Activator.CreateInstance(typeof(NullLogger<>).MakeGenericType(type));
+        var master = Activator.CreateInstance(type, logger, new ApplicationConfiguration(), null, api, manager);
+        await (Task)type.GetMethod("UploadStatus", hidden)!.Invoke(master, null)!;
+        var told = ((Master)(object)api).Told!.Servers;
+        return servers.SelectMany(server => told.Where(item => item.Id == server.EndPoint))
+            .Select(item => $"{item.ResolvedExternalIPAddress ?? item.IPAddress}:{item.Port}").ToList();
+    }
+
+    /// <summary>The master server, which keeps what it is told</summary>
+    public class Master : DispatchProxy
+    {
+        public IW4MAdmin.Application.API.Master.ApiInstance? Told { get; private set; }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            switch (method!.Name)
+            {
+                case "Authenticate":
+                    return Task.FromResult(new IW4MAdmin.Application.API.Master.TokenId());
+                case "AddInstance":
+                    Told = (IW4MAdmin.Application.API.Master.ApiInstance)args![0]!;
+                    return Task.FromResult(DispatchProxy.Create<Refit.IApiResponse<IW4MAdmin.Application.API.Master.ResultMessage>, Accepted>());
+                default:
+                    return null;
+            }
+        }
+    }
+
+    public class Accepted : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? method, object?[]? args) =>
+            method!.ReturnType == typeof(HttpStatusCode) ? HttpStatusCode.OK : null;
     }
 
     private static void Set(Server server, string property, object value) =>
@@ -520,6 +571,18 @@ public class GroupTests : IDisposable
         Assert.Contains(server.Id, Fakes.Removed);
         Assert.Equal(new ServerJoinAddress(null!, null), removing);
         Assert.Null(server.JoinAddress);
+    }
+
+    [Fact]
+    public async Task A_network_whose_public_address_cannot_be_found_is_not_listed()
+    {
+        await Update();
+        Assert.Equal(["203.0.113.5:29850"], await OnMasterList(_servers[0]));
+
+        _address = "0.0.0.0"; // and IW4MAdmin could not find out its own
+        await Update();
+        Assert.Equal(new ServerJoinAddress(null!, 29850), _servers[0].JoinAddress);
+        Assert.Empty(await OnMasterList(_servers[0]));
     }
 
     [Fact]

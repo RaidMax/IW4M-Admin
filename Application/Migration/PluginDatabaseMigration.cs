@@ -4,7 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using SharedLibraryCore.Database;
+using Data.Context;
 
 namespace IW4MAdmin.Application.Migration;
 

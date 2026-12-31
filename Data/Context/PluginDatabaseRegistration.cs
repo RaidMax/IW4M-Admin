@@ -1,7 +1,7 @@
 using System;
 using Microsoft.EntityFrameworkCore;
 
-namespace SharedLibraryCore.Database;
+namespace Data.Context;
 
 /// <summary>
 /// A plugin database that was registered with <c>AddDatabase</c>. It is migrated before plugins are loaded

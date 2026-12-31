@@ -137,6 +137,11 @@ namespace SharedLibraryCore
 
         public string GamePassword { get; protected set; }
         public int PrivateClientSlots { get; protected set; }
+        public bool IsInLobby { get; protected set; }
+        // Lobby names have no authenticated client identity. Keep them out of Clients.
+        public IReadOnlyList<string> LobbyMembers { get; protected set; } = [];
+        public int DisplayClientCount => IsInLobby ? LobbyMembers.Count : ClientNum;
+        public string MapDisplayName => IsInLobby ? "Lobby" : CurrentMap?.Alias;
         public Map CurrentMap { get; set; }
         public Map Map => CurrentMap;
 

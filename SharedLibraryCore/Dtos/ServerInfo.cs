@@ -18,6 +18,7 @@ namespace SharedLibraryCore.Dtos
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string StatusText { get; set; }
         public int ClientCount { get; set; }
+        public bool IsInLobby { get; set; }
         public int MaxClients { get; set; }
         public int PrivateClientSlots { get; set; }
         public List<ChatInfo> ChatHistory { get; set; }

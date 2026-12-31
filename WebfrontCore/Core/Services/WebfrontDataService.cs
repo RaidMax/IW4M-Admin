@@ -114,6 +114,9 @@ public class WebfrontDataService : IWebfrontDataService
         _customStats = customStats;
     }
 
+    private static List<PlayerInfo> LobbyPlayers(IReadOnlyList<string> members) =>
+        members.Select(name => new PlayerInfo { Name = name, Online = true }).ToList();
+
     public async Task<List<ServerInfo>> GetServersAsync(Reference.Game? game = null)
     {
         var servers = _manager.GetServers()
@@ -125,15 +128,17 @@ public class WebfrontDataService : IWebfrontDataService
                 _manager.GetApplicationSettings().Configuration().MaxClientHistoryTime);
 
         return (from server in servers
+            let lobby = server.IsInLobby ? server.LobbyMembers : null
             let history = clientHistories.FirstOrDefault(h => h.ServerId == server.LegacyDatabaseId)
             select new ServerInfo
             {
                 Name = server.Hostname,
                 Id = server.Id,
                 Port = server.ListenPort,
-                Map = server.CurrentMap?.Alias,
+                Map = server.MapDisplayName,
                 Game = (Reference.Game)server.GameName,
-                ClientCount = server.ClientNum,
+                IsInLobby = lobby != null,
+                ClientCount = lobby?.Count ?? server.ClientNum,
                 MaxClients = server.MaxClients,
                 PrivateClientSlots = server.PrivateClientSlots,
                 GameType = server.GametypeName,
@@ -153,7 +158,7 @@ public class WebfrontDataService : IWebfrontDataService
                         _manager.GetApplicationSettings().Configuration().MaxClientHistoryTime
                     )
                 },
-                Players = server.GetClientsAsList()
+                Players = lobby != null ? LobbyPlayers(lobby) : server.GetClientsAsList()
                     .Select(client => new
                     {
                         client,
@@ -241,15 +246,17 @@ public class WebfrontDataService : IWebfrontDataService
 
         // Get complete history (saved + live data)
         var clientHistory = await GetClientHistoryAsync(id);
+        var lobby = server.IsInLobby ? server.LobbyMembers : null;
 
         return new ServerInfo
         {
             Name = server.Hostname,
             Id = server.Id,
             Port = server.ListenPort,
-            Map = server.CurrentMap?.Alias,
+            Map = server.MapDisplayName,
             Game = (Reference.Game)server.GameName,
-            ClientCount = server.ClientNum,
+            IsInLobby = lobby != null,
+            ClientCount = lobby?.Count ?? server.ClientNum,
             MaxClients = server.MaxClients,
             PrivateClientSlots = server.PrivateClientSlots,
             GameType = server.GametypeName,
@@ -257,7 +264,7 @@ public class WebfrontDataService : IWebfrontDataService
             {
                 ClientCounts = clientHistory.ToList()
             },
-            Players = server.GetClientsAsList()
+            Players = lobby != null ? LobbyPlayers(lobby) : server.GetClientsAsList()
                 .Select(client => new
                 {
                     client,
@@ -313,7 +320,7 @@ public class WebfrontDataService : IWebfrontDataService
         return new IW4MAdminInfo
         {
             TotalAvailableClientSlots = servers.Sum(server => server.MaxClients),
-            TotalOccupiedClientSlots = servers.SelectMany(server => server.GetClientsAsList()).Count(),
+            TotalOccupiedClientSlots = servers.Sum(server => server.IsInLobby ? server.LobbyMembers.Count : server.GetClientsAsList().Count),
             TotalClientCount = count,
             RecentClientCount = recentCount,
             MaxConcurrentClients = clientCount ?? 0,
@@ -392,7 +399,7 @@ public class WebfrontDataService : IWebfrontDataService
                         IconUrl = s.IconUrl
                     }) ?? []).ToArray()
             },
-            TotalClientCount = _manager.GetServers().Sum(server => server.ClientNum),
+            TotalClientCount = _manager.GetServers().Sum(server => server.DisplayClientCount),
             TotalAdminCount = HasPermission(WebfrontEntity.ClientLevel, WebfrontPermission.Read)
                 ? _manager.GetServers().Sum(server =>
                     server.GetClientsAsList()
@@ -734,7 +741,7 @@ public class WebfrontDataService : IWebfrontDataService
 
         return Task.FromResult<ScoreboardInfo?>(new ScoreboardInfo
         {
-            MapName = server.CurrentMap.ToString(),
+            MapName = server.MapDisplayName,
             ServerName = server.Hostname,
             ServerId = server.Id,
             GameCode = server.GameCode,

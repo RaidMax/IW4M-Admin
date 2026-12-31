@@ -39,6 +39,7 @@ public class ParserBOIII : IParserDefinition
         rcon.ServerNotRunningResponse =
             "this is here to prevent a hibernating server from being detected as not running";
         rcon.DefaultRConPort = 27017;
+        rcon.LobbyModes.UnionWith(["arena", "mp", "zm", "cp", "cpzm", "fr", "doa"]);
 
         rcon.OverrideDvarNameMapping.Add("sv_hostname", "live_steam_server_name");
         rcon.OverrideDvarNameMapping.Add("g_password", "live_steam_server_password");

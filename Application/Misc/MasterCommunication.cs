@@ -150,7 +150,7 @@ namespace IW4MAdmin.Application.Misc
                                 Version = s.Version,
                                 Gametype = s.Gametype,
                                 Hostname = s.Hostname,
-                                Map = s.CurrentMap.Name,
+                                Map = s.IsInLobby ? string.Empty : s.CurrentMap.Name,
                                 MaxClientNum = s.MaxClients,
                                 Id = s.EndPoint,
                                 HasValidConnection = !s.Throttled && !s.IsErrorState,

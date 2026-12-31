@@ -31,6 +31,7 @@ using Humanizer;
 using IW4MAdmin.Application.Alerts;
 using IW4MAdmin.Application.Commands;
 using IW4MAdmin.Application.Plugin.Script;
+using IW4MAdmin.Application.RConParsers;
 using IW4MAdmin.Application.Services;
 using IW4MAdmin.Plugins.Stats.Helpers;
 using Microsoft.EntityFrameworkCore;
@@ -1201,7 +1202,7 @@ namespace IW4MAdmin
             }
  
             var currentClients = GetClientsAsList();
-            var statusResponse = await this.GetStatusAsync(token);
+            var statusResponse = await GetPlayerStatusAsync(token);
 
             if (statusResponse is null)
             {
@@ -1259,6 +1260,80 @@ namespace IW4MAdmin
                 cachedServer.EndPoint == server.Id || cachedServer.ServerId == server.EndPoint)).ServerId;
         }
 
+        private bool SupportsLobby => GameName == Game.T7 && RconParser.Configuration.LobbyModes is { Count: > 0 };
+
+        private async Task<bool> IsLobbyAsync(CancellationToken token, Dvar<string> svRunning = null)
+        {
+            svRunning ??= await this.GetDvarAsync<string>("sv_running", token: token);
+            if (svRunning.Value != "0")
+            {
+                return false;
+            }
+
+            var mode = await this.GetDvarAsync("sv_lobby_mode", string.Empty, token);
+            token.ThrowIfCancellationRequested();
+            if (!RconParser.Configuration.LobbyModes.Contains(mode.Value))
+            {
+                return false;
+            }
+
+            var skipLobby = await this.GetDvarAsync("sv_skip_lobby", string.Empty, token);
+            token.ThrowIfCancellationRequested();
+            return skipLobby.Value == "0";
+        }
+
+        private async Task<IStatusResponse> ReadLobbyStatusAsync(CancellationToken token)
+        {
+            var lines = await RemoteConnection.SendQueryAsync(StaticHelpers.QueryType.COMMAND_STATUS, "status", token);
+            var names = new Dictionary<int, string>();
+            var remaining = 0;
+            foreach (var line in lines)
+            {
+                if (remaining == 0)
+                {
+                    var header = Regex.Match(line.Trim(), @"^We are hosting a lobby with (\d{1,3}) members?:$");
+                    if (header.Success)
+                    {
+                        remaining = Math.Min(MaxClients, int.Parse(header.Groups[1].Value));
+                        if (remaining == 0) break;
+                    }
+                    continue;
+                }
+
+                var member = Regex.Match(line.Trim(), @"^(\d{1,3}):\s+(.+)$");
+                if (!member.Success) break;
+                names.TryAdd(int.Parse(member.Groups[1].Value), member.Groups[2].Value);
+                if (--remaining == 0) break;
+            }
+
+            LobbyMembers = names.Values.ToArray();
+            return new StatusResponse { Clients = [] };
+        }
+
+        private async Task<IStatusResponse> GetPlayerStatusAsync(CancellationToken token)
+        {
+            // BOIII omits the player table in the lobby and may report the previous map.
+            if (IsInLobby && await IsLobbyAsync(token))
+            {
+                return await ReadLobbyStatusAsync(token);
+            }
+
+            try
+            {
+                return await this.GetStatusAsync(token);
+            }
+            catch (ServerException) when (!IsInLobby && SupportsLobby)
+            {
+                if (!await IsLobbyAsync(token))
+                {
+                    throw;
+                }
+
+                IsInLobby = true;
+                return await ReadLobbyStatusAsync(token);
+            }
+        }
+
         private long BuildLegacyDatabaseId()
         {
             long id = HashCode.Combine(ListenAddress, ListenPort);
@@ -1278,12 +1353,14 @@ namespace IW4MAdmin
                 Name = mapName
             };
 
-            if (foundMap == CurrentMap)
+            if (foundMap == CurrentMap && !IsInLobby)
             {
                 return;
             }
 
             CurrentMap = foundMap;
+            IsInLobby = false;
+            LobbyMembers = [];
             
             using(LogContext.PushProperty("Server", Id))
             {
@@ -1601,8 +1678,8 @@ namespace IW4MAdmin
                 ClientCount = ClientNum,
                 ConnectionInterrupted = Throttled || IsErrorState,
                 Time = DateTime.UtcNow,
-                Map = CurrentMap.Name,
-                MapAlias = CurrentMap.Alias
+                Map = IsInLobby ? string.Empty : CurrentMap.Name,
+                MapAlias = MapDisplayName
             });
             
             _lastPlayerCount = DateTime.Now;
@@ -1675,7 +1752,8 @@ namespace IW4MAdmin
 
             var svRunning = await this.GetMappedDvarValueOrDefaultAsync<string>("sv_running", token: Manager.CancellationToken);
 
-            if (!string.IsNullOrEmpty(svRunning.Value) && svRunning.Value != "1")
+            IsInLobby = SupportsLobby && await IsLobbyAsync(Manager.CancellationToken, svRunning);
+            if (!IsInLobby && !string.IsNullOrEmpty(svRunning.Value) && svRunning.Value != "1")
             {
                 throw new ServerException(loc["SERVER_ERROR_NOT_RUNNING"].FormatExt(this.ToString()));
             }
@@ -1683,8 +1761,11 @@ namespace IW4MAdmin
             var infoResponse = RconParser.Configuration.CommandPrefixes.RConGetInfo != null ? await this.GetInfoAsync() : null;
 
             var hostname = (await this.GetMappedDvarValueOrDefaultAsync<string>("sv_hostname", "hostname", infoResponse, token: Manager.CancellationToken)).Value;
-            var mapname = (await this.GetMappedDvarValueOrDefaultAsync<string>("mapname", infoResponse: infoResponse, token: Manager.CancellationToken)).Value;
-            var maxplayers = (await this.GetMappedDvarValueOrDefaultAsync<int>("sv_maxclients", infoResponse: infoResponse, token: Manager.CancellationToken)).Value;
+            var mapname = IsInLobby
+                ? null
+                : (await this.GetMappedDvarValueOrDefaultAsync<string>("mapname", infoResponse: infoResponse, token: Manager.CancellationToken)).Value;
+            var maxplayers = (await this.GetMappedDvarValueOrDefaultAsync<int>(IsInLobby ? "com_maxclients" : "sv_maxclients",
+                infoResponse: infoResponse, token: Manager.CancellationToken)).Value;
             var gametype = (await this.GetMappedDvarValueOrDefaultAsync<string>("g_gametype", "gametype", infoResponse, token: Manager.CancellationToken)).Value;
             var basepath = await this.GetMappedDvarValueOrDefaultAsync<string>("fs_basepath", token: Manager.CancellationToken);
             var basegame = await this.GetMappedDvarValueOrDefaultAsync<string>("fs_basegame", token: Manager.CancellationToken);
@@ -1745,7 +1826,14 @@ namespace IW4MAdmin
             GamePassword = gamePassword.Value;
             PrivateClientSlots = privateClients.Value;
             
-            UpdateMap(mapname);
+            if (IsInLobby)
+            {
+                CurrentMap = new Map { Name = string.Empty, Alias = string.Empty };
+            }
+            else
+            {
+                UpdateMap(mapname);
+            }
 
             var logReader = Connection.CreateLogReader(EventParser);
 

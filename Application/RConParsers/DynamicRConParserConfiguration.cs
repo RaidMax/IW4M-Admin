@@ -22,6 +22,7 @@ namespace IW4MAdmin.Application.RConParsers
         public ParserRegex Dvar { get; set; }
         public ParserRegex StatusHeader { get; set; }
         public string ServerNotRunningResponse { get; set; }
+        public ISet<string> LobbyModes { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public bool WaitForResponse { get; set; } = true;
         public NumberStyles GuidNumberStyle { get; set; } = NumberStyles.HexNumber;
         public IDictionary<string, string> OverrideDvarNameMapping { get; set; } = new Dictionary<string, string>();

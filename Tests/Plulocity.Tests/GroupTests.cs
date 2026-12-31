@@ -1255,6 +1255,7 @@ public class GroupTests : IDisposable
             "get_Plugins" => Array.Empty<IPlugin>(),
             "GetActiveClients" => Active.ToList(),
             "GetClientService" => Clients,
+            "FindActiveClient" => Servers.SelectMany(server => server.GetClientsAsList()).FirstOrDefault(client => client.NetworkId == ((EFClient)args![0]!).NetworkId) ?? args[0],
             "GenerateDynamicRConParser" => Named((string)args![0]!),
             "AddServerAsync" => Add((ServerConfiguration)args![0]!),
             "RemoveServerAsync" => Remove((string)args![0]!),

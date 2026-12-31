@@ -611,7 +611,7 @@ public class MoveTests : IAsyncLifetime
     }
 
     /// <summary>A network that says where Ann is and was</summary>
-    private sealed class Network : IServerNetworkProvider
+    internal sealed class Network : IServerNetworkProvider
     {
         public Server[] Members { get; set; } = [];
         public string From { get; set; } = "";
@@ -648,7 +648,7 @@ public class MoveTests : IAsyncLifetime
     }
 
     /// <summary>Time that only passes when it is told to</summary>
-    private sealed class Timers : TimeProvider
+    internal sealed class Timers : TimeProvider
     {
         private readonly List<Timer> _timers = [];
         public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;

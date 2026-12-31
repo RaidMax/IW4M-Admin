@@ -67,30 +67,9 @@ namespace Data.Context
         
         #endregion
 
-        /// <summary>
-        /// Columns that keep a client from having two aggregates for the same server, set whenever one is saved
-        /// </summary>
-        public const string ZombieAggregateDedupeClientIdColumn = "DedupeClientId";
-        public const string ZombieAggregateDedupeServerIdColumn = "DedupeServerId";
-        public const string ZombieAggregateDedupeIndexName = "IX_EFZombieClientStatAggregates_DedupeKey";
-
         private void SetAuditColumns()
         {
             return;
-        }
-
-        private void StampZombieAggregateDedupeKeys()
-        {
-            foreach (var entry in ChangeTracker.Entries<ZombieAggregateClientStat>())
-            {
-                if (entry.State is not (EntityState.Added or EntityState.Modified))
-                {
-                    continue;
-                }
-
-                entry.Property(ZombieAggregateDedupeClientIdColumn).CurrentValue = entry.Entity.ClientId;
-                entry.Property(ZombieAggregateDedupeServerIdColumn).CurrentValue = entry.Entity.ServerId ?? -1L;
-            }
         }
 
         public DatabaseContext()
@@ -109,14 +88,12 @@ namespace Data.Context
             CancellationToken cancellationToken = default)
         {
             SetAuditColumns();
-            StampZombieAggregateDedupeKeys();
             return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         }
 
         public override int SaveChanges()
         {
             SetAuditColumns();
-            StampZombieAggregateDedupeKeys();
             return base.SaveChanges();
         }
 
@@ -241,13 +218,6 @@ namespace Data.Context
             modelBuilder.Entity<ZombieAggregateClientStat>(ent =>
             {
                 ent.ToTable($"EF{nameof(ZombieClientStatAggregates)}");
-                // one row for each client and server, with no server for all of them together. ClientId is in the base table
-                // and nulls count as distinct, so a unique index needs both in columns of this table
-                ent.Property<int>(ZombieAggregateDedupeClientIdColumn);
-                ent.Property<long>(ZombieAggregateDedupeServerIdColumn).HasDefaultValue(-1L);
-                ent.HasIndex(ZombieAggregateDedupeClientIdColumn, ZombieAggregateDedupeServerIdColumn)
-                    .IsUnique()
-                    .HasDatabaseName(ZombieAggregateDedupeIndexName);
             });
 
             modelBuilder.Entity<ZombieEventLog>(ent =>

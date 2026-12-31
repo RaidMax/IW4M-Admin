@@ -1583,14 +1583,6 @@ namespace Data.Migrations.Sqlite
                     b.Property<double>("AverageSoloFactor")
                         .HasColumnType("REAL");
 
-                    b.Property<int>("DedupeClientId")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long>("DedupeServerId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("INTEGER")
-                        .HasDefaultValue(-1L);
-
                     b.Property<double>("HeadshotPercentage")
                         .HasColumnType("REAL");
 
@@ -1622,10 +1614,6 @@ namespace Data.Migrations.Sqlite
                         .HasColumnType("INTEGER");
 
                     b.HasIndex("ServerId");
-
-                    b.HasIndex("DedupeClientId", "DedupeServerId")
-                        .IsUnique()
-                        .HasDatabaseName("IX_EFZombieClientStatAggregates_DedupeKey");
 
                     b.ToTable("EFZombieClientStatAggregates", (string)null);
                 });

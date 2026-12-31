@@ -1193,8 +1193,10 @@ namespace IW4MAdmin
         private async Task OnClientNamed(EFClient client, int clientNumber, string name, GameEvent.EventSource source)
         {
             // bots, and players without an id of their own, are known by their name
-            if (client.IsBot || client.State != ClientState.Connected || client.ClientNumber != clientNumber ||
-                string.IsNullOrWhiteSpace(name))
+            var isKnownByName = client.IsBot;
+            var isInSlot = client.State == ClientState.Connected && client.ClientNumber == clientNumber;
+
+            if (isKnownByName || !isInSlot || string.IsNullOrWhiteSpace(name))
             {
                 return;
             }
@@ -1202,9 +1204,11 @@ namespace IW4MAdmin
             var lastName = client.GetAdditionalProperty<string>($"{source}Name");
             client.SetAdditionalProperty($"{source}Name", name);
 
+            var isSameName = name == lastName || IsNameOf(client, name);
             // some logs add to a name, such as a clan tag, and those are left to status
-            if (name == lastName || IsNameOf(client, name) ||
-                source == GameEvent.EventSource.Log && !IsNameOf(client, lastName))
+            var isLeftToStatus = source == GameEvent.EventSource.Log && !IsNameOf(client, lastName);
+
+            if (isSameName || isLeftToStatus)
             {
                 return;
             }

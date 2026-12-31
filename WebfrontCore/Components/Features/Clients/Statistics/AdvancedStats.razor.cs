@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Components;
+﻿using IW4MAdmin.Plugins.Stats;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 using SharedLibraryCore;
@@ -121,41 +122,11 @@ public partial class AdvancedStats
             }
         };
 
-        // "Category" section header + bucket items (alphabetical)
-        var bucketGroups = Stats.Servers
-            .Where(s => !string.IsNullOrEmpty(s.PerformanceBucket))
-            .GroupBy(s => s.PerformanceBucket, StringComparer.OrdinalIgnoreCase)
-            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        if (bucketGroups.Count > 0)
-        {
-            items.Add(new SideContextMenuItem { IsSectionHeader = true, Title = "Category" });
-            items.AddRange(bucketGroups.Select(group => new SideContextMenuItem
-            {
-                IsLink = true,
-                Reference = $"/client/{ClientId}/stats?category={group.Key}",
-                Title = System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(group.Key.ToLower()),
-                IsActive = string.Equals(performanceBucket, group.Key, StringComparison.OrdinalIgnoreCase) && serverId == null,
-                Meta = group.First().Game.ToString(),
-                IsCollapse = false
-            }));
-        }
-
-        // Individual servers filtered by selected bucket (collapsible, grouped by game)
-        var filteredServers = performanceBucket != null
-            ? Stats.Servers.Where(s => string.Equals(s.PerformanceBucket, performanceBucket, StringComparison.OrdinalIgnoreCase))
-            : Stats.Servers;
-
-        items.AddRange(filteredServers.Select(server => new SideContextMenuItem
-        {
-            IsLink = true,
-            Reference = $"/client/{ClientId}/stats?serverId={server.Endpoint}",
-            Title = server.Name.StripColors(),
-            IsActive = Stats.ServerEndpoint == server.Endpoint && performanceBucket == null,
-            Meta = server.Game.ToString(),
-            IsCollapse = true
-        }));
+        items.AddRange(StatsMenu.BuildItems(NavManager, $"/client/{ClientId}/stats", Stats.Servers,
+            AppState.Loc("WEBFRONT_STATS_INDEX_CATEGORIES"),
+            activeBucket: serverId == null ? performanceBucket : null,
+            activeServer: performanceBucket == null ? Stats.ServerEndpoint : null,
+            bucketFilter: performanceBucket));
 
         MenuItems = new SideContextMenuItems
         {
@@ -207,42 +178,8 @@ public partial class AdvancedStats
     private string GetOpenGraphImage()
     {
         return Stats?.ZScore is not null
-            ? $"{NavManager.BaseUri}images/stats/ranks/rank_{GetRankIconIndex(Stats.ZScore)}.png"
+            ? $"{NavManager.BaseUri}images/stats/ranks/rank_{Stats.ZScore.RankIconIndexForZScore()}.png"
             : $"{NavManager.BaseUri}images/icon.png";
-    }
-
-    private static int GetRankIconIndex(double? zScore)
-    {
-        if (zScore == null)
-        {
-            return 0;
-        }
-
-        const int zScoreRange = 3;
-        const int rankIconDivisions = 24;
-        const double divisionIncrement = (zScoreRange * 2) / (double)rankIconDivisions;
-        var rank = 1;
-
-        for (var i = rank; i <= rankIconDivisions; i++)
-        {
-            var bottom = Math.Round(-zScoreRange + (i - 1) * divisionIncrement, 5);
-            var top = Math.Round(-zScoreRange + i * divisionIncrement, 5);
-
-            if (zScore > bottom && zScore <= top)
-            {
-                return rank;
-            }
-
-            if (i == 1 && zScore < bottom
-                || i == rankIconDivisions && zScore > top)
-            {
-                return i;
-            }
-
-            rank++;
-        }
-
-        return 0;
     }
 
     public class AdvancedStatsState

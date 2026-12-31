@@ -36,7 +36,7 @@
                     <span
                         class="px-4 py-2 rounded-lg bg-surface-alt/50 text-muted border border-line backdrop-blur-sm shadow-sm">
                         <ColorCode
-                            Value="@(Stats.PerformanceBucket != null ? System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(Stats.PerformanceBucket.ToLower()) : Stats.Servers.FirstOrDefault(server => server.Endpoint == Stats.ServerEndpoint)?.Name ?? AppState.Loc("WEBFRONT_STATS_INDEX_ALL_SERVERS"))"/>
+                            Value="@(Stats.PerformanceBucket != null ? StatsMenu.GetBucketTitle(Stats.PerformanceBucket) : Stats.Servers.FirstOrDefault(server => server.Endpoint == Stats.ServerEndpoint)?.Name ?? AppState.Loc("WEBFRONT_STATS_INDEX_ALL_SERVERS"))"/>
                     </span>
                 </div>
 
@@ -57,7 +57,7 @@
                                     <img
                                         class="w-24 h-24 md:w-32 md:h-32 object-contain drop-shadow-2xl relative z-10 filter"
                                         id="rank_icon"
-                                        src="/images/stats/ranks/rank_@(GetRankIconIndex(Stats.ZScore)).png"
+                                        src="/images/stats/ranks/rank_@(Stats.ZScore.RankIconIndexForZScore()).png"
                                         alt="@Stats.Performance"/>
                                 </div>
 

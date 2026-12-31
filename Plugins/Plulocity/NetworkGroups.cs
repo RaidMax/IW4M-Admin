@@ -15,9 +15,8 @@ using SharedLibraryCore.Interfaces;
 namespace IW4MAdmin.Plugins.Plulocity;
 
 /// <summary>
-/// The networks of the plugin's own settings, whose real servers are monitored. All statistics come from those. The
-/// network itself is never a server to IW4MAdmin, so that nothing can count it, and only says what belongs together.
-/// Also tells the rest of IW4MAdmin of all networks, these and those that are monitored as one server.
+/// The networks of the plugin's own settings, whose real servers are monitored and grouped. Also tells the rest of
+/// IW4MAdmin of all networks, these and those that are monitored as one server.
 /// </summary>
 public class NetworkGroups(ILogger<NetworkGroups> logger, PlulocityConfiguration configuration,
     IRConConnectionFactory connectionFactory, NetworkService networks, ApplicationConfiguration appConfig,

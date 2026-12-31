@@ -7,9 +7,8 @@ using SharedLibraryCore.Helpers;
 namespace IW4MAdmin.Plugins.Plulocity;
 
 /// <summary>
-/// How a Plulocity proxy tells of the servers behind it, version 1. Its status has a line "plulocity: 1", and the
-/// "plulocity" command answers with a JSON object per line: the network first, then each server.
-/// Lines and fields that are not known are ignored, so that either side can grow.
+/// How a Plulocity proxy tells of the servers behind it. Its status has a line "plulocity: 1", and the "plulocity"
+/// command answers with a JSON object per line: the network first, then each server. What is not known is ignored.
 /// </summary>
 public static partial class PlulocityProtocol
 {

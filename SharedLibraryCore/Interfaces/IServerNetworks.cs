@@ -8,8 +8,7 @@ using SharedLibraryCore.Helpers;
 namespace SharedLibraryCore.Interfaces;
 
 /// <summary>
-/// The networks IW4MAdmin knows, however they are monitored. Always available: where there are none, there is
-/// nothing to find, and requests fail. Nothing here throws because a network cannot be reached.
+/// The networks IW4MAdmin knows, however they are monitored. Nothing here throws because one cannot be reached.
 /// <seealso cref="Events.IManagementEventSubscriptions.ClientMoved"/>
 /// </summary>
 public interface IServerNetworks
@@ -24,8 +23,7 @@ public interface IServerNetworks
 
     /// <summary>
     /// Moves a player to another server of their network. Does not check permissions, so the caller has to.
-    /// Success means that the network has moved them. <see cref="Events.IManagementEventSubscriptions.ClientMoved"/>
-    /// follows when they have arrived.
+    /// <see cref="Events.IManagementEventSubscriptions.ClientMoved"/> follows when they have arrived.
     /// </summary>
     Task<ServerNetworkResult> MoveAsync(EFClient client, ServerNetworkMember destination, CancellationToken token = default);
 

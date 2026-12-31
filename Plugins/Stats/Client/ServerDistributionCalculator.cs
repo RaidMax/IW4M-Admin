@@ -177,10 +177,7 @@ namespace Stats.Client
                     var distributions = await distributionCache.GetCacheItem(DistributionCacheKey, token);
                     if (!distributions.TryGetValue(localPerformanceBucket, out var bucketDist) || bucketDist.Sigma == 0)
                     {
-                        // No bucket distribution available (cold start or empty bucket).
-                        // Leave max as 0; the rating writer treats max==0 as "not ready"
-                        // and skips the aggregate insert until the next refresh. Rare
-                        // and self-healing.
+                        // cold start or empty bucket. No ratings are written while it is 0
                         return 0.0;
                     }
 
@@ -195,9 +192,8 @@ namespace Stats.Client
                         .Where(stat => stat.Server.PerformanceBucket.Code == localPerformanceBucket
                                        || (isDefaultBucket && stat.Server.PerformanceBucketId == null))
                         .GroupBy(stat => stat.ClientId)
-                        // Performance is [NotMapped] so we recompute the composite inline
-                        // (same formula as the distribution fit and the aggregate writer's
-                        // ranking comparison — three call sites must agree exactly).
+                        // Performance is not mapped. This must be the same formula as in the distribution and the
+                        // ranking of the aggregate
                         .Select(g => g.Sum(s => (s.EloRating / 3.0 + s.Skill * 2.0 / 3.0) * s.TimePlayed)
                                      / g.Sum(s => s.TimePlayed))
                         .MaxAsync(p => (double?)p, token);
@@ -207,9 +203,7 @@ namespace Stats.Client
                         return 0.0;
                     }
 
-                    // Single transform to z-space via the bucket distribution. Negative
-                    // z would mean every qualifying client is below the bucket mean —
-                    // floor at 0 so the rating denominator stays sane.
+                    // negative if everybody is below the mean of the bucket
                     var maxZ = (Math.Log(maxWeightedPerformance.Value) - bucketDist.Mean) / bucketDist.Sigma;
                     return Math.Max(0.0, maxZ);
                 }, MaxZScoreCacheKey, new[] { performanceBucket },

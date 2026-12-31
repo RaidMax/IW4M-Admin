@@ -11,34 +11,32 @@
    typed Params record is handed to each widget as a single "Model" parameter — so a filling widget
    declares exactly: [Parameter] public TParams Model { get; set; }.
 
-   When no provider fills the slot, the optional ChildContent renders as a fallback (host-owned,
-   plugin-free). This lets a page offer a baseline experience that a plugin enriches when present —
-   e.g. a passive indicator the host always shows, upgraded to an interactive one by a plugin. With
-   no ChildContent and no provider, the slot renders nothing. *@
+   The optional ChildContent is a fallback (host-owned, plugin-free). It renders unless a provider
+   that fills the slot replaces it (see IRenderSlotProvider.ReplacesFallback). This lets a
+   page offer a baseline experience that a plugin enriches when present — e.g. a passive indicator
+   the host always shows, upgraded to an interactive one by a plugin. With no ChildContent and no provider, the slot renders nothing. *@
 
-@if (_matched.Count > 0)
-{
-    @foreach (var provider in _matched)
-    {
-        @* Wrap a bundle-provided widget in its scope marker so the plugin's scoped CSS
-           (PluginCssScoper) applies. display:contents keeps the wrapper layout-transparent. A widget
-           that isn't from a bundle (e.g. a loose-dll plugin with no served CSS) renders bare. *@
-        var scopeId = PluginBundleLoader.Shared.PluginIdForAssembly(provider.ComponentType.Assembly);
-        if (scopeId is not null)
-        {
-            <div data-iw4m-plugin="@scopeId" style="display:contents">
-                <DynamicComponent Type="provider.ComponentType" Parameters="_componentParams"/>
-            </div>
-        }
-        else
-        {
-            <DynamicComponent Type="provider.ComponentType" Parameters="_componentParams"/>
-        }
-    }
-}
-else if (ChildContent is not null)
+@if (ChildContent is not null && !_matched.Any(provider => provider.ReplacesFallback))
 {
     @ChildContent
+}
+
+@foreach (var provider in _matched)
+{
+    @* Wrap a bundle-provided widget in its scope marker so the plugin's scoped CSS
+       (PluginCssScoper) applies. display:contents keeps the wrapper layout-transparent. A widget
+       that isn't from a bundle (e.g. a loose-dll plugin with no served CSS) renders bare. *@
+    var scopeId = PluginBundleLoader.Shared.PluginIdForAssembly(provider.ComponentType.Assembly);
+    if (scopeId is not null)
+    {
+        <div data-iw4m-plugin="@scopeId" style="display:contents">
+            <DynamicComponent Type="provider.ComponentType" Parameters="_componentParams"/>
+        </div>
+    }
+    else
+    {
+        <DynamicComponent Type="provider.ComponentType" Parameters="_componentParams"/>
+    }
 }
 
 @code {
@@ -50,7 +48,7 @@ else if (ChildContent is not null)
     /// <summary>The typed parameter record handed to each filling widget as its single <c>Model</c> parameter.</summary>
     [Parameter] public TParams? Params { get; set; }
 
-    /// <summary>Fallback content rendered only when no provider fills the slot (host-owned, plugin-free baseline).</summary>
+    /// <summary>Fallback content rendered unless a provider replaces it (host-owned, plugin-free baseline).</summary>
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
     private IReadOnlyList<IRenderSlotProvider> _matched = [];

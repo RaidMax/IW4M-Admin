@@ -166,18 +166,6 @@ public class StatusPresenceTests
         Assert.Equal(warnings, log.Warnings.Count);
     }
 
-    /// <summary>The columns of one game's status must not be read as those of another.</summary>
-    [Fact]
-    public void Another_status_pattern_brings_its_own_metadata()
-    {
-        string[] status = ["num score ping guid   name            lastmsg address               qport rate", "0 500 73 871800 Reader 25000"];
-        var parser = Parser(new WarningLog());
-        parser.Configuration.Status.Pattern = "^([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+) (.+) ([0-9]+)(unused)?$";
-        Assert.Null(Assert.Single(Read(parser, status)).GetAdditionalProperty<int?>("LastMsg"));
-        parser.Configuration.Status.MetadataMapping["Rate"] = 6;
-        Assert.Equal(25000, Assert.Single(Read(parser, status)).GetAdditionalProperty<int>("Rate"));
-    }
-
     [Theory]
     [InlineData(-257, false)]
     [InlineData(-256, true)]
@@ -215,6 +203,27 @@ public class StatusPresenceTests
         var parser = new BaseRConParser(log, new ParserRegexFactory(services));
         parser.Configuration.GuidNumberStyle = NumberStyles.Integer;
         return parser;
+    }
+
+    /// <summary>The parser only knows the columns it needs. Everything else is found by its name in the header.</summary>
+    [Fact]
+    public void Columns_the_parser_does_not_use_are_kept_by_their_name_in_the_header()
+    {
+        var parser = Parser(new WarningLog());
+        const string line = "  0   500   48 870776 Reader                7 10.0.0.1:28960           123 25000";
+        var client = Assert.Single(Read(parser, ["num score ping guid   name            lastmsg address               qport rate", line]));
+        Assert.Equal((7, 123, 25000), (client.GetAdditionalProperty<int>("lastmsg"), client.GetAdditionalProperty<int>("qport"),
+            client.GetAdditionalProperty<int?>("Rate")));
+        Assert.Null(client.GetAdditionalProperty<object>("ping"));
+
+        // another game, another name, and nothing in the parser had to change
+        parser.Configuration.StatusHeader.Pattern = "num +score +ping +guid +name +lastmsg +address";
+        client = Assert.Single(Read(parser, ["num score ping guid   name            lastmsg address               qport clan", line]));
+        Assert.Equal(25000, client.GetAdditionalProperty<int>("clan"));
+
+        // a column without a group: nobody can tell which value belongs to which name
+        client = Assert.Single(Read(parser, ["num score ping guid   name            lastmsg address               qport rate team", line]));
+        Assert.Null(client.GetAdditionalProperty<object>("qport"));
     }
 
     [Fact]

@@ -6,7 +6,7 @@
 
 @* No <HeadContent> here: the host links every bundle's CSS globally, and liveradar.js is
    module-imported on demand by the code-behind before first interop (see OnAfterRenderAsync). *@
-<PageTitle>Live Radar</PageTitle>
+<PageTitle>@Utilities.CurrentLocalization.LocalizationIndex["WEBFRONT_LIVE_RADAR_TITLE"]</PageTitle>
 
 <PluginPageShell Menu="BuildNav()">
 
@@ -30,18 +30,18 @@
     </div>
 
     <!-- Roster (two teams, full width) -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div class="bg-surface rounded-lg border border-line shadow-sm overflow-hidden">
             <div class="flex items-center gap-2 px-4 py-2.5 border-b border-line bg-surface-alt/40">
                 <span class="inline-block w-2.5 h-2.5 rounded-full" style="background:rgb(0,122,204)"></span>
-                <h5 class="text-xs font-semibold text-muted uppercase tracking-wider">Team 1</h5>
+                <h5 class="text-xs font-semibold text-muted uppercase tracking-wider">@Utilities.CurrentLocalization.LocalizationIndex["WEBFRONT_TEAM_ALLIES"]</h5>
             </div>
             <div class="player-data-left p-3 space-y-2 min-h-[88px]"></div>
         </div>
         <div class="bg-surface rounded-lg border border-line shadow-sm overflow-hidden">
             <div class="flex items-center gap-2 px-4 py-2.5 border-b border-line bg-surface-alt/40">
                 <span class="inline-block w-2.5 h-2.5 rounded-full" style="background:rgb(255,69,69)"></span>
-                <h5 class="text-xs font-semibold text-muted uppercase tracking-wider">Team 2</h5>
+                <h5 class="text-xs font-semibold text-muted uppercase tracking-wider">@Utilities.CurrentLocalization.LocalizationIndex["WEBFRONT_TEAM_AXIS"]</h5>
             </div>
             <div class="player-data-right p-3 space-y-2 min-h-[88px]"></div>
         </div>

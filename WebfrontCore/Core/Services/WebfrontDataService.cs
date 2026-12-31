@@ -190,7 +190,7 @@ public class WebfrontDataService : IWebfrontDataService
                 JoinPort = server.JoinPort,
                 ConnectProtocolUrl = JoinUrl(server),
                 IsZombieServer = server.IsZombieServer(),
-                ZombieRoundNumber = server.ZombieRoundNumber,
+                RoundNumber = server.RoundNumber,
                 RconRoundTripMs = server.LatencyMetrics?.RconRoundTripMs,
                 GameLogIngestMs = server.LatencyMetrics?.GameLogIngestMs,
                 PerformanceBucket = server.PerformanceCode
@@ -294,7 +294,7 @@ public class WebfrontDataService : IWebfrontDataService
             JoinPort = server.JoinPort,
             ConnectProtocolUrl = JoinUrl(server),
             IsZombieServer = server.IsZombieServer(),
-            ZombieRoundNumber = server.ZombieRoundNumber,
+            RoundNumber = server.RoundNumber,
             RconRoundTripMs = server.LatencyMetrics?.RconRoundTripMs,
             GameLogIngestMs = server.LatencyMetrics?.GameLogIngestMs
         };

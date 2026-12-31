@@ -2,7 +2,7 @@ using SharedLibraryCore.Dtos;
 
 namespace WebCommon.Services;
 
-/// <summary>Parameter contract for the <see cref="RenderSlots.ServerCardZombie"/> slot.</summary>
+/// <summary>Parameter contract for the <see cref="RenderSlots.ServerCard"/> slot.</summary>
 public sealed record ServerCardParams
 {
     /// <summary>The server the card represents.</summary>

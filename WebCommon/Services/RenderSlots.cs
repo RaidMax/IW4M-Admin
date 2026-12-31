@@ -26,15 +26,15 @@ public static class RenderSlots
 {
     /// <summary>
     /// Player Advanced Stats page, below the stat-card grid. Intended for per-player rich stat
-    /// extensions (e.g. zombie match history).
+    /// extensions (e.g. a match history).
     /// </summary>
     public static readonly RenderSlot<ClientAdvancedStatsParams> ClientAdvancedStats = new("client-advanced-stats");
 
     /// <summary>
-    /// Server card — a live per-server indicator rendered in both the desktop header row and the
+    /// Server card, for live per-server indicators. Rendered in both the desktop header row and the
     /// mobile detail panel (distinguished by <see cref="ServerCardParams.Variant"/>).
     /// </summary>
-    public static readonly RenderSlot<ServerCardParams> ServerCardZombie = new("server-card-zombie");
+    public static readonly RenderSlot<ServerCardParams> ServerCard = new("server-card");
 
     /// <summary>
     /// Server card, a full-width section between its header and its players.

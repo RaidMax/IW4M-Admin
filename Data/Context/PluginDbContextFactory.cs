@@ -1,7 +1,7 @@
 using System;
 using Microsoft.EntityFrameworkCore;
 
-namespace SharedLibraryCore.Database;
+namespace Data.Context;
 
 /// <summary>
 /// Creates contexts for a database of a plugin, which is always SQLite. Not registered with

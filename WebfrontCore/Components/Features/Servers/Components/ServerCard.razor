@@ -33,18 +33,15 @@
                     }
                 </div>
 
-                @* Free baseline: a passive skull + round-number badge (uses only the generic ServerInfo
-                   fields the host already RCon-parses). The ZombieStatsPremium plugin fills the slot to
-                   replace this with an interactive badge that opens the live-match modal. Renders nothing
-                   on non-zombie servers. *@
-                <PluginRenderSlot Slot="RenderSlots.ServerCardZombie"
+                @* The round the host reads from the server by itself. A plugin that fills the slot can replace it. *@
+                <PluginRenderSlot Slot="RenderSlots.ServerCard"
                                   Params="@(new ServerCardParams { Server = Model, Variant = ServerCardVariant.Desktop })">
-                    @if (Model.ZombieRoundNumber is not null)
+                    @if (Model.RoundNumber is not null)
                     {
                         <span class="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-surface text-xs border border-line shadow-sm"
-                              title="@($"Current round {Model.ZombieRoundNumber}")">
+                              title="@($"Current round {Model.RoundNumber}")">
                             <i class="ph-bold ph-skull text-warning text-[10px]"></i>
-                            <span class="font-mono font-bold text-foreground">@Model.ZombieRoundNumber</span>
+                            <span class="font-mono font-bold text-foreground">@Model.RoundNumber</span>
                         </span>
                     }
                 </PluginRenderSlot>
@@ -117,13 +114,13 @@
                     <span class="text-foreground">@Model.GameType</span>
                 </div>
             }
-            <PluginRenderSlot Slot="RenderSlots.ServerCardZombie"
+            <PluginRenderSlot Slot="RenderSlots.ServerCard"
                               Params="@(new ServerCardParams { Server = Model, Variant = ServerCardVariant.Mobile })">
-                @if (Model.ZombieRoundNumber is not null)
+                @if (Model.RoundNumber is not null)
                 {
                     <div class="flex items-center justify-between">
                         <span>Round</span>
-                        <span class="text-foreground font-mono font-bold">@Model.ZombieRoundNumber</span>
+                        <span class="text-foreground font-mono font-bold">@Model.RoundNumber</span>
                     </div>
                 }
             </PluginRenderSlot>

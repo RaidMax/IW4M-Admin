@@ -35,7 +35,7 @@
                         <div class="text-muted mt-1 font-medium flex items-center gap-2 text-sm">
                             <i class="ph ph-globe text-subtle"></i>
                             <ColorCode
-                                Value="@(State?.PerformanceBucket is { } bucket ? System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(bucket.ToLower()) : SelectedServer?.Name ?? AppState.Loc("WEBFRONT_STATS_INDEX_ALL_SERVERS"))"/>
+                                Value="@(State?.PerformanceBucket is { } bucket ? StatsMenu.GetBucketTitle(bucket) : SelectedServer?.Name ?? AppState.Loc("WEBFRONT_STATS_INDEX_ALL_SERVERS"))"/>
                             <span class="text-subtle">•</span>
                             <span
                                 class="text-primary font-bold">@TotalRankedClients.ToString("#,##0")</span> @(AppState.Loc("WEBFRONT_TOP_PLAYERS_SUBTITLE").ToString().ToLower())
@@ -146,7 +146,7 @@
                                 class="hidden md:flex items-center justify-center w-24 bg-surface-alt self-stretch shrink-0 border-l border-line">
                                 <img
                                     class="w-14 h-14 object-contain filter drop-shadow-lg group-hover:scale-110 transition-transform duration-300"
-                                    src="/images/stats/ranks/rank_@(GetRankIconIndex(stat.ZScore)).png"
+                                    src="/images/stats/ranks/rank_@(stat.ZScore.RankIconIndexForZScore()).png"
                                     alt="Rank" loading="lazy"/>
                             </div>
                         </div>

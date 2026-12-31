@@ -29,7 +29,8 @@ public partial class LiveRadar : IAsyncDisposable
     private CancellationTokenSource _loopCts;
 
     private string SelectedServerName =>
-        Servers.FirstOrDefault(s => s.ToString() == ServerId)?.Hostname ?? "Unknown Server";
+        Servers.FirstOrDefault(s => s.ToString() == ServerId)?.Hostname ??
+        Utilities.CurrentLocalization.LocalizationIndex["WEBFRONT_UNKNOWN"];
 
     protected override void OnInitialized()
     {
@@ -79,7 +80,15 @@ public partial class LiveRadar : IAsyncDisposable
             // window.initLiveRadar / setMapData / setRadarData, which the calls below target.
             await JS.InvokeAsync<IJSObjectReference>("import", "/_content/liveradar/liveradar.js");
             // (re)initialize the canvas/state, then paint immediately so the user isn't waiting a full tick
-            await JS.InvokeVoidAsync("initLiveRadar");
+            var translations = Utilities.CurrentLocalization.LocalizationIndex;
+            await JS.InvokeVoidAsync("initLiveRadar", new
+            {
+                dead = translations["WEBFRONT_LIVE_RADAR_DEAD"],
+                kills = translations["PLUGINS_STATS_TEXT_KILLS"],
+                deaths = translations["PLUGINS_STATS_TEXT_DEATHS"],
+                ratio = translations["PLUGINS_STATS_TEXT_KDR"],
+                scorePerMinute = translations["PLUGINS_STATS_META_SPM"]
+            });
             await PushSnapshotAsync();
         }
         catch (Exception ex)

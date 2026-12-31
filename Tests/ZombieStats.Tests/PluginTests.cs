@@ -107,11 +107,11 @@ public sealed class PluginTests : IDisposable
         await Script("GSE;RC;2");
         typeof(Server).GetProperty("Gametype")!.SetValue(_server, "dm");
         await Script("GSE;RC;3");
-        Assert.Equal(3, _server.ZombieRoundNumber);
+        Assert.Equal(3, _server.RoundNumber);
         Assert.Equal(2, Enhancer.Calls.Count(c => c.Name == "ProcessEventAsync"));
         typeof(Server).GetProperty("Gametype")!.SetValue(_server, "zclassic");
         await Script("GSE;RC;4");
-        Assert.Equal(4, _server.ZombieRoundNumber);
+        Assert.Equal(4, _server.RoundNumber);
     }
 
     [Fact]
@@ -138,20 +138,20 @@ public sealed class PluginTests : IDisposable
         typeof(Server).GetProperty("Gametype")!.SetValue(_server, "dm");
         await Handle("OnMatchStarted", new MatchStartEvent { Owner = _server });
         Assert.Contains(Enhancer.Calls, c => c.Name == "OnMatchStarted");
-        Assert.Null(_server.ZombieRoundNumber);
+        Assert.Null(_server.RoundNumber);
     }
 
     [Fact]
     public async Task The_round_shows_from_the_first_horde_report_but_only_with_players_on()
     {
         await Script("GSE;ZW;zombies;1;6;0");
-        Assert.Null(_server.ZombieRoundNumber);
+        Assert.Null(_server.RoundNumber);
         Connect(12345);
         await Script("GSE;ZW;zombies;1;6;0");
-        Assert.Equal(1, _server.ZombieRoundNumber);
+        Assert.Equal(1, _server.RoundNumber);
         await Script("GSE;RC;2");
         await Script("GSE;ZW;zombies;1;0;1"); // late report from the previous round
-        Assert.Equal(2, _server.ZombieRoundNumber);
+        Assert.Equal(2, _server.RoundNumber);
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public sealed class PluginTests : IDisposable
         await Script("GSE;RC;7");
         Assert.Equal(7, Assert.IsType<SharedLibraryCore.Events.Game.GameScript.RoundEndEvent>(Assert.Single(Manager.Queued)).RoundNumber);
         await Script("GSE;RD;12345;2;allies;x;99999;1000;500;6;0"); // unescaped ';' in the name
-        Assert.Equal(7, _server.ZombieRoundNumber);
+        Assert.Equal(7, _server.RoundNumber);
     }
 
     [Fact]
@@ -168,9 +168,9 @@ public sealed class PluginTests : IDisposable
     {
         await Script("GSE;RC;bad");
         Assert.Empty(Enhancer.Calls);
-        Assert.Null(_server.ZombieRoundNumber);
+        Assert.Null(_server.RoundNumber);
         await Script("GSE;RD;12345;2;allies;Player;1000;500;6;false");
-        Assert.Equal(6, _server.ZombieRoundNumber);
+        Assert.Equal(6, _server.RoundNumber);
     }
 
     [Fact]
@@ -210,9 +210,9 @@ public sealed class PluginTests : IDisposable
     [Fact]
     public async Task Empty_match_start_clears_old_round_display_before_roster_guard()
     {
-        _server.ZombieRoundNumber = 30;
+        _server.RoundNumber = 30;
         await Handle("OnMatchStarted", new MatchStartEvent { Owner = _server });
-        Assert.Null(_server.ZombieRoundNumber);
+        Assert.Null(_server.RoundNumber);
         Assert.Empty(Enhancer.Calls);
         Connect(12345);
         await Handle("OnMatchStarted", new MatchStartEvent { Owner = _server });
@@ -223,9 +223,9 @@ public sealed class PluginTests : IDisposable
     public async Task Heartbeat_reconciles_clients_and_match_end_flushes()
     {
         await Handle("OnClientDataUpdated", new ClientDataUpdateEvent { Server = _server, Clients = [] });
-        _server.ZombieRoundNumber = 20;
+        _server.RoundNumber = 20;
         await Handle("OnMatchEnded", new MatchEndEvent { Owner = _server });
-        Assert.Null(_server.ZombieRoundNumber);
+        Assert.Null(_server.RoundNumber);
         Assert.Equal(new[] { "ReconcileConnectedClients", "OnMatchEnded", "UpdateState" }, Enhancer.Calls.Select(c => c.Name));
     }
 

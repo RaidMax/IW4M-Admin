@@ -14,7 +14,7 @@ namespace Data.Models
 
         public SharedEntity()
         {
-            _additionalProperties = new ConcurrentDictionary<string, object>();
+            _additionalProperties = new ConcurrentDictionary<string, object>(System.StringComparer.OrdinalIgnoreCase);
         }
 
         public T GetAdditionalProperty<T>(string name)

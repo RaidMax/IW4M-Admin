@@ -17,4 +17,10 @@ public interface IRenderSlotProvider
 
     /// <summary>Render order when multiple providers fill one slot (ascending).</summary>
     int Order { get; }
+
+    /// <summary>
+    /// Whether the component takes the place of what the host shows in the slot by itself. Return false if it only
+    /// adds something next to it.
+    /// </summary>
+    bool ReplacesFallback => true;
 }

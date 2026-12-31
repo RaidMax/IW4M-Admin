@@ -7,6 +7,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ZombieStats.Tests;
 
@@ -102,6 +103,26 @@ public sealed class DatabaseTests : IAsyncLifetime
             Assert.Equal(2, await context.Maps.CountAsync());
         }
         finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task Servers_that_start_together_share_their_new_performance_bucket()
+    {
+        var servers = new Data.Helpers.LookupCache<EFServer>(NullLogger<Data.Helpers.LookupCache<EFServer>>.Instance, _factory);
+        await using (var context = _factory.CreateContext())
+        {
+            foreach (var server in context.Servers) server.EndPoint = $"127.0.0.1:{server.Port}";
+            await context.SaveChangesAsync();
+        }
+        await servers.InitializeAsync();
+        var stats = new IW4MAdmin.Plugins.Stats.Helpers.StatManager(NullLogger<IW4MAdmin.Plugins.Stats.Helpers.StatManager>.Instance,
+            _factory, new Stats.Config.StatsConfiguration(), null!, servers, null!);
+        await Task.WhenAll(new[] { (1, 28960), (2, 28961) }.Select(server => stats.EnsureServerAdded(Check.Server(new EFServer
+            { ServerId = server.Item1, Port = server.Item2, PerformanceBucket = new() { Code = "zombies" } }), CancellationToken.None)));
+        await using var check = _factory.CreateContext();
+        var bucket = await check.PerformanceBuckets.SingleAsync();
+        Assert.Equal("zombies", bucket.Code);
+        Assert.All(await check.Servers.ToListAsync(), server => Assert.Equal(bucket.PerformanceBucketId, server.PerformanceBucketId));
     }
 
     [Fact]

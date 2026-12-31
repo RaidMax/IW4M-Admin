@@ -924,8 +924,6 @@ namespace IW4MAdmin
             return isConfigured || isShared ? null : endPoint;
         }
 
-        private static readonly SemaphoreSlim PerformanceBucketLock = new(1, 1);
-
         public async Task EnsureServerAdded()
         {
             var gameServer = await _serverCache
@@ -979,33 +977,6 @@ namespace IW4MAdmin
             {
                 gameServer.HostName = ServerName;
                 context.Entry(gameServer).Property(property => property.HostName).IsModified = true;
-            }
-
-            var normalizedPerformanceCode = PerformanceCode?.ToLowerInvariant();
-            if (gameServer.PerformanceBucket?.Code != normalizedPerformanceCode && !string.IsNullOrEmpty(normalizedPerformanceCode))
-            {
-                // Servers start in parallel and often share a bucket.
-                await PerformanceBucketLock.WaitAsync();
-                try
-                {
-                    var bucket = await context.Set<Data.Models.Client.Stats.EFPerformanceBucket>()
-                        .FirstOrDefaultAsync(b => b.Code == normalizedPerformanceCode);
-
-                    if (bucket == null)
-                    {
-                        bucket = new Data.Models.Client.Stats.EFPerformanceBucket { Code = normalizedPerformanceCode };
-                        context.Add(bucket);
-                        await context.SaveChangesAsync();
-                    }
-
-                    gameServer.PerformanceBucketId = bucket.PerformanceBucketId;
-                }
-                finally
-                {
-                    PerformanceBucketLock.Release();
-                }
-
-                context.Entry(gameServer).Property(p => p.PerformanceBucketId).IsModified = true;
             }
 
             if (gameServer.IsPasswordProtected != !string.IsNullOrEmpty(GamePassword))

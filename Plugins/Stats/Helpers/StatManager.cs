@@ -46,10 +46,12 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
         public static string ESTIMATED_SCORE = "EstimatedScore";
         private readonly SemaphoreSlim _addPlayerWaiter = new(1, 1);
         private readonly ConcurrentDictionary<string, int> _performanceBucketIdCache = new();
+        private readonly SemaphoreSlim _addBucketWaiter = new(1, 1);
 
         ~StatManager()
         {
             _addPlayerWaiter.Dispose();
+            _addBucketWaiter.Dispose();
         }
 
         public Expression<Func<EFRating, bool>> GetRankingFunc(long? serverId = null)
@@ -651,6 +653,8 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                 {
                     IsTeamBased = gameServer.Gametype != "dm"
                 });
+
+                await SetPerformanceBucket(cachedServer, (gameServer as Server)?.PerformanceCode, token);
             }
 
             catch (Exception ex)
@@ -658,6 +662,49 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                 _log.LogError(ex, "{Message}",
                     Utilities.CurrentLocalization.LocalizationIndex["PLUGIN_STATS_ERROR_ADD"]);
             }
+        }
+
+        /// <summary>
+        /// Puts a server into the performance bucket of its configuration, which is added if it is new
+        /// </summary>
+        private async Task SetPerformanceBucket(EFServer server, string bucketCode, CancellationToken token)
+        {
+            if (string.IsNullOrEmpty(bucketCode))
+            {
+                return;
+            }
+
+            await using var context = contextFactory.CreateContext(enableTracking: false);
+            int? bucketId;
+
+            // servers start in parallel and often share a bucket
+            await _addBucketWaiter.WaitAsync(token);
+            try
+            {
+                bucketId = await GetOrCachePerformanceBucketId(context, bucketCode);
+
+                if (bucketId is null)
+                {
+                    var bucket = new EFPerformanceBucket { Code = bucketCode };
+                    context.PerformanceBuckets.Add(bucket);
+                    await context.SaveChangesAsync(token);
+                    bucketId = bucket.PerformanceBucketId;
+                }
+            }
+            finally
+            {
+                _addBucketWaiter.Release();
+            }
+
+            if (server.PerformanceBucketId == bucketId)
+            {
+                return;
+            }
+
+            server.PerformanceBucketId = bucketId;
+            context.Servers.Attach(server);
+            context.Entry(server).Property(property => property.PerformanceBucketId).IsModified = true;
+            await context.SaveChangesAsync(token);
         }
 
         /// <summary>

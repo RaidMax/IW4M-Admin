@@ -84,22 +84,8 @@ namespace Stats.Client
                     distributions.Add(serverId.ToString(), distributionParams);
                 }
 
-                // Bucket-level distribution fits.
-                //
-                // DB stores PerformanceBucket.Code lower-cased (IW4MServer normalises
-                // via ToLowerInvariant on insert), but IW4MAdminSettings may have
-                // mixed case ("Zombies") or omit the code entirely. Both situations
-                // historically produced empty caches because the iterator-side
-                // fallback ("null", "") never matched the DB filter. PerformanceBucketCodes
-                // collapses both to the canonical "default" string and lower-cases
-                // explicit codes, making the cache key, the LINQ comparison, and
-                // PerformanceBucketCodes.IsDefault all agree.
-                //
-                // The default-bucket OR-clause picks up legacy rows whose bucket FK
-                // is still NULL (servers that never had PerformanceBucketCode set,
-                // or were registered before the bucket column existed). Without this,
-                // a freshly-deployed bucket-aware build sees zero default-bucket data
-                // until every server is manually backfilled.
+                // Codes are stored in lower case, but can be written in any case or left out in the settings. Servers from
+                // before there were buckets have none, and belong to the default one.
                 foreach (var performanceBucket in appConfig.Servers
                              .Select(server => PerformanceBucketCodes.Normalize(server.PerformanceBucketCode))
                              .Distinct())

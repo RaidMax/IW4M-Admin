@@ -73,10 +73,8 @@ namespace IW4MAdmin.Application.Commands
                 return
                 [
                     .. Lines(categories.Select(category => NameOf(category.Key)),
-                        Text("COMMANDS_HELP_CATEGORIES", "Commands by category:") + " "),
-                    Text("COMMANDS_HELP_CATEGORIES_HINT",
-                            "Type (Color::Yellow){{prefix}}{{help}} <category>(Color::White) for its commands, or (Color::Yellow){{prefix}}{{help}} <command>(Color::White) for how to use one")
-                        .FormatExt(prefix, Name)
+                        _translationLookup["COMMANDS_HELP_CATEGORIES"] + " "),
+                    _translationLookup["COMMANDS_HELP_CATEGORIES_HINT"].FormatExt(prefix, Name)
                 ];
             }
 
@@ -108,7 +106,7 @@ namespace IW4MAdmin.Application.Commands
 
             return similar.Count == 0
                 ? [_translationLookup["COMMANDS_HELP_NOTFOUND"]]
-                : Lines(similar, Text("COMMANDS_HELP_SIMILAR", "Did you mean:") + " ").Take(LinesPerPage).ToList();
+                : Lines(similar, _translationLookup["COMMANDS_HELP_SIMILAR"] + " ").Take(LinesPerPage).ToList();
         }
 
         private List<string> GetPage(string category, IEnumerable<IManagerCommand> commands, int page, string prefix)
@@ -125,7 +123,7 @@ namespace IW4MAdmin.Application.Commands
 
             if (page < pages)
             {
-                header += " - " + Text("COMMANDS_HELP_NEXT_PAGE", "more with (Color::Yellow){{command}}(Color::White)")
+                header += " - " + _translationLookup["COMMANDS_HELP_NEXT_PAGE"]
                     .FormatExt($"{prefix}{Name} {NameOf(category)} {page + 1}");
             }
 
@@ -159,11 +157,10 @@ namespace IW4MAdmin.Application.Commands
         private static string CategoryOf(IManagerCommand command) =>
             string.IsNullOrWhiteSpace(command.Category) ? CommandCategories.Other : command.Category;
 
-        private string NameOf(string category) => Text($"COMMANDS_HELP_CATEGORY_{category.ToUpperInvariant()}", category.ToLowerInvariant());
-
-        /// <summary>English for texts that the translations do not have yet</summary>
-        private string Text(string key, string english) =>
-            _translationLookup[key] is { Length: > 0 } text && text != key ? text : english;
+        /// <summary>Plugins name their own categories</summary>
+        private string NameOf(string category) => Same(category, CommandCategories.Other) || CategoryOrder.Any(known => Same(known, category))
+            ? _translationLookup[$"COMMANDS_HELP_CATEGORY_{category.ToUpperInvariant()}"]
+            : category.ToLowerInvariant();
 
         private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 

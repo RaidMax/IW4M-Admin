@@ -53,9 +53,7 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
     {
         (_logger, _configuration, _networks, _appConfig, _servers, _timeProvider) = (logger, configuration, networks, appConfig, servers, timeProvider);
         servers.HasSameAddress += (manager, network, server, address) => _networks.Warn(manager,
-            Text.Loc("PLUGINS_PLULOCITY_WARN_SAME_ADDRESS", "{{server}} of the network {{network}} is not monitored, because " +
-                "another network already has a server at {{address}}, and players and statistics of both would mix. Give " +
-                "it its outside address in that proxy's network.json").FormatExt(server, network, address));
+            Text.Loc("PLUGINS_PLULOCITY_WARN_SAME_ADDRESS").FormatExt(server, network, address));
     }
 
     /// <summary>Each network by its address, so that it stays the same one when its secret changes</summary>
@@ -128,9 +126,7 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
 
         foreach (var wrong in (_configuration.Networks ?? []).Where(settings => !LinkAddress.TryParse(settings.Link, out _)))
         {
-            _networks.Warn(manager, Text.Loc("PLUGINS_PLULOCITY_WARN_LINK", "The Link of a network in the settings of the " +
-                "Plulocity plugin is missing or cut short, so it is left out. Use the whole line that the proxy's command " +
-                "\"tools\" shows, from plulocity:// on"));
+            _networks.Warn(manager, Text.Loc("PLUGINS_PLULOCITY_WARN_LINK"));
         }
 
         var configured = Configured.ToList();
@@ -338,9 +334,7 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
 
         foreach (var server in network.Servers.Where(server => server.IsUnmanaged))
         {
-            _networks.Warn(manager, Text.Loc("PLUGINS_PLULOCITY_WARN_UNMANAGED", "{{server}} of the network {{network}} runs " +
-                "without its Plulocity agent. People can play there, but IW4MAdmin sees nobody and can kick or ban nobody. " +
-                "After an update of the game, that lasts until there is a new agent").FormatExt(server.Name, network.Name));
+            _networks.Warn(manager, Text.Loc("PLUGINS_PLULOCITY_WARN_UNMANAGED").FormatExt(server.Name, network.Name));
         }
 
         var now = _timeProvider.GetUtcNow();

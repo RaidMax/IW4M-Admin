@@ -47,7 +47,9 @@ public class GroupTests : IDisposable
         Utilities.CurrentLocalization = new SharedLibraryCore.Localization.Layout(new Dictionary<string, string>
         {
             ["WEBFRONT_PLULOCITY_SERVERS"] = "{{count}} servers",
-            ["PLUGINS_PLULOCITY_WARN_UNMONITORED"] = "{{network}} lacks {{servers}}"
+            ["PLUGINS_PLULOCITY_WARN_UNMONITORED"] = "{{network}} lacks {{servers}}",
+            ["PLUGINS_PLULOCITY_WARN_UNMANAGED"] = "{{server}} of {{network}} runs without its agent",
+            ["PLUGINS_PLULOCITY_WARN_SAME_ADDRESS"] = "{{server}} of {{network}} has the address {{address}} of another"
         });
         Utilities.DefaultLogger ??= NullLogger.Instance;
         _servers = [Monitored("alpha", 29861), Monitored("bravo", 29862)];
@@ -295,8 +297,8 @@ public class GroupTests : IDisposable
         _proxy.Tell("bravo", state => (state.Online, state.Unmanaged) = (false, true));
         await Update();
         await Update();
-        Assert.Contains(Alerts, alert => alert.Message.Contains("plulocity://") && alert.MinimumPermission == Data.Models.Client.EFClient.Permission.Owner);
-        Assert.Contains(Alerts, alert => alert.Message.Contains("without its Plulocity agent"));
+        Assert.Contains(Alerts, alert => alert.Message == "PLUGINS_PLULOCITY_WARN_LINK" && alert.MinimumPermission == Data.Models.Client.EFClient.Permission.Owner);
+        Assert.Contains(Alerts, alert => alert.Message.Contains("runs without its agent"));
         Assert.Equal(2, Alerts.Count);
     }
 

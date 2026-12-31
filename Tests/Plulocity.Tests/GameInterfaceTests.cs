@@ -109,7 +109,7 @@ public class GameInterfaceTests
         var commands = (await CommandsAsync()).Where(command => command.RequiresTarget).ToList();
         string[] needName = ["kill", "slap", "alert", "lockcontrols", "gotoplayer", "playertome", "spectate"];
         Assert.Equal(needName.Order(), commands.Where(command => !command.TargetsSelfByDefault).Select(command => command.Name).Order());
-        Assert.All(commands, command => Assert.Equal(("player", needName.Contains(command.Name)), (command.Arguments[0].Name, command.Arguments[0].Required)));
+        Assert.All(commands, command => Assert.Equal(("COMMANDS_ARGS_PLAYER", needName.Contains(command.Name)), (command.Arguments[0].Name, command.Arguments[0].Required)));
         Assert.Equal((0, 1), (commands.Single(command => command.Name == "noclip").RequiredArgumentCount, commands.Single(command => command.Name == "points").RequiredArgumentCount));
     }
 
@@ -169,8 +169,8 @@ public class GameInterfaceTests
     }
 
     [Theory]
-    [InlineData(false, "are too old and need to be updated")]
-    [InlineData(null, "have not answered yet")]
+    [InlineData(false, "PLUGINS_GAMEINTERFACE_OUTDATED")]
+    [InlineData(null, "PLUGINS_GAMEINTERFACE_NOT_READY")]
     public async Task Nothing_is_sent_to_scripts_that_are_too_old_or_not_there_yet_but_the_player_hears_of_it(bool? isUpToDate, string told)
     {
         foreach (var text in new[] { "!noclip", "!kill 7", "!heal" })
@@ -243,13 +243,6 @@ public class GameInterfaceTests
     {
         string[] answering = ["Shared/_integration_shared.gsc", "IW1/_integration_iw1.gsc", "IW2/_integration_iw2.gsc", "T7/_integration_t7.gsc"];
         Assert.All(answering, script => Assert.Contains("data[\"version\"] = ", File.ReadAllText(Path.Combine(Scripts, script))));
-    }
-
-    [Fact]
-    public async Task Texts_are_english_until_there_is_a_translation()
-    {
-        var kill = (await CommandsAsync()).Single(command => command.Name == "kill");
-        Assert.Equal(("kill a player", "player"), (kill.Description, kill.Arguments[0].Name));
     }
 
     [Fact]

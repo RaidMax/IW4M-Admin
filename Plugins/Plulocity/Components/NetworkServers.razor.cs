@@ -16,7 +16,7 @@ public partial class NetworkServers
 
     private static string? Status(GameNetworkServer server) => server switch
     {
-        { IsUnmanaged: true } => Text.Loc("WEBFRONT_PLULOCITY_UNMANAGED", "no agent"),
+        { IsUnmanaged: true } => Text.Loc("WEBFRONT_PLULOCITY_UNMANAGED"),
         { IsOnline: false } => Text.Loc("WEBFRONT_PLULOCITY_OFFLINE"),
         { IsOpen: false } => Text.Loc("WEBFRONT_PLULOCITY_CLOSED"),
         _ => null

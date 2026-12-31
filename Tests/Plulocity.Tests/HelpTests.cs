@@ -15,7 +15,17 @@ public class HelpTests(ITestOutputHelper output)
 {
     private class Texts : ITranslationLookup
     {
-        public string this[string key] => key;
+        private const string Category = "COMMANDS_HELP_CATEGORY_";
+
+        public string this[string key] => key switch
+        {
+            "COMMANDS_HELP_CATEGORIES" => "Commands by category:",
+            "COMMANDS_HELP_CATEGORIES_HINT" => "Type (Color::Yellow){{prefix}}{{help}} <category>(Color::White) for its commands, or (Color::Yellow){{prefix}}{{help}} <command>(Color::White) for how to use one",
+            "COMMANDS_HELP_NEXT_PAGE" => "more with (Color::Yellow){{command}}(Color::White)",
+            "COMMANDS_HELP_SIMILAR" => "Did you mean:",
+            _ when key.StartsWith(Category) => key[Category.Length..].ToLowerInvariant(),
+            _ => key
+        };
     }
 
     private class Some : Command
@@ -74,6 +84,18 @@ public class HelpTests(ITestOutputHelper output)
         Assert.Equal("(Color::Yellow)fun(Color::White)", Help("fun")[0]);
         Assert.StartsWith("(Color::Yellow)!fun(Color::White) (!fn): tells a joke", Help("!fun")[0]);
         Assert.StartsWith("(Color::Yellow)!players", Help("players")[0]); // no command here is in that category
+    }
+
+    [Fact]
+    public void A_category_of_a_plugin_is_shown_by_its_own_name()
+    {
+        var lines = new HelpCommand(new CommandConfiguration(), new Keys()).GetHelp("", [new Some("bet", "b", "Casino"), new Some("kick", "k", CommandCategories.Punish)]);
+        Assert.Equal("COMMANDS_HELP_CATEGORIES COMMANDS_HELP_CATEGORY_PUNISH, casino", lines[0]);
+    }
+
+    private class Keys : ITranslationLookup
+    {
+        public string this[string key] => key;
     }
 
     [Fact]

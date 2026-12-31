@@ -7,15 +7,8 @@ using System.Reflection;
 namespace SharedLibraryCore.Helpers;
 
 /// <summary>
-/// Resolves the on-disk data directory for a plugin from a type it defines. Identity comes from
-/// <c>typeof(T).Assembly.GetName().Name</c> — the host's canonical plugin identifier — so it works
-/// uniformly across every plugin format: compiled <c>.dll</c>, in-memory compiled <c>.cs</c> scripts
-/// (assembly named after the file), and <c>.zip</c> bundles (the bundle's compiled assembly).
-///
-/// Routing is by elimination: a type defined in a host/framework assembly keeps the legacy flat
-/// <c>Configuration/</c> behavior; everything else is a plugin and routes to <c>Plugins/&lt;key&gt;/</c>.
-/// This avoids depending on membership in any discovery set (script assemblies are not enumerated
-/// there).
+/// Finds the data directory of a plugin by the assembly of one of its types, which works for .dll, .cs and .zip
+/// plugins. Types of IW4MAdmin itself stay in <c>Configuration/</c>
 /// </summary>
 public static class PluginDirectoryResolver
 {

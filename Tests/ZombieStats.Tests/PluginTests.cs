@@ -26,6 +26,7 @@ public sealed class PluginTests : IDisposable
     private readonly ZombiePlugin _plugin;
     private readonly IZombieStatsEnhancer _enhancer = DispatchProxy.Create<IZombieStatsEnhancer, EnhancerSpy>();
     private readonly IManager _manager = DispatchProxy.Create<IManager, ManagerSpy>();
+    private readonly ICustomStatsRegistration _customStats = new IW4MAdmin.Application.Misc.CustomStatsRegistration();
     private readonly IW4MAdmin.IW4MServer _server = Check.Server(new EFServer { ServerId = 1, Port = 28960 }, gametype: "zclassic");
     private EnhancerSpy Enhancer => (EnhancerSpy)(object)_enhancer;
     private ManagerSpy Manager => (ManagerSpy)(object)_manager;
@@ -39,7 +40,7 @@ public sealed class PluginTests : IDisposable
         typeof(Server).GetProperty("EventParser")!.SetValue(_server, parser);
         typeof(Server).GetProperty("Manager")!.SetValue(_server, _manager);
         _plugin = new ZombiePlugin(NullLogger<ZombiePlugin>.Instance,
-            new ZombieEventParser(NullLogger<ZombieEventParser>.Instance), null!, _services);
+            new ZombieEventParser(NullLogger<ZombieEventParser>.Instance), null!, _services, _customStats);
     }
 
     private Task Handle(string method, object gameEvent, CancellationToken token = default) => (Task)typeof(ZombiePlugin)
@@ -241,8 +242,8 @@ public sealed class PluginTests : IDisposable
     {
         await Handle("OnLoad", _manager);
         Assert.Equal("Initialize", Assert.Single(Enhancer.Calls).Name);
-        var metrics = Assert.Single(Manager.Metrics);
-        var transform = Assert.Single(Manager.Transformers);
+        var metrics = Assert.Single(_customStats.Metrics);
+        var transform = Assert.Single(_customStats.TopStatsTransformers);
         await metrics([], 1, "zombies", true);
         await transform([], 1, "zombies");
         Assert.Equal(new[] { "Initialize", "GetTopStatsMetrics", "TransformTopStats" }, Enhancer.Calls.Select(c => c.Name));
@@ -253,7 +254,7 @@ public sealed class PluginTests : IDisposable
     {
         using var services = new ServiceCollection().BuildServiceProvider();
         var free = new ZombiePlugin(NullLogger<ZombiePlugin>.Instance,
-            new ZombieEventParser(NullLogger<ZombieEventParser>.Instance), null!, services);
+            new ZombieEventParser(NullLogger<ZombieEventParser>.Instance), null!, services, _customStats);
         try
         {
             Task Call(string method, object data) => (Task)typeof(ZombiePlugin)
@@ -263,8 +264,8 @@ public sealed class PluginTests : IDisposable
             var skill = client.GetAdditionalProperty<Func<Data.Models.Client.EFClient, EFClientStatistics, double>>("SkillFunction");
             Assert.Equal(7.5, skill(client, new EFClientStatistics { Skill = 7.5 }));
             await Call("OnLoad", _manager);
-            Assert.Empty(Manager.Transformers);
-            var metrics = Assert.Single(Manager.Metrics);
+            Assert.Empty(_customStats.TopStatsTransformers);
+            var metrics = Assert.Single(_customStats.Metrics);
             await metrics([], 1, "zombies", false);
             await metrics(new Dictionary<int, List<Data.Models.EFMeta>> { [1] = [] }, null, "zombies", false);
             await metrics(new Dictionary<int, List<Data.Models.EFMeta>> { [1] = [] }, 1, "zombies", true);
@@ -323,13 +324,9 @@ public class EnhancerSpy : DispatchProxy
 public class ManagerSpy : DispatchProxy
 {
     public List<GameEvent> Queued { get; } = [];
-    public List<Func<Dictionary<int, List<Data.Models.EFMeta>>, long?, string, bool, Task>> Metrics { get; } = [];
-    public List<Func<IList<ITopStatsMutable>, long?, string, Task>> Transformers { get; } = [];
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         if (method!.Name == "QueueEvent") Queued.Add((GameEvent)args![0]!);
-        if (method.Name == "get_CustomStatsMetrics") return Metrics;
-        if (method.Name == "get_CustomTopStatsTransformers") return Transformers;
         return null;
     }
 }

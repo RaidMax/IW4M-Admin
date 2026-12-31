@@ -361,7 +361,7 @@ window.loadingBar = {
             if (href &&
                 !href.startsWith('http') &&
                 !href.startsWith('#') &&
-                !href.startsWith('javascript:') &&
+                link.origin === window.location.origin &&
                 !link.hasAttribute('download') &&
                 !link.hasAttribute('target') &&
                 !link.hasAttribute('data-no-loading-bar') &&

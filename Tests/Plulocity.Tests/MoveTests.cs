@@ -543,7 +543,7 @@ public class MoveTests : IAsyncLifetime
     {
         var servers = DispatchProxy.Create<ILookupCache<EFServer>, Servers>();
         var settings = new StatsConfiguration { EnableAdvancedMetrics = false };
-        var stats = new StatManager(NullLogger<StatManager>.Instance, _contexts, settings, null!, servers);
+        var stats = new StatManager(NullLogger<StatManager>.Instance, _contexts, settings, null!, servers, null!);
         _ = new IW4MAdmin.Plugins.Stats.Plugin(NullLogger<IW4MAdmin.Plugins.Stats.Plugin>.Instance, _contexts, null!, null!, null!, [], null!, null!, settings, stats);
         await stats.EnsureServerAdded(_alpha, default);
         await stats.EnsureServerAdded(_bravo, default);

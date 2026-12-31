@@ -53,10 +53,10 @@ namespace IW4MAdmin.Application.RConParsers
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConPing, 3);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConNetworkId, 4);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConName, 5);
-            Configuration.Status.AddMapping(ParserRegex.GroupType.RConLastMsg, 6);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConIpAddress, 7);
-            Configuration.Status.AddMapping(ParserRegex.GroupType.RConQPort, 8);
-            Configuration.Status.AddMapping(ParserRegex.GroupType.RConRate, 9);
+            Configuration.Status.MetadataMapping["LastMsg"] = 6;
+            Configuration.Status.MetadataMapping["QPort"] = 8;
+            Configuration.Status.MetadataMapping["Rate"] = 9;
 
             Configuration.Dvar.Pattern = "^\"(.+)\" is: \"(.+)?\" default: \"(.+)?\"\n?(?:latched: \"(.+)?\"\n?)? *(.+)?$";
             Configuration.Dvar.AddMapping(ParserRegex.GroupType.RConDvarName, 1);
@@ -197,15 +197,12 @@ namespace IW4MAdmin.Application.RConParsers
                 return null;
             }
 
-            // name-based titles ({1} in the format) can't be queried without a name
             if (Configuration.DumpuserCommandFormat.Contains("{1}") && string.IsNullOrWhiteSpace(clientName))
             {
                 return null;
             }
 
-            // The name is spliced into a console command unquoted. A name carrying a command
-            // separator or quote could append a second command on engines that tokenise them,
-            // so such names are not queried by name.
+            // could run another command
             if (Configuration.DumpuserCommandFormat.Contains("{1}") && clientName.IndexOfAny([';', '"', '\n', '\r']) >= 0)
             {
                 return null;
@@ -222,10 +219,7 @@ namespace IW4MAdmin.Application.RConParsers
                 return null;
             }
 
-            // expected shape (quake-derived "dumpuser"):
-            //   userinfo
-            //   --------
-            //   <key> <value>
+            // "userinfo", a line of dashes, then a key and its value on each line
             var pairs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var responseLine in response.SelectMany(line => line.Split('\n')))
             {
@@ -411,11 +405,13 @@ namespace IW4MAdmin.Application.RConParsers
 
                     client.SetAdditionalProperty("BotGuid", networkIdString);
 
-                    // surface the remaining status columns (transmitted client settings/state) so plugins can
-                    // consume them without re-parsing the raw response; not every title reports every column
-                    SetNumericStatusProperty(client, match.Values, ParserRegex.GroupType.RConLastMsg, "LastMsg");
-                    SetNumericStatusProperty(client, match.Values, ParserRegex.GroupType.RConQPort, "QPort");
-                    SetNumericStatusProperty(client, match.Values, ParserRegex.GroupType.RConRate, "Rate");
+                    foreach (var (key, index) in Configuration.Status.MetadataMapping)
+                    {
+                        if (match.Values.ElementAtOrDefault(index) is { Length: > 0 } value)
+                        {
+                            client.SetAdditionalProperty(key, int.TryParse(value, out var number) ? number : value);
+                        }
+                    }
 
                     if (Configuration.Status.GroupMapping.ContainsKey(ParserRegex.GroupType.AdditionalGroup))
                     {
@@ -463,18 +459,6 @@ namespace IW4MAdmin.Application.RConParsers
             if (_unreadablePlayers.Count < 100 && _unreadablePlayers.TryAdd(columns.ElementAtOrDefault(3) ?? statusLine, 0))
             {
                 _logger.LogWarning("Could not read a player from the status reply: {StatusLine}", statusLine);
-            }
-        }
-
-        private void SetNumericStatusProperty(EFClient client, string[] matchValues, ParserRegex.GroupType groupType,
-            string propertyName)
-        {
-            if (Configuration.Status.GroupMapping.TryGetValue(groupType, out var index)
-                && index > 0
-                && matchValues.Length > index
-                && int.TryParse(matchValues[index], out var value))
-            {
-                client.SetAdditionalProperty(propertyName, value);
             }
         }
 

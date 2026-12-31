@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using IW4MAdmin.Application.Migration;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
 using SharedLibraryCore.Helpers;
@@ -68,7 +69,11 @@ public class BaseConfigurationHandlerV2<TConfigurationType> : IConfigurationHand
 
         Filename = ResolveConfigurationPath(configurationName);
         WarnIfTypeNotOwnedByPlugin();
-        MigrateLegacyConfiguration(configurationName, Filename);
+
+        if (!PluginDirectoryResolver.IsHostAssembly(typeof(TConfigurationType).Assembly))
+        {
+            ConfigurationMigration.MovePluginConfiguration(configurationName, Filename, _logger);
+        }
 
         TConfigurationType readConfiguration = null;
 
@@ -265,49 +270,5 @@ public class BaseConfigurationHandlerV2<TConfigurationType> : IConfigurationHand
             "It will use the data folder Plugins/{Key}/, shared by any plugin that references this assembly. " +
             "Define configuration types inside your own plugin to keep its data folder isolated.",
             typeof(TConfigurationType).Name, assembly.GetName().Name, PluginDirectoryResolver.ResolveKey(assembly));
-    }
-
-    /// <summary>
-    /// One-time relocation of a plugin configuration from the legacy shared <c>Configuration/</c> folder
-    /// into the plugin's own folder. Runs only for plugin configs, only when the target is absent and the
-    /// legacy file is present — so it is idempotent and cannot double-apply across restarts.
-    ///
-    /// This lives on the handler rather than in <c>ConfigurationMigration</c> deliberately: the migration
-    /// needs the <typeparamref name="TConfigurationType"/> → plugin-folder mapping to know which plugin a
-    /// flat <c>Configuration/*.json</c> belongs to, and that type context only exists here at
-    /// config-resolution time. The startup <c>ConfigurationMigration</c> sweep has no such per-type context.
-    /// </summary>
-    private void MigrateLegacyConfiguration(string configurationName, string targetPath)
-    {
-        if (PluginDirectoryResolver.IsHostAssembly(typeof(TConfigurationType).Assembly))
-        {
-            return; // host configs already live in Configuration/
-        }
-
-        if (File.Exists(targetPath))
-        {
-            return; // already in the plugin folder (or already migrated)
-        }
-
-        var flatName = configurationName.Replace("\\", string.Empty).Replace("/", string.Empty);
-        var legacyPath = Path.Join(Utilities.OperatingDirectory, "Configuration", $"{flatName}.json");
-
-        if (!File.Exists(legacyPath))
-        {
-            return;
-        }
-
-        try
-        {
-            File.Move(legacyPath, targetPath);
-            _logger.LogInformation(
-                "Migrated plugin configuration {Name} from {OldPath} to {NewPath}", flatName, legacyPath,
-                targetPath);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not migrate legacy configuration {Name} to {NewPath}", flatName,
-                targetPath);
-        }
     }
 }

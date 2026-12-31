@@ -113,8 +113,8 @@ namespace IW4MAdmin.Application
             // from "docker stop" or a closed console. Since .NET 10 they end the process without ProcessExit
             using var onTerminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnTerminate);
             using var onHangup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, OnTerminate);
-            AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
-            TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+            AppDomain.CurrentDomain.UnhandledException += GlobalExceptionHandler.OnUnhandledException;
+            TaskScheduler.UnobservedTaskException += GlobalExceptionHandler.OnUnobservedTaskException;
 
             Console.WriteLine("=====================================================");
             Console.WriteLine(" IW4MAdmin");
@@ -194,132 +194,6 @@ namespace IW4MAdmin.Application
         }
 
         /// <summary>
-        /// Last-resort handler for an exception that escaped to a background/thread-pool thread —
-        /// typically a plugin <c>async void</c> handler or an unguarded fire-and-forget. The runtime
-        /// terminates the process after this returns (<see cref="UnhandledExceptionEventArgs.IsTerminating"/>
-        /// is set and there is no API to mark it handled), so we cannot recover. We can, however,
-        /// persist it to the IW4MAdmin log instead of losing it to stdout/stderr — which is gone the
-        /// moment a container is recreated. The Serilog file sink writes synchronously, so the entry
-        /// reaches disk before teardown.
-        /// </summary>
-        private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
-        {
-            var exception = e.ExceptionObject as Exception;
-            Utilities.DefaultLogger?.LogCritical(exception,
-                "Unhandled exception escaped to the runtime (terminating: {IsTerminating}). This is almost " +
-                "always a plugin throwing on a background thread, which IW4MAdmin cannot catch or recover from",
-                e.IsTerminating);
-
-            // belt-and-braces: the process is dying; make sure it also lands on stderr in case the
-            // logger was not yet initialised (very early startup)
-            Console.Error.WriteLine($"[FATAL] Unhandled exception: {exception}");
-        }
-
-        // Rollup state for the benign Blazor circuit-teardown race (#62718): per-event detail is logged
-        // at Debug, and a periodic Information summary preserves a spike signal without per-event noise.
-        private static int _blazorTeardownFaultCount;
-        private static DateTime _lastTeardownSummaryUtc = DateTime.UtcNow;
-        private static readonly object TeardownSummaryLock = new();
-        private static readonly TimeSpan TeardownSummaryInterval = TimeSpan.FromMinutes(5);
-
-        /// <summary>
-        /// True when an unobserved task fault is the known-benign Blazor Server circuit-teardown race
-        /// (dotnet/aspnetcore#62718): a circuit aborted mid-render (tab refresh/close) so a disposed-scope
-        /// property injection or a null render-tree frame throws. Framework-caught, no functional impact.
-        /// Identified by every inner being ObjectDisposed/NullReference thrown by framework code (the two
-        /// known shapes: DI scope disposed during component property injection, and a null frame in
-        /// RenderTreeDiffBuilder) on a Blazor renderer stack. A fault thrown by plugin or host component
-        /// code also runs on the renderer's stack, so the throwing frame must itself be framework-owned.
-        /// </summary>
-        private static bool IsBlazorRenderTeardownNoise(AggregateException aggregate)
-        {
-            var inners = aggregate.Flatten().InnerExceptions;
-            return inners.Count > 0 && inners.All(ex =>
-                ex is ObjectDisposedException or NullReferenceException &&
-                (ex.StackTrace?.Contains("Microsoft.AspNetCore.Components", StringComparison.Ordinal) ?? false) &&
-                IsThrownByFrameworkCode(ex.StackTrace));
-        }
-
-        /// <summary>
-        /// True when the first stack frame outside the BCL (System.*, e.g. ObjectDisposedException.ThrowIf)
-        /// belongs to Microsoft.* framework code rather than plugin or host code.
-        /// </summary>
-        private static bool IsThrownByFrameworkCode(string stackTrace)
-        {
-            foreach (var line in stackTrace.Split('\n'))
-            {
-                var frame = line.Trim();
-
-                if (!frame.StartsWith("at ", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                frame = frame[3..];
-
-                if (frame.StartsWith("System.", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                return frame.StartsWith("Microsoft.", StringComparison.Ordinal);
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Handler for a faulted <see cref="Task"/> that was never awaited/observed. Since .NET Core
-        /// these no longer terminate the process, so without this they vanish silently — usually a
-        /// plugin fire-and-forget bug. We log it and mark it observed so the behaviour stays explicit.
-        /// The benign Blazor circuit-teardown race (#62718) is split off to Warning so it does not
-        /// masquerade as an error among genuine plugin faults.
-        /// </summary>
-        private static void OnUnobservedTaskException(object sender, UnobservedTaskExceptionEventArgs e)
-        {
-            if (IsBlazorRenderTeardownNoise(e.Exception))
-            {
-                e.SetObserved();
-
-                // Per-event detail stays at Debug (silent in normal logs, full stack when Debug is on).
-                Utilities.DefaultLogger?.LogDebug(e.Exception,
-                    "Blazor circuit-teardown task fault (benign framework race #62718); marked observed");
-
-                // Periodic Information rollup so a sudden spike (a real regression thrashing circuits)
-                // is still visible without per-event noise. Flushed by the next fault past the window.
-                var count = 0;
-                var emit = false;
-                var window = TimeSpan.Zero;
-                lock (TeardownSummaryLock)
-                {
-                    _blazorTeardownFaultCount++;
-                    var now = DateTime.UtcNow;
-                    if (now - _lastTeardownSummaryUtc >= TeardownSummaryInterval)
-                    {
-                        count = _blazorTeardownFaultCount;
-                        window = now - _lastTeardownSummaryUtc;
-                        _blazorTeardownFaultCount = 0;
-                        _lastTeardownSummaryUtc = now;
-                        emit = true;
-                    }
-                }
-
-                if (emit)
-                {
-                    Utilities.DefaultLogger?.LogInformation(
-                        "Caught {Count} benign Blazor circuit-teardown faults (#62718) in the last {Minutes:F0}m; all marked observed",
-                        count, window.TotalMinutes);
-                }
-
-                return;
-            }
-
-            Utilities.DefaultLogger?.LogError(e.Exception,
-                "Unobserved task exception (likely a plugin fire-and-forget that faulted); marking observed");
-            e.SetObserved();
-        }
-
-        /// <summary>
         /// task that initializes application and starts the application monitoring and runtime tasks
         /// </summary>
         /// <returns></returns>
@@ -342,6 +216,7 @@ namespace IW4MAdmin.Application
                 ConfigurationMigration.RemoveObsoletePlugins20210322();
                 ConfigurationMigration.MigrateJsToCsPlugins();
                 ConfigurationMigration.MigrateDllToBundlePlugins();
+                ConfigurationMigration.ImportVpnDetectionSettings(logger);
 
                 logger.LogDebug("Configuring services...");
 
@@ -799,6 +674,7 @@ namespace IW4MAdmin.Application
                 .AddSingleton<IGameLogReaderFactory, GameLogReaderFactory>()
                 .AddSingleton<IScriptCommandFactory, ScriptCommandFactory>()
                 .AddSingleton<IAuditInformationRepository, AuditInformationRepository>()
+                .AddSingleton<IMapRepository, MapRepository>()
                 .AddSingleton<IEntityService<EFClient>, ClientService>()
 #pragma warning disable CS0618
                 .AddSingleton<IMetaService, MetaService>()
@@ -854,6 +730,7 @@ namespace IW4MAdmin.Application
                 .AddTransient<IScriptPluginTimerHelper, ScriptPluginTimerHelper>()
 #pragma warning restore CS0618
                 .AddSingleton<IInteractionRegistration, InteractionRegistration>()
+                .AddSingleton<ICustomStatsRegistration, CustomStatsRegistration>()
                 .AddSingleton<IRemoteCommandService, RemoteCommandService>()
                 .AddSingleton(TimeProvider.System)
                 .AddSingleton<IServerNetworks, ServerNetworks>()

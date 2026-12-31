@@ -35,7 +35,8 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
         IDatabaseContextFactory contextFactory,
         StatsConfiguration statsConfig,
         IServerDistributionCalculator serverDistributionCalculator,
-        ILookupCache<EFServer> serverCache)
+        ILookupCache<EFServer> serverCache,
+        ICustomStatsRegistration customStats)
     {
         private const int MAX_CACHED_HITS = 100;
         private readonly ConcurrentDictionary<long, ServerStats> _servers = new();
@@ -45,10 +46,12 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
         public static string ESTIMATED_SCORE = "EstimatedScore";
         private readonly SemaphoreSlim _addPlayerWaiter = new(1, 1);
         private readonly ConcurrentDictionary<string, int> _performanceBucketIdCache = new();
+        private readonly SemaphoreSlim _addBucketWaiter = new(1, 1);
 
         ~StatManager()
         {
             _addPlayerWaiter.Dispose();
+            _addBucketWaiter.Dispose();
         }
 
         public Expression<Func<EFRating, bool>> GetRankingFunc(long? serverId = null)
@@ -184,14 +187,8 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
 
             await using var context = contextFactory.CreateContext(false);
 
-            // The page-fill loop: ranking history `RankedClientsCountAsync` may report N
-            // rows but the per-client stats join below filters on TimePlayed/Kills/Deaths
-            // — so a slice of `count` ranking rows can yield far fewer top-stats rows.
-            // Without chunk-fill, the leaderboard returns short pages and infinite-scroll
-            // stalls. We over-fetch ranking rows in chunks and validate against the stats
-            // filter until we have `count` qualifying clients (or exhaust the source).
-            // The caller advances its offset by the *ranking-history rows consumed*
-            // returned in the tuple, so successive pages don't re-walk rejected rows.
+            // some of the ranked clients are filtered out below, so keep reading until the page is full. The caller
+            // continues after the rankings that were read, not after the players that were returned
             var rankedClients = context.Set<EFClientRankingHistory>()
                 .Where(GetNewRankingFunc(bucketConfig.RankingExpiration, bucketConfig.ClientMinPlayTime, serverId: serverId,
                     bucketConfig.Code));
@@ -269,20 +266,7 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                     }
                 }
 
-                // Advance `consumed` by what we actually walked, NOT by the whole
-                // chunk. If we filled the page mid-chunk, items past `lastWalkedToIdx`
-                // were never inspected — they belong to the next page. Eating the
-                // whole chunk here drops `chunk.Count - (lastWalkedToIdx + 1)` rows
-                // from the leaderboard (caller advances offset by `consumed`, and
-                // anything counted here is permanently skipped). Symptom was
-                // infinite-scroll terminating ~25 short of TotalRankedClients on
-                // every bucket: page 1 ate positions 0-49 to return 25 visible,
-                // page 2 ate 50-99 to return 25 more, but positions 25-49 and 75-99
-                // never made it onscreen because consumed jumped past them.
-                //
-                // If we walked the whole chunk without filling (low validity ratio
-                // OR end-of-source short chunk), every position WAS inspected, so
-                // advance by chunk.Count.
+                // rankings after the one that filled the page were not looked at and belong to the next page
                 consumed += filledMidChunk ? lastWalkedToIdx + 1 : chunk.Count;
 
                 // Source exhausted: chunk smaller than requested means no more rows
@@ -395,9 +379,9 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
             // premium override of Kills/Deaths/KDR (e.g. zombies bucket sourcing
             // from EFZombieClientStatAggregates instead of bridged EFClientStatistics)
             // flows into the displayed metric values without us having to re-sync.
-            // Single source of truth: the typed DTO fields. CustomStatsMetrics still
+            // Single source of truth: the typed DTO fields. Custom metrics still
             // runs after the metric loop and can append additional rows.
-            foreach (var transformer in Plugin.ServerManager.CustomTopStatsTransformers)
+            foreach (var transformer in customStats.TopStatsTransformers)
             {
                 await transformer(finished.Cast<ITopStatsMutable>().ToList(), serverId, bucketConfig.Code);
             }
@@ -438,7 +422,7 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                 });
             }
 
-            foreach (var customMetricFunc in Plugin.ServerManager.CustomStatsMetrics)
+            foreach (var customMetricFunc in customStats.Metrics)
             {
                 await customMetricFunc(finished.ToDictionary(kvp => kvp.ClientId, kvp => kvp.Metrics), serverId,
                     bucketConfig.Code, true);
@@ -455,14 +439,7 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
         public async Task<PerformanceBucketConfiguration> GetBucketConfig(long? serverId = null,
             string performanceBucketCode = null)
         {
-            // Returned Code is ALWAYS the canonical normalised form (lower-cased,
-            // null/empty collapsed to "default"). Downstream consumers use Code
-            // as a cache key, DB filter value, and FK lookup token — letting an
-            // un-normalised Code escape historically caused cache mismatches
-            // (e.g. PerformanceBucketCode = "Zombies" in IW4MAdminSettings vs
-            // "zombies" in the DB; null vs "" vs "default" all meaning the same
-            // logical pool). Centralising normalisation here means callers can
-            // treat Code as the truth.
+            // the code is always normalized, as it is used as a cache key and compared in the database
             PerformanceBucketConfiguration BuildConfig(string sourceCode)
             {
                 var configured = !string.IsNullOrEmpty(sourceCode)
@@ -650,6 +627,8 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                 {
                     IsTeamBased = gameServer.Gametype != "dm"
                 });
+
+                await SetPerformanceBucket(cachedServer, (gameServer as Server)?.PerformanceCode, token);
             }
 
             catch (Exception ex)
@@ -657,6 +636,49 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                 _log.LogError(ex, "{Message}",
                     Utilities.CurrentLocalization.LocalizationIndex["PLUGIN_STATS_ERROR_ADD"]);
             }
+        }
+
+        /// <summary>
+        /// Puts a server into the performance bucket of its configuration, which is added if it is new
+        /// </summary>
+        private async Task SetPerformanceBucket(EFServer server, string bucketCode, CancellationToken token)
+        {
+            if (string.IsNullOrEmpty(bucketCode))
+            {
+                return;
+            }
+
+            await using var context = contextFactory.CreateContext(enableTracking: false);
+            int? bucketId;
+
+            // servers start in parallel and often share a bucket
+            await _addBucketWaiter.WaitAsync(token);
+            try
+            {
+                bucketId = await GetOrCachePerformanceBucketId(context, bucketCode);
+
+                if (bucketId is null)
+                {
+                    var bucket = new EFPerformanceBucket { Code = bucketCode };
+                    context.PerformanceBuckets.Add(bucket);
+                    await context.SaveChangesAsync(token);
+                    bucketId = bucket.PerformanceBucketId;
+                }
+            }
+            finally
+            {
+                _addBucketWaiter.Release();
+            }
+
+            if (server.PerformanceBucketId == bucketId)
+            {
+                return;
+            }
+
+            server.PerformanceBucketId = bucketId;
+            context.Servers.Attach(server);
+            context.Entry(server).Property(property => property.PerformanceBucketId).IsModified = true;
+            await context.SaveChangesAsync(token);
         }
 
         /// <summary>
@@ -746,18 +768,7 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                     await ctx.SaveChangesAsync();
                 }
 
-                // EloRating reconciliation. If an EloRatingFunction is attached
-                // for this client (e.g. zombie servers, where ZombieStats binds a
-                // function returning a fixed baseline because zombie kills are
-                // not PvP), the stored EloRating must equal the function's
-                // output — that's the invariant ApplyKill's per-kill override
-                // (line 1768 area) maintains during play. Sync on AddPlayer so
-                // the invariant also holds at session start, before the first
-                // kill. Without this, a stale stored EloRating from an earlier
-                // session (e.g. seeded from a high Skill via the legacy fallback
-                // below) propagates into clientStats.Performance and into the
-                // per-server snapshot writer's PerformanceMetric. No threshold
-                // check — the function is the source of truth whenever attached.
+                // the rating function decides if there is one (zombie servers), also before the first kill
                 var eloRatingFunc =
                     pl.GetAdditionalProperty<Func<EFClient, EFClientStatistics, double>>("EloRatingFunction");
                 if (eloRatingFunc is not null)
@@ -1512,14 +1523,7 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
 
             await using var context = contextFactory.CreateContext();
             var oldestStateDate = DateTime.UtcNow - bucketConfig.RankingExpiration;
-            // Match the rest of the bucket-tolerance story: a server with no
-            // PerformanceBucketId FK (the universal post-update state for
-            // communities upgrading to this version — IW4MAdminSettings rarely
-            // sets PerformanceBucketCode on day one) is implicitly part of the
-            // default bucket. Without the OR-NULL fallback this query returned
-            // zero cross-server rows for default-bucket aggregation, so each
-            // kill rolled up only the current server's stats — leaderboard
-            // ratings reflected one server, not the player's combined skill.
+            // servers without a bucket belong to the default one
             var isDefaultBucket = PerformanceBucketCodes.IsDefault(bucketConfig.Code);
             var performances = await context.Set<EFClientStatistics>()
                 .AsNoTracking()
@@ -1549,23 +1553,8 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
         private async Task UpdateAggregateForServerOrBucket(int clientId, EFClientStatistics clientStats, DatabaseContext context,
             List<EFClientStatistics> performances, PerformanceBucketConfiguration bucketConfig)
         {
-            // Compute the client's bucket-aggregate z-score from raw weighted Performance
-            // against the BUCKET log-normal distribution.
-            //
-            // Why not the previous approach (playtime-weighted average of EFClientStatistics.ZScore)?
-            // The ZScore column on EFClientStatistics is fitted per-server. Z-scores from
-            // different distributions are in different units and don't compose under
-            // averaging — combining them across the bucket's servers conflates unrelated
-            // scales. Concretely, on a low-population server (n=2 players with similar
-            // skill) the fitted sigma collapses toward 0, producing per-row z-scores in
-            // the hundreds. Averaging those into the bucket aggregate then poisoned the
-            // bucket-wide max, which became the rating denominator — every other player's
-            // rating compressed to single-digit percent of the 0-1000 range.
-            //
-            // The corrected model: take the playtime-weighted Performance composite
-            // (already a meaningful per-client scalar), transform once through the
-            // bucket-fitted log-normal. One distribution, one transform, every aggregate
-            // z-score directly comparable to every other within the bucket.
+            // performance is averaged over the servers first and then scored against the distribution of the bucket.
+            // the z-scores of single servers are on different scales, so they can't be averaged
             var totalPlaytime = performances.Sum(p => p.TimePlayed);
             if (totalPlaytime <= 0)
             {
@@ -1886,14 +1875,8 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
             }
             else if (stdSkill > 20000)
             {
-                // Phase 1.5 zombie skill-leak: result-shape gate (mode-independent).
-                // MP's natural Skill ceiling on HGM was 12106 (per-bucket query
-                // 2026-05-07); std formula × zombie-shaped KDR produces 50k-900k.
-                // The earlier IsZombieServer() gate hid the leak from itself when
-                // gametype was stale at calc-time, so gate on the output instead.
-                // Write-gate stops the bleed; log captures full context to identify
-                // which precondition fails (CurrentServer null / Gametype stale /
-                // SkillFunction lost / different EFClient instance).
+                // no one gets this much skill by playing multiplayer, so it was worked out from zombie kills. Don't save it,
+                // and log what is needed to find out why
                 var leakServer = client.CurrentServer;
                 var leakFlag = $"ZmLog_Leak_{leakServer?.LegacyDatabaseId ?? 0}";
                 if (!client.GetAdditionalProperty<bool>(leakFlag))

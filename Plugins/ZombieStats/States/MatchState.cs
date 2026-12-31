@@ -7,12 +7,8 @@ namespace IW4MAdmin.Plugins.ZombieStats.States;
 public record MatchState(IGameServer Server, ZombieMatch PersistentMatch)
 {
     /// <summary>
-    /// Per-round client state, keyed by (NetworkId, RoundNumber). Composite key lets
-    /// late-arriving end-of-round (RD) events find their original round entry even
-    /// after StartNextRound has advanced to the next round — eliminates the
-    /// Clear/repopulate race that produced Points=0 and zero-duration rounds.
-    /// Old-round entries remain until <see cref="ZombieClientStateManager.EndMatch"/>;
-    /// memory cost is bounded by rounds × players per match.
+    /// State of clients for each round. Data of a round can arrive after the next one has started, so earlier
+    /// rounds are kept until the match ends
     /// </summary>
     public Dictionary<(long NetworkId, int RoundNumber), RoundState> RoundStates { get; } = new();
     public Dictionary<long, ZombieMatchClientStat> PersistentMatchAggregateStats { get; } = new();
@@ -89,23 +85,14 @@ public record MatchState(IGameServer Server, ZombieMatch PersistentMatch)
     public HashSet<string> EasterEggStepsLogged { get; } = [];
 
     /// <summary>
-    /// Quest ids (per <c>MapEasterEggConfig</c>) that have completed during this
-    /// match, either via the canonical terminal notify or via "all steps logged"
-    /// derivation. Match-level cache to gate canonical re-emits and re-derivations.
-    /// For branching quests, holds the variant id (e.g. "transit_maxis"), not the
-    /// group id — completion is per-variant and the group's "the EE happened in
-    /// this match" signal is whichever variant lands first.
+    /// Quests that were completed in this match, so that each is only recorded once. For quests with branches
+    /// it is the id of the branch
     /// </summary>
     public HashSet<string> EasterEggQuestsCompleted { get; } = [];
 
     /// <summary>
-    /// Hard-lock map: branching-quest group id → variant id of the first variant
-    /// to fire any step in the current match. Subsequent steps from sibling
-    /// variants are rejected at the writer (see ZombieEventProcessor.OnEasterEggStep)
-    /// — Maxis-then-Richtofen mid-match is impossible in the GSC (power state
-    /// gates), so any cross-variant step is treated as bad data and dropped.
-    /// Transient match-only state; not persisted (BuildQuests recovers the
-    /// active variant from step records at read time).
+    /// The first branch of a quest that made progress in this match. Only one is possible in a match, so steps
+    /// of the others are dropped
     /// </summary>
     public Dictionary<string, string> EasterEggLockedVariantByGroup { get; } =
         new(StringComparer.OrdinalIgnoreCase);
@@ -150,13 +137,7 @@ public record MatchState(IGameServer Server, ZombieMatch PersistentMatch)
     public HashSet<int> EmaRoundsRecorded { get; } = [];
 
     /// <summary>
-    /// Special-round type per round number — populated from GSC
-    /// <c>GSE;ZW;round_special;&lt;round&gt;;&lt;type&gt;</c> emissions. Absence = normal round. Drives the
-    /// Round Breakdown UI badge and the !ztimings SPH gate (special rounds replace
-    /// the regular zombies, so SPH says nothing about them). Mid-round
-    /// mini-bosses (panzer/brutus/mechz/ghost/sloth) are deliberately NOT recorded
-    /// here — those add a small fixed enemy count alongside regular zombies; SPH
-    /// stays approximately correct.
+    /// Special rounds by number. A round that isn't in here is a normal one
     /// </summary>
     public Dictionary<int, ZombieSpecialRoundType> RoundSpecialTypes { get; } = new();
 

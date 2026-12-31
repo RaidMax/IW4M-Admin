@@ -166,6 +166,18 @@ public class StatusPresenceTests
         Assert.Equal(warnings, log.Warnings.Count);
     }
 
+    /// <summary>The columns of one game's status must not be read as those of another.</summary>
+    [Fact]
+    public void Another_status_pattern_brings_its_own_metadata()
+    {
+        string[] status = ["num score ping guid   name            lastmsg address               qport rate", "0 500 73 871800 Reader 25000"];
+        var parser = Parser(new WarningLog());
+        parser.Configuration.Status.Pattern = "^([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+) (.+) ([0-9]+)(unused)?$";
+        Assert.Null(Assert.Single(Read(parser, status)).GetAdditionalProperty<int?>("LastMsg"));
+        parser.Configuration.Status.MetadataMapping["Rate"] = 6;
+        Assert.Equal(25000, Assert.Single(Read(parser, status)).GetAdditionalProperty<int>("Rate"));
+    }
+
     [Theory]
     [InlineData(-257, false)]
     [InlineData(-256, true)]

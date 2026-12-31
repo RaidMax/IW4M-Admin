@@ -24,6 +24,7 @@ public class Plugin : IPluginV2
     private readonly ZombieEventParser _zombieEventParser;
     private readonly IDatabaseContextFactory _contextFactory;
     private readonly IZombieStatsEnhancer? _enhancer;
+    private readonly ICustomStatsRegistration _customStats;
     private readonly HashSet<long> _knownZombieServerIds = [];
 
     // Servers currently being processed via the session cache despite the live
@@ -41,11 +42,13 @@ public class Plugin : IPluginV2
     public string Version => Utilities.GetVersionAsString();
 
     public Plugin(ILogger<Plugin> logger, ZombieEventParser zombieEventParser,
-        IDatabaseContextFactory contextFactory, IServiceProvider serviceProvider)
+        IDatabaseContextFactory contextFactory, IServiceProvider serviceProvider,
+        ICustomStatsRegistration customStats)
     {
         _logger = logger;
         _zombieEventParser = zombieEventParser;
         _contextFactory = contextFactory;
+        _customStats = customStats;
         _enhancer = serviceProvider.GetService(typeof(IZombieStatsEnhancer)) as IZombieStatsEnhancer;
 
         IManagementEventSubscriptions.Load += OnLoad;
@@ -67,34 +70,13 @@ public class Plugin : IPluginV2
         serviceCollection.AddSingleton<ZombieEventParser>();
     }
 
-    /// <summary>
-    /// Decides whether zombie processing should run for <paramref name="server"/>,
-    /// tolerating a transient non-zombie gametype reported by the RCon status poll.
-    /// </summary>
-    /// <remarks>
-    /// The live <see cref="Utilities.IsZombieServer(IGameServer)"/> check reads
-    /// <c>server.Gametype</c>, refreshed from the status poll. A single poll returning a
-    /// non-zombie (but non-empty) gametype would otherwise silently sever ALL zombie
-    /// processing for the rest of the match — the round-progression freeze observed
-    /// 2026-06-20, where a T5 Moon match stopped advancing at round 10 while the game ran
-    /// to 25 and nothing was logged. Once a server has been confirmed zombie this session
-    /// (until it loads a multiplayer map) keep processing its events even if a later poll
-    /// disagrees, and warn once with the offending gametype so the cause is visible.
-    /// </remarks>
-    // Last time a premium call outlived the host's handler timeout; throttles that warning.
+    // the warning about a call that takes too long is only given once a minute
     private long _lastEnhancerTimeoutWarnTicks;
 
     /// <summary>
-    /// Awaits a premium call, but stops waiting when the host's handler timeout fires.
+    /// Stops waiting for a call when the handler runs out of time, because a long rebuild would otherwise hold up the
+    /// events of every server. The call itself still finishes. False if it was not waited for
     /// </summary>
-    /// <remarks>
-    /// Premium serialises its state behind one gate, and maintenance such as a rebuild holds that
-    /// gate. The host only frees an event slot when its handler returns, and the timeout token it
-    /// passes in is not seen by that gate, so a handler stuck behind maintenance kept its slot.
-    /// Twenty-five of them stalled event processing on every server. Giving up the wait frees the
-    /// slot; the call itself keeps running and finishes once the gate is free, so nothing is dropped.
-    /// Returns false when the wait was abandoned, so the caller skips its follow-up flush.
-    /// </remarks>
     private async Task<bool> AwaitEnhancer(Task call, string operation, CancellationToken token)
     {
         try
@@ -122,6 +104,10 @@ public class Plugin : IPluginV2
         }
     }
 
+    /// <summary>
+    /// Status can report a wrong gametype once in a while, so a server that ran zombies counts as one until it loads a
+    /// multiplayer map
+    /// </summary>
     private bool ShouldProcessZombieEvent(IGameServer? server)
     {
         if (server is null)
@@ -453,17 +439,17 @@ public class Plugin : IPluginV2
         if (_enhancer is not null)
         {
             await _enhancer.Initialize();
-            manager.CustomStatsMetrics.Add(_enhancer.GetTopStatsMetrics);
+            _customStats.Metrics.Add(_enhancer.GetTopStatsMetrics);
             // Per-player Advanced Stats metric injection retired — the dedicated career
             // page owns those numbers now; the stats page shows the premium plugin's slim
             // summary card (client-advanced-stats slot) instead.
-            manager.CustomTopStatsTransformers.Add(_enhancer.TransformTopStats);
+            _customStats.TopStatsTransformers.Add(_enhancer.TransformTopStats);
             // The /stats/zombies nav page is registered by the ZombieStatsPremium plugin, which now
             // owns the zombie web pages (shipped as a web bundle).
         }
         else
         {
-            manager.CustomStatsMetrics.Add(GetPremiumUpsellMetrics);
+            _customStats.Metrics.Add(GetPremiumUpsellMetrics);
         }
     }
 

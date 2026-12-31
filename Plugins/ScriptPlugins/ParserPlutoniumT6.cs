@@ -55,9 +55,8 @@ public class ParserPlutoniumT6 : IParserDefinition
         rcon.Status.AddMapping(ParserRegex.GroupType.RConNetworkId, 4);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConName, 5);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConIpAddress, 6);
-        rcon.Status.AddMapping(ParserRegex.GroupType.RConQPort, 7);
-        rcon.Status.AddMapping(ParserRegex.GroupType.RConRate, 8);
-        rcon.Status.AddMapping(ParserRegex.GroupType.RConLastMsg, -1); // lastmsg column not captured
+        rcon.Status.MetadataMapping["QPort"] = 7;
+        rcon.Status.MetadataMapping["Rate"] = 8;
 
         // this is mostly default but just an example on how to map
         rcon.ColorCodeMapping.Clear();

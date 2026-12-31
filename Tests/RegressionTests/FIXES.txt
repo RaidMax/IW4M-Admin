@@ -20,9 +20,7 @@ repair/downgrade tests, and all 26 shipped C# scripts compiling both normally an
 from the publish output after the real cleanup script.
 
 Rebuild and deploy the host and the Premium project together: match-start enhancement
-is now asynchronous. Apply the newly generated provider migration through normal startup.
-Timestamp text left by the old SQLite migration is repaired; original timestamps already
-replaced by subsequent writes cannot be reconstructed from those overwritten values.
+is now asynchronous. Migrations are applied through normal startup.
 
 No live game servers or live MySQL/PostgreSQL instances were used. Dependency findings from the later continuation are recorded below.
 See README.txt for repeatable commands and proxy configuration.
@@ -37,8 +35,8 @@ B11: Pin SQLitePCLRaw.bundle_e_sqlite3 3.0.5 instead of EF's obsolete native bun
      aggregate memory-corruption advisory is no longer present in the dependency
      graph. Maintainer upgrade guidance: https://github.com/ericsink/SQLitePCL.raw/blob/master/v3.md
      Advisory: https://github.com/advisories/GHSA-2m69-gcr7-jv3q
-B12: Correct the 2021 snapshot ServerId index typo for fresh installs. The new
-     SQLite scoring migration also repairs the constant-expression index on
+B12: Correct the 2021 snapshot ServerId index typo for fresh installs. A later
+     SQLite migration also repairs the constant-expression index on
      existing databases. Fresh creation and upgrade index targets are tested.
 B13: Pin Microsoft.OpenApi 2.7.5, the patched 2.x release for circular-reference
      parser termination. HTTP smoke tests generate the real host-controller API

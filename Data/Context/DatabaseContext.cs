@@ -1,5 +1,4 @@
 ﻿using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -128,35 +127,6 @@ namespace Data.Context
             SetAuditColumns();
             StampZombieAggregateDedupeKeys();
             return base.SaveChanges();
-        }
-
-        /// <summary>
-        /// SQLite has no native <see cref="DateTimeOffset"/> type and the EF Core
-        /// SQLite provider can't translate <c>ORDER BY</c> on DateTimeOffset columns
-        /// to SQL (throws <c>NotSupportedException</c> at query compile time). The
-        /// canonical fix is a value converter that stores DateTimeOffset as a long
-        /// (binary tick representation). Normalize to UTC before encoding: EF's
-        /// default binary converter orders local ticks, which misorders differing
-        /// offsets. These timestamps represent instants; the original offset is
-        /// not retained. Existing binary rows are normalized by a data migration.
-        ///
-        /// Postgres + MySQL handle DateTimeOffset natively, so the converter is only
-        /// applied when running on SQLite (detected via <see cref="DatabaseFacade.ProviderName"/>).
-        /// Apply via <c>ConfigureConventions</c> so it covers every DateTimeOffset
-        /// property in every entity globally — no risk of forgetting one as new
-        /// models are added.
-        /// </summary>
-        protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
-        {
-            base.ConfigureConventions(configurationBuilder);
-
-            if (Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")
-            {
-                configurationBuilder.Properties<DateTimeOffset>()
-                    .HaveConversion<UtcDateTimeOffsetToBinaryConverter>();
-                configurationBuilder.Properties<DateTimeOffset?>()
-                    .HaveConversion<UtcDateTimeOffsetToBinaryConverter>();
-            }
         }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)

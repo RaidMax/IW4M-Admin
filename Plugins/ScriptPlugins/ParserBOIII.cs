@@ -50,7 +50,6 @@ public class ParserBOIII : IParserDefinition
         rcon.DefaultDvarValues.Add("fs_game", "");
 
         rcon.Status.AddMapping(ParserRegex.GroupType.RConIpAddress, 6);
-        rcon.Status.MetadataMapping["QPort"] = 7;
         rcon.GametypeStatus.AddMapping(ParserRegex.GroupType.RConStatusGametype, 1);
 
         rconParser.Version = version;

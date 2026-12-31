@@ -4,11 +4,11 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
+using Data.Extensions;
 using Data.Models;
 using Humanizer;
 using Microsoft.EntityFrameworkCore;
 using SharedLibraryCore.Configuration;
-using SharedLibraryCore.Database;
 using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Dtos.Meta;
 using SharedLibraryCore.Events.Game;
@@ -238,8 +238,6 @@ namespace SharedLibraryCore
         /// </summary>
         /// <param name="server"></param>
         /// <returns></returns>
-        public static bool IsZombieServer(this Server server) => (server as IGameServer).IsZombieServer();
-
         public static bool IsZombieServer(this IGameServer server)
         {
             return new[] { Reference.Game.T4, Reference.Game.T5, Reference.Game.T6, Reference.Game.T7 }.Contains(server.GameCode) &&
@@ -1392,16 +1390,8 @@ namespace SharedLibraryCore
             var directory = PluginDirectoryResolver.ResolveDirectory(typeof(TContext).Assembly);
             var databasePath =
                 PluginDirectoryResolver.CombineWithinRoot(directory, name ?? typeof(TContext).Name, ".db");
-            var factory = new PluginDbContextFactory<TContext>($"Data Source={databasePath}");
 
-            serviceCollection.AddSingleton<IDbContextFactory<TContext>>(factory);
-
-            serviceCollection.AddSingleton(new PluginDatabaseRegistration(
-                typeof(TContext).Name,
-                databasePath,
-                () => factory.CreateDbContext()));
-
-            return serviceCollection;
+            return serviceCollection.AddPluginDatabase<TContext>(databasePath);
         }
 
         public static TimeSpan GetExponentialBackoffDelay(int retryCount, int staticDelay = 5)

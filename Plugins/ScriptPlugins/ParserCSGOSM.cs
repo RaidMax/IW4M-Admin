@@ -44,7 +44,6 @@ public class ParserCSGOSM : IParserDefinition
         rcon.Status.AddMapping(ParserRegex.GroupType.RConName, 3);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConIpAddress, 10);
         rcon.Status.AddMapping(ParserRegex.GroupType.AdditionalGroup, 1);
-        rcon.Status.MetadataMapping["Rate"] = 9;
 
         rcon.DefaultDvarValues.Add("sv_running", "1");
         rcon.DefaultDvarValues.Add("version", Engine);

@@ -32,7 +32,7 @@ public partial class NetworkServers
             Map = server.CurrentMap?.Alias,
             Game = server.GameCode,
             IsZombieServer = server.IsZombieServer(),
-            ZombieRoundNumber = server.ZombieRoundNumber
+            RoundNumber = server.RoundNumber
         }
     };
 

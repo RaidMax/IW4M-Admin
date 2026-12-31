@@ -29,7 +29,6 @@ public class ParserH2MMOD : IParserDefinition
         rcon.Status.AddMapping(ParserRegex.GroupType.RConPing, 4);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConNetworkId, 5);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConName, 6);
-        rcon.Status.MetadataMapping["QPort"] = 8;
         rcon.WaitForResponse = false;
         rcon.DefaultRConPort = 27016;
 

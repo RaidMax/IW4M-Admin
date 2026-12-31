@@ -33,7 +33,6 @@ public class ParserIW6x : IParserDefinition
         rcon.Status.AddMapping(ParserRegex.GroupType.RConPing, 4);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConNetworkId, 5);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConName, 6);
-        rcon.Status.MetadataMapping["QPort"] = 8;
 
         rconParser.Version = "IW6 MP 3.15 build 2 Sat Sep 14 2013 03:58:30PM win64";
         rconParser.GameName = Server.Game.IW6;

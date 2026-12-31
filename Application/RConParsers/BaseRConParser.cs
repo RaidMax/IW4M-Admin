@@ -54,9 +54,6 @@ namespace IW4MAdmin.Application.RConParsers
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConNetworkId, 4);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConName, 5);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConIpAddress, 7);
-            Configuration.Status.MetadataMapping["LastMsg"] = 6;
-            Configuration.Status.MetadataMapping["QPort"] = 8;
-            Configuration.Status.MetadataMapping["Rate"] = 9;
 
             Configuration.Dvar.Pattern = "^\"(.+)\" is: \"(.+)?\" default: \"(.+)?\"\n?(?:latched: \"(.+)?\"\n?)? *(.+)?$";
             Configuration.Dvar.AddMapping(ParserRegex.GroupType.RConDvarName, 1);
@@ -325,6 +322,7 @@ namespace IW4MAdmin.Application.RConParsers
             List<EFClient> StatusPlayers = new List<EFClient>();
 
             bool parsedHeader = false;
+            string[] columns = [];
             foreach (string statusLine in Status)
             {
                 string responseLine = statusLine.Trim();
@@ -332,6 +330,7 @@ namespace IW4MAdmin.Application.RConParsers
                 if (Configuration.StatusHeader.PatternMatcher.Match(responseLine).Success)
                 {
                     parsedHeader = true;
+                    columns = responseLine.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
                     continue;
                 }
 
@@ -405,12 +404,9 @@ namespace IW4MAdmin.Application.RConParsers
 
                     client.SetAdditionalProperty("BotGuid", networkIdString);
 
-                    foreach (var (key, index) in Configuration.Status.MetadataMapping)
+                    foreach (var (column, value) in GetUnmappedColumns(columns, match.Values))
                     {
-                        if (match.Values.ElementAtOrDefault(index) is { Length: > 0 } value)
-                        {
-                            client.SetAdditionalProperty(key, int.TryParse(value, out var number) ? number : value);
-                        }
+                        client.SetAdditionalProperty(column, int.TryParse(value, out var number) ? number : value);
                     }
 
                     if (Configuration.Status.GroupMapping.ContainsKey(ParserRegex.GroupType.AdditionalGroup))
@@ -440,6 +436,27 @@ namespace IW4MAdmin.Application.RConParsers
             }
 
             return StatusPlayers;
+        }
+
+        /// <summary>
+        /// The columns IW4MAdmin doesn't use itself, by the names in the header of the status response.
+        /// None if the pattern doesn't have a group for each column, as it isn't known then which is which
+        /// </summary>
+        private IEnumerable<(string Column, string Value)> GetUnmappedColumns(string[] columns, string[] values)
+        {
+            // the first value is the whole line
+            if (columns.Length != values.Length - 1)
+            {
+                yield break;
+            }
+
+            for (var index = 1; index < values.Length; index++)
+            {
+                if (values[index].Length > 0 && !Configuration.Status.GroupMapping.ContainsValue(index))
+                {
+                    yield return (columns[index - 1], values[index]);
+                }
+            }
         }
 
         // a player who can't be read is missing from the client list, so say so, but only once for each

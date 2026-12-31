@@ -137,9 +137,9 @@ namespace SharedLibraryCore
         public Map Map => CurrentMap;
 
         /// <summary>
-        /// Current zombie round number. Null when not in a zombie match.
+        /// Current round, for games that report it. Null when there is none
         /// </summary>
-        public int? ZombieRoundNumber { get; set; }
+        public int? RoundNumber { get; set; }
 
         /// <summary>
         /// Takes the place of the map and gametype where people see them, for a server where those say nothing: one that

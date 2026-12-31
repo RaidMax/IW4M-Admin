@@ -202,11 +202,6 @@ function rotate(cx, cy, x, y, angle) {
     };
 }
 
-// Player names and weapon names come from the game server; never insert them as markup.
-function escapeRadarHtml(value) {
-    return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
 function weaponImageForWeapon(weapon) {
     let name = weapon.split('_')[0];
     if (weapons[name] === undefined) {
@@ -217,9 +212,61 @@ function weaponImageForWeapon(weapon) {
     return `/_content/liveradar/images/hud_weapons/hud_${weapons[name]}.png`;
 }
 
+// Names come from the game server: set them as text or attributes of this card, never put them into the markup.
+const playerCard = `
+<div class="rounded-lg border border-line/60 bg-surface-alt/30 overflow-hidden transition-colors hover:border-line">
+    <div class="relative h-7 w-full bg-black/30">
+        <div data-field="health-bar" class="absolute inset-y-0 left-0 transition-all duration-300"></div>
+        <div class="absolute inset-0 flex items-center justify-between gap-2 px-2.5 z-10">
+            <span data-field="name" class="text-xs font-bold text-white drop-shadow truncate"></span>
+            <span data-field="health" class="text-[10px] font-mono uppercase shrink-0"></span>
+        </div>
+    </div>
+    <div class="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs text-foreground/90">
+        <div data-field="weapon" class="w-11 h-5 bg-contain bg-no-repeat bg-left shrink-0"></div>
+        <div class="flex items-center gap-2.5 font-mono">
+            <span data-text="kills" class="flex items-center gap-1"><i class="ph ph-skull text-muted"></i><span data-field="kills"></span></span>
+            <span data-text="deaths" class="flex items-center gap-1"><i class="ph ph-skull text-muted opacity-50"></i><span data-field="deaths"></span></span>
+            <span data-text="ratio" class="flex items-center gap-1"><i class="ph ph-divide text-muted"></i><span data-field="ratio"></span></span>
+            <span data-text="scorePerMinute" class="flex items-center gap-1"><i class="ph ph-chart-line-up text-muted"></i><span data-field="score-per-minute"></span></span>
+        </div>
+    </div>
+</div>`;
+
+function createPlayerCard(player) {
+    const texts = stateInfo.texts;
+    const dead = player.health <= 0;
+    const health = Math.max(0, Math.min(100, player.health));
+    const kd = player.deaths === 0 ? player.kills.toFixed(2) : (player.kills / player.deaths).toFixed(2);
+    const spm = player.playTime === 0 ? '\u2014' : Math.round(player.score / (player.playTime / 60));
+
+    const card = $(playerCard.trim());
+    const field = name => card.find(`[data-field="${name}"]`);
+
+    card.toggleClass('opacity-60', dead);
+    field('health-bar').css({
+        width: `${health}%`,
+        background: player.team === 'allies' ? 'rgb(0,122,204)' : 'rgb(255,69,69)'
+    });
+    field('name').text(player.name ?? '');
+    field('health').addClass(dead ? 'text-rose-300' : 'text-white/80').text(dead ? texts.dead : health);
+    field('weapon').addClass(dead ? 'opacity-40' : 'opacity-90')
+        .css('background-image', `url(${weaponImageForWeapon(player.weapon)})`)
+        .attr('title', player.weapon);
+    field('kills').text(player.kills);
+    field('deaths').text(player.deaths);
+    field('ratio').text(kd);
+    field('score-per-minute').text(spm);
+    card.find('[data-text]').each((_, element) => {
+        element.title = texts[element.dataset.text];
+    });
+
+    return card;
+}
+
 function updatePlayerData() {
-    $('.player-data-left').html('');
-    $('.player-data-right').html('');
+    $('.player-data-left').empty();
+    $('.player-data-right').empty();
 
     $.each(newRadarData, function (index, player) {
         if (player == null) {
@@ -227,31 +274,7 @@ function updatePlayerData() {
         }
 
         const column = player.team === 'allies' ? $('.player-data-left') : $('.player-data-right');
-        const accent = player.team === 'allies' ? 'rgb(0,122,204)' : 'rgb(255,69,69)';
-        const dead = player.health <= 0;
-        const health = Math.max(0, Math.min(100, player.health));
-        const kd = player.deaths === 0 ? player.kills.toFixed(2) : (player.kills / player.deaths).toFixed(2);
-        const spm = player.playTime === 0 ? '&mdash;' : Math.round(player.score / (player.playTime / 60));
-
-        column.append(`
-<div class="rounded-lg border border-line/60 bg-surface-alt/30 overflow-hidden transition-colors hover:border-line ${dead ? 'opacity-60' : ''}">
-    <div class="relative h-7 w-full bg-black/30">
-        <div class="absolute inset-y-0 left-0 transition-all duration-300" style="width:${health}%; background:${accent}"></div>
-        <div class="absolute inset-0 flex items-center justify-between gap-2 px-2.5 z-10">
-            <span class="text-xs font-bold text-white drop-shadow truncate">${escapeRadarHtml(player.name)}</span>
-            <span class="text-[10px] font-mono shrink-0 ${dead ? 'text-rose-300' : 'text-white/80'}">${dead ? 'DEAD' : health}</span>
-        </div>
-    </div>
-    <div class="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs text-foreground/90">
-        <div class="w-11 h-5 bg-contain bg-no-repeat bg-left shrink-0 ${dead ? 'opacity-40' : 'opacity-90'}" style="background-image:url(${weaponImageForWeapon(player.weapon)})" title="${escapeRadarHtml(player.weapon)}"></div>
-        <div class="flex items-center gap-2.5 font-mono">
-            <span class="flex items-center gap-1" title="Kills"><i class="ph ph-skull text-muted"></i>${player.kills}</span>
-            <span class="flex items-center gap-1" title="Deaths"><i class="ph ph-skull text-muted opacity-50"></i>${player.deaths}</span>
-            <span class="flex items-center gap-1" title="K/D Ratio"><i class="ph ph-divide text-muted"></i>${kd}</span>
-            <span class="flex items-center gap-1" title="Score/Min"><i class="ph ph-chart-line-up text-muted"></i>${spm}</span>
-        </div>
-    </div>
-</div>`);
+        column.append(createPlayerCard(player));
     });
 }
 
@@ -262,7 +285,7 @@ window.setMapData = function (_map) {
     }
 
     stateInfo.mapInfo = _map;
-    $('#map_name').html(_map.alias);
+    $('#map_name').text(_map.alias);
     $('#map_list').css('background-image', `url(/_content/liveradar/images/minimaps/compass_map_${_map.name}@2x.jpg)`);
     checkCanvasSize(stateInfo.canvas, stateInfo.ctx, $('#map_list'), _map);
 };
@@ -426,7 +449,8 @@ function updateMap() {
     window.requestAnimationFrame(updateMap);
 }
 
-window.initLiveRadar = function () {
+// texts: the translated dead, kills, deaths, ratio and scorePerMinute
+window.initLiveRadar = function (texts) {
     if ($('#map_canvas').length === 0) {
         console.error("[LiveRadar] Canvas #map_canvas not found!");
         return;
@@ -442,7 +466,8 @@ window.initLiveRadar = function () {
         mapInfo: undefined,
         mapScaler: undefined,
         deathIcons: {},
-        deathIconTime: 4000
+        deathIconTime: 4000,
+        texts: texts
     };
 
     // Reset snapshot history so a server/page switch doesn't interpolate across maps.

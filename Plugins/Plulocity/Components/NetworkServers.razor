@@ -30,7 +30,7 @@
                 @if (monitored is not null)
                 {
                     @* what other plugins show for a server, such as its zombie round *@
-                    <PluginRenderSlot Slot="RenderSlots.ServerCardZombie" Params="@CardOf(monitored)"/>
+                    <PluginRenderSlot Slot="RenderSlots.ServerCard" Params="@CardOf(monitored)"/>
                     <a href="/scoreboard/@monitored.Id" class="@ButtonClass" title="@Text.Loc("WEBFRONT_TITLE_SCOREBOARD")"
                        aria-label="@($"{Text.Loc("WEBFRONT_TITLE_SCOREBOARD")}: {server.Name}")">
                         <i class="ph-bold ph-list text-xs"></i>

@@ -258,6 +258,29 @@ namespace IW4MAdmin.Application.RConParsers
             return pairs.Count > 0 ? pairs : null;
         }
 
+        // who they are, and what others could use to pass for them
+        private static readonly string[] NotSettings = ["name", "ip", "qport"];
+        private static readonly string[] NotSettingsWith =
+            ["pass", "challenge", "ticket", "token", "auth", "secret", "session", "key", "guid", "xuid", "steam", "playerid", "addr"];
+
+        public virtual async Task<IReadOnlyDictionary<string, string>> GetClientSettingsAsync(IRConConnection connection,
+            int clientNumber, string clientName, CancellationToken token = default)
+        {
+            var userInfo = await GetClientUserInfoAsync(connection, clientNumber, clientName, token);
+
+            // some games look for a part of the name, and can find someone else
+            if (userInfo is null || (userInfo.TryGetValue("name", out var name) &&
+                                     !string.Equals(name.StripColors().Trim(), clientName?.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                return null;
+            }
+
+            var settings = userInfo.Where(pair => pair.Value.Length > 0 && !NotSettings.Contains(pair.Key, StringComparer.OrdinalIgnoreCase) &&
+                                                  !NotSettingsWith.Any(part => pair.Key.Contains(part, StringComparison.OrdinalIgnoreCase)))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+            return settings.Count > 0 ? settings : null;
+        }
+
         private T GetValueFromStatus<T>(IEnumerable<string> response, ParserRegex.GroupType groupType, ParserRegex parserRegex)
         {
             if (string.IsNullOrEmpty(parserRegex.Pattern))

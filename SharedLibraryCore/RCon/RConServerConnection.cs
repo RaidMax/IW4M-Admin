@@ -1,7 +1,6 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using SharedLibraryCore.Database.Models;
@@ -51,27 +50,8 @@ public sealed class RConServerConnection(Server server, IRConConnection connecti
     public Task KickAsync(EFClient client, string reason, CancellationToken token) =>
         server.ExecuteCommandAsync(string.Format(Parser.Configuration.CommandPrefixes.Kick, client.TemporalClientNumber, reason), token);
 
-    // who they are, and what others could use to pass for them
-    private static readonly string[] NotSettings = ["name", "ip", "qport"];
-    private static readonly string[] NotSettingsWith =
-        ["pass", "challenge", "ticket", "token", "auth", "secret", "session", "key", "guid", "xuid", "steam", "playerid", "addr"];
-
-    public async Task<IReadOnlyDictionary<string, string>?> GetPlayerSettingsAsync(EFClient client, CancellationToken token)
-    {
-        var told = await Parser.GetClientUserInfoAsync(connection, client.TemporalClientNumber, client.CleanedName, token);
-
-        // some games look for a part of the name, and can find someone else
-        if (told is null || (told.TryGetValue("name", out var name) &&
-                             !string.Equals(name.StripColors().Trim(), client.CleanedName?.Trim(), StringComparison.OrdinalIgnoreCase)))
-        {
-            return null;
-        }
-
-        var settings = told.Where(pair => pair.Value.Length > 0 && !NotSettings.Contains(pair.Key, StringComparer.OrdinalIgnoreCase) &&
-                                          !NotSettingsWith.Any(part => pair.Key.Contains(part, StringComparison.OrdinalIgnoreCase)))
-            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
-        return settings.Count > 0 ? settings : null;
-    }
+    public async Task<IReadOnlyDictionary<string, string>?> GetPlayerSettingsAsync(EFClient client, CancellationToken token) =>
+        await Parser.GetClientSettingsAsync(connection, client.TemporalClientNumber, client.CleanedName, token);
 
     // the game puts a name in front by itself, unless it is told to show only the text
     private static string WithName(Server server, string format, string message) =>

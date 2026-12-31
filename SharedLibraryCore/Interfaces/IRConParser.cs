@@ -110,6 +110,18 @@ namespace SharedLibraryCore.Interfaces
             int clientNumber, string clientName = null, CancellationToken token = default);
 
         /// <summary>
+        ///     retrieves how a single client's game is set up: their userinfo without who they are and without
+        ///     anything secret
+        /// </summary>
+        /// <param name="connection">RCon connection to use</param>
+        /// <param name="clientNumber">slot number of the client to query</param>
+        /// <param name="clientName">cleaned (color-stripped) name of the client</param>
+        /// <param name="token"></param>
+        /// <returns>key/value pairs, or null when there are none or the response is about someone else</returns>
+        Task<IReadOnlyDictionary<string, string>> GetClientSettingsAsync(IRConConnection connection,
+            int clientNumber, string clientName, CancellationToken token = default);
+
+        /// <summary>
         ///     retrieves the value of given dvar key if it exists in the override dict
         ///     otherwise returns original
         /// </summary>

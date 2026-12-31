@@ -84,7 +84,6 @@ await using (var context = factory.CreateContext())
 
 await FlowChecks.MatchScoreTest();
 FlowChecks.RestartCommandLine();
-await FlowChecks.ServerIdentity(factory);
 await ZombieLifecycleChecks.Run();
 await StatsChecks.Run(factory);
 

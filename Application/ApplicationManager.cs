@@ -759,7 +759,7 @@ namespace IW4MAdmin.Application
         /// servers that don't answer, and pick each one up when it does.
         /// </summary>
         private static bool AllowOfflineServers { get; } =
-            Environment.GetEnvironmentVariable("IW4MADMIN_ALLOW_OFFLINE_SERVERS")?.Trim().ToLowerInvariant() is "1" or "true" or "yes";
+            Utilities.IsEnvironmentFlagSet("IW4MADMIN_ALLOW_OFFLINE_SERVERS");
 
         private static readonly TimeSpan OfflineServerRetryDelay = TimeSpan.FromSeconds(30);
 

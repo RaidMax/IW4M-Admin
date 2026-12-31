@@ -1181,6 +1181,14 @@ namespace SharedLibraryCore
             Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Development" || AppContext.TryGetSwitch("IsDevelop", out _);
 
         /// <summary>
+        ///     indicates if an environment variable is set to 1, true or yes
+        /// </summary>
+        /// <param name="name">name of the variable</param>
+        /// <returns></returns>
+        public static bool IsEnvironmentFlagSet(string name) =>
+            Environment.GetEnvironmentVariable(name)?.Trim().ToLowerInvariant() is "1" or "true" or "yes";
+
+        /// <summary>
         ///     replaces any directory separator chars with the platform specific character
         /// </summary>
         /// <param name="path">original file path</param>

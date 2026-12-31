@@ -29,5 +29,12 @@ namespace Data.MigrationContext
                     .EnableSensitiveDataLogging(true);
             }
         }
+
+        // SQLite can't order or compare a DateTimeOffset, so they are stored as numbers that sort by time
+        protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+        {
+            base.ConfigureConventions(configurationBuilder);
+            configurationBuilder.Properties<DateTimeOffset>().HaveConversion<UtcDateTimeOffsetToBinaryConverter>();
+        }
     }
 }

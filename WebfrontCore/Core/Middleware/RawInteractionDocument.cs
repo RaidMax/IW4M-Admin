@@ -6,10 +6,8 @@ using WebfrontCore.Core.Services;
 namespace WebfrontCore.Core.Middleware;
 
 /// <summary>
-/// Answers with the interaction itself where it is a whole HTML document, such as a server banner. Within the
-/// <see cref="Render"/> page its html and body tags would close those of the page early, so Blazor could not start,
-/// and whoever embeds it would load the webfront's scripts and hold a connection for nothing.
-/// Everything else goes on to the page. Has to run after authorization, which is that of the page.
+/// Answers with the interaction itself where it is a whole HTML document, such as a server banner. Its tags would break
+/// the <see cref="Render"/> page. Has to run after authorization, which is that of the page.
 /// </summary>
 internal class RawInteractionDocument(RequestDelegate next, ILogger<RawInteractionDocument> logger)
 {

@@ -6,9 +6,7 @@ using System.Threading.Tasks;
 using Data.Abstractions;
 using Data.Models;
 using Data.Models.Client;
-using Data.Models.Client.Stats.Reference;
 using Data.Models.Server;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
@@ -26,24 +24,20 @@ namespace IW4MAdmin.Application.Misc
         private readonly ILogger _logger;
         private readonly IManager _manager;
         private readonly IDatabaseContextFactory _contextFactory;
+        private readonly IMapRepository _mapRepository;
         private readonly ApplicationConfiguration _appConfig;
 
         private bool _inProgress;
         private TimeSpan _period;
 
-        // Serializes GetOrCreateMap across all servers in a single collection tick so that
-        // two servers discovering the same new map cannot both insert an EFMaps row for it.
-        // Contention is negligible — collection runs on a long interval, serving ~1 call
-        // per server per tick, and EFMaps reads/writes are cheap.
-        private readonly SemaphoreSlim _getOrCreateMapLock = new(1, 1);
-
         public ServerDataCollector(ILogger<ServerDataCollector> logger, ApplicationConfiguration appConfig,
-            IManager manager, IDatabaseContextFactory contextFactory)
+            IManager manager, IDatabaseContextFactory contextFactory, IMapRepository mapRepository)
         {
             _logger = logger;
             _appConfig = appConfig;
             _manager = manager;
             _contextFactory = contextFactory;
+            _mapRepository = mapRepository;
 
             IManagementEventSubscriptions.ClientStateAuthorized += SaveConnectionInfo;
             IManagementEventSubscriptions.ClientStateDisposed += SaveConnectionInfo;
@@ -95,42 +89,12 @@ namespace IW4MAdmin.Application.Misc
                     CapturedAt = DateTime.UtcNow,
                     PeriodBlock = (int) (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMinutes,
                     ServerId = await server.GetIdForServer(),
-                    MapId = await GetOrCreateMap(server.CurrentMap.Name, (Reference.Game) server.GameName, token),
+                    MapId = await _mapRepository.GetOrCreateMapId(server.CurrentMap.Name, (Reference.Game) server.GameName, token),
                     ClientCount = server.ClientNum,
                     ConnectionInterrupted = server.Throttled || server.IsErrorState,
                 }));
 
             return data;
-        }
-
-        private async Task<int> GetOrCreateMap(string mapName, Reference.Game game, CancellationToken token)
-        {
-            await _getOrCreateMapLock.WaitAsync(token);
-            try
-            {
-                await using var context = _contextFactory.CreateContext();
-                var existingMap = await context.Maps
-                    .FirstOrDefaultAsync(map => map.Name == mapName && map.Game == game, token);
-
-                if (existingMap != null)
-                {
-                    return existingMap.MapId;
-                }
-
-                var newMap = new EFMap
-                {
-                    Name = mapName,
-                    Game = game
-                };
-
-                context.Maps.Add(newMap);
-                await context.SaveChangesAsync(token);
-                return newMap.MapId;
-            }
-            finally
-            {
-                _getOrCreateMapLock.Release();
-            }
         }
 
         private async Task SaveData(IEnumerable<EFServerSnapshot> snapshots, CancellationToken token)

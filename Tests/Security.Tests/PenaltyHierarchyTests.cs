@@ -119,6 +119,6 @@ public class PenaltyHierarchyTests
         var translations = new SharedLibraryCore.Localization.TranslationLookup { Set = new Dictionary<string, string>() };
         return new WebfrontDataService(harness.Manager, null!, null!, null!, database.Clients, null!, null!, null!,
             null!, null!, null!, accessor, null!, null!, database.Factory, null!, null!, null!, translations,
-            configuration ?? harness.Configuration, [], [], null!, twoFactor!);
+            configuration ?? harness.Configuration, [], [], null!, twoFactor!, null!);
     }
 }

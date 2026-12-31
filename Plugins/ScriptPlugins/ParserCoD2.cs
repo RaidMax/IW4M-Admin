@@ -25,6 +25,9 @@ public class ParserCoD2 : IParserDefinition
         // the ids that CoD2x gives can be negative
         rcon.Status.Pattern =
             @"^ *([0-9]+) +-?([0-9]+) +((?:[A-Z]+|[0-9]+)) +(-?[0-9]+) +(.{0,32}) +([0-9]+) +(\d+\.\d+\.\d+.\d+\:-*\d{1,5}|0+.0+:-*\d{1,5}|loopback|unknown|bot)(?: +|(?=-)|(?<=:-\d{5})(?=\d))(-*[0-9]+) +([0-9]+) *$";
+        rcon.Status.MetadataMapping["LastMsg"] = 6;
+        rcon.Status.MetadataMapping["QPort"] = 8;
+        rcon.Status.MetadataMapping["Rate"] = 9;
         rcon.GuidNumberStyle = NumberStyles.Integer;
         rcon.DefaultRConPort = 28960;
         rcon.DumpuserCommandFormat = "dumpuser {0}";

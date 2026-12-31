@@ -15,7 +15,10 @@ namespace IW4MAdmin.Application.Factories
             _serviceProvider = serviceProvider;
         }
 
-        public IGameLogReader CreateGameLogReader(Uri[] logUris, IEventParser eventParser)
+        public IGameLogReader CreateGameLogReader(Uri[] logUris, IEventParser eventParser) =>
+            MatchHeaderReader.Wrap(CreateReader(logUris, eventParser), eventParser);
+
+        private IGameLogReader CreateReader(Uri[] logUris, IEventParser eventParser)
         {
             var baseUri = logUris[0];
             if (baseUri.Scheme == Uri.UriSchemeHttp || baseUri.Scheme == Uri.UriSchemeHttps)

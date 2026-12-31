@@ -54,6 +54,7 @@ public class WebfrontDataService : IWebfrontDataService
     private readonly ILookup<Type, string> _pluginTypeNames;
     private readonly IAnnouncementService _announcementService;
     private readonly ITwoFactorAuthService _twoFactorService;
+    private readonly ICustomStatsRegistration _customStats;
 
     public WebfrontDataService(IManager manager,
         IServerDataViewer serverDataViewer,
@@ -79,6 +80,7 @@ public class WebfrontDataService : IWebfrontDataService
         IEnumerable<IPluginV2> v2Plugins,
         IAnnouncementService announcementService,
         ITwoFactorAuthService twoFactorService,
+        ICustomStatsRegistration customStats,
         IServerNetworks? serverNetworks = null)
     {
         _serverNetworks = serverNetworks;
@@ -109,6 +111,7 @@ public class WebfrontDataService : IWebfrontDataService
             .ToLookup(selector => selector.Item1, selector => selector.Name);
         _announcementService = announcementService;
         _twoFactorService = twoFactorService;
+        _customStats = customStats;
     }
 
     public async Task<List<ServerInfo>> GetServersAsync(Reference.Game? game = null)
@@ -1024,7 +1027,7 @@ public class WebfrontDataService : IWebfrontDataService
             { clientId, new List<Data.Models.EFMeta>() }
         };
 
-        foreach (var customMetricFunc in _manager.CustomStatsMetrics)
+        foreach (var customMetricFunc in _customStats.Metrics)
         {
             await customMetricFunc(customMeta, matchedServerId, hitInfo.PerformanceBucket, false);
         }

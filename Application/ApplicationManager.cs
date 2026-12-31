@@ -29,7 +29,6 @@ using IW4MAdmin.Application.Configuration;
 using IW4MAdmin.Application.IO;
 using IW4MAdmin.Application.Migration;
 using IW4MAdmin.Application.Plugin.Script;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Serilog.Context;
@@ -156,12 +155,6 @@ namespace IW4MAdmin.Application
 
         public IEnumerable<IPlugin> Plugins { get; }
         public IInteractionRegistration InteractionRegistration { get; }
-
-        public IList<Func<Dictionary<int, List<EFMeta>>, long?, string, bool, Task>> CustomStatsMetrics { get; } =
-            new List<Func<Dictionary<int, List<EFMeta>>, long?, string, bool, Task>>();
-
-        public IList<Func<IList<ITopStatsMutable>, long?, string, Task>> CustomTopStatsTransformers { get; } =
-            new List<Func<IList<ITopStatsMutable>, long?, string, Task>>();
 
         public async Task ExecuteEvent(GameEvent newEvent)
         {
@@ -351,42 +344,6 @@ namespace IW4MAdmin.Application
             await server.ProcessUpdatesAsync(new CancellationToken(_isRunningTokenSource.IsCancellationRequested));
         }
 
-        /// <summary>
-        /// Applies pending migrations for every plugin database registered via <c>AddDatabase</c>, before
-        /// plugins receive the <c>Load</c> event. The registration is pure data (a context accessor); the
-        /// host owns the setup here — apply migrations, then set WAL. Each database is set up independently
-        /// and soft-fails: a bad plugin migration disables only that database, never the host or other
-        /// plugins.
-        /// </summary>
-        private async Task MigratePluginDatabasesAsync(CancellationToken token)
-        {
-            var registrations = _serviceProvider.GetServices<PluginDatabaseRegistration>().ToList();
-            if (registrations.Count == 0)
-            {
-                return;
-            }
-
-            foreach (var registration in registrations)
-            {
-                try
-                {
-                    await using var context = registration.CreateContext();
-                    await context.Database.MigrateAsync(token);
-                    // WAL lets readers proceed during writes; it is a persistent setting, so applying it
-                    // once after migration is enough. Plugin databases are SQLite by design.
-                    await context.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", token);
-                    _logger.LogInformation("Migrated plugin database {Context} at {Path}",
-                        registration.ContextName, registration.DatabasePath);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex,
-                        "Could not migrate plugin database {Context} at {Path}; this plugin's database will be unavailable",
-                        registration.ContextName, registration.DatabasePath);
-                }
-            }
-        }
-
         public async Task Init()
         {
             IsRunning = true;
@@ -397,7 +354,7 @@ namespace IW4MAdmin.Application
             Console.WriteLine(_translationLookup["MANAGER_MIGRATION_START"]);
             await ContextSeed.Seed(_serviceProvider.GetRequiredService<IDatabaseContextFactory>(), _isRunningTokenSource.Token);
             await DatabaseHousekeeping.RemoveOldRatings(_serviceProvider.GetRequiredService<IDatabaseContextFactory>(), _isRunningTokenSource.Token);
-            await MigratePluginDatabasesAsync(_isRunningTokenSource.Token);
+            await PluginDatabaseMigration.MigratePluginDatabases(_serviceProvider.GetServices<PluginDatabaseRegistration>(), _logger, _isRunningTokenSource.Token);
             _logger.LogInformation("Finished database migration sync");
             Console.WriteLine(_translationLookup["MANAGER_MIGRATION_END"]);
             #endregion
@@ -786,8 +743,8 @@ namespace IW4MAdmin.Application
 
                 catch (ServerException e) when (!AllowOfflineServers)
                 {
-                    Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["SERVER_ERROR_UNFIXABLE"].FormatExt($"[{configuration.IPAddress}:{configuration.Port}]"));
-                    using (LogContext.PushProperty("Server", $"{configuration.IPAddress}:{configuration.Port}"))
+                    Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["SERVER_ERROR_UNFIXABLE"].FormatExt($"[{configuration.Endpoint}]"));
+                    using (LogContext.PushProperty("Server", configuration.Endpoint))
                     {
                         _logger.LogError(e, "Unexpected exception occurred during initialization");
                     }
@@ -839,7 +796,7 @@ namespace IW4MAdmin.Application
         /// servers that don't answer, and pick each one up when it does.
         /// </summary>
         private static bool AllowOfflineServers { get; } =
-            Environment.GetEnvironmentVariable("IW4MADMIN_ALLOW_OFFLINE_SERVERS")?.Trim().ToLowerInvariant() is "1" or "true" or "yes";
+            Utilities.IsEnvironmentFlagSet("IW4MADMIN_ALLOW_OFFLINE_SERVERS");
 
         private static readonly TimeSpan OfflineServerRetryDelay = TimeSpan.FromSeconds(30);
 

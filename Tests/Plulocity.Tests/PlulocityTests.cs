@@ -75,8 +75,9 @@ public class PlulocityTests : IDisposable
         Assert.Equal(port, server.JoinPort);
         Assert.Equal(address, server.JoinAddress!.Address);
 
-        NetworkService.Release(server);
-        Assert.Equal(1001, server.JoinPort);
+        // no longer grouped, but still behind the proxy
+        _test.Networks.RemoveGroup(Assert.Single(_test.Networks.All).Id);
+        Assert.Null(server.JoinPort);
     }
 
     /// <summary>What a click on a server of the network shows.</summary>

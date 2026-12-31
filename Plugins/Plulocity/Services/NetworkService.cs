@@ -99,7 +99,6 @@ public class NetworkService(ILogger<NetworkService> logger, DefaultSettings defa
     /// <summary>Makes it an ordinary server again</summary>
     public static void Release(Server server)
     {
-        server.JoinAddress = null;
         server.ProxyAddress = null;
     }
 

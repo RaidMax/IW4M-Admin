@@ -48,6 +48,7 @@ public sealed record KnownNetwork(string Id, GameNetwork Network, Server Host, N
         CanMove = Network.CanControl,
         CanMessage = Network.CanControl,
         StatusText = statusText,
+        JoinAddress = new ServerJoinAddress(Network.Address, Network.Port),
         Servers = Network.Servers.Select(server =>
         {
             var (clients, maxClients) = CountOn(server);

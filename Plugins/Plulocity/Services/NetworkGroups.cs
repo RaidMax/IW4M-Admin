@@ -248,7 +248,7 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
     /// </summary>
     public async Task<IGameServerConnection?> ConnectAsync(Server server, ServerConfiguration configuration, CancellationToken token)
     {
-        var owner = _servers.NetworkOf(configuration);
+        var owner = _servers.NetworkOf(configuration.Endpoint);
 
         foreach (var (settings, address) in Configured.Where(network => owner is null || IdOf(network.Address) == owner))
         {
@@ -316,10 +316,6 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
         {
             // it can reach the servers from another address than the one in the settings
             server.ProxyAddress = network.Servers.First(item => item.Name == name).ProxyAddress ?? proxy.Address;
-            // the servers themselves can only be reached through the network
-            server.JoinAddress = new ServerJoinAddress(
-                network.Address ?? (proxy.Address.IsInternal() ? manager.ExternalIPAddress : proxy.Address.ToString()),
-                network.Port);
         }
 
         if (_networks.Find(id)?.Monitored.Keys.ToHashSet().SetEquals(monitored.Keys) is not true)
@@ -328,7 +324,9 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
                 string.Join(", ", monitored.Select(item => $"{item.Key} ({item.Value.Id})")));
         }
 
-        _networks.SetGroup(new KnownNetwork(id, network, monitored.Values.First(), link, monitored));
+        // the servers themselves can only be reached through the network
+        var joinAddress = network.Address ?? (proxy.Address.IsInternal() ? manager.ExternalIPAddress : proxy.Address.ToString());
+        _networks.SetGroup(new KnownNetwork(id, network with { Address = joinAddress }, monitored.Values.First(), link, monitored));
     }
 
     private void Warn(IManager manager, string id, GameNetwork network, Dictionary<string, Server> monitored, IReadOnlySet<string> handled)
@@ -365,6 +363,19 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
     // ---- for the rest of IW4MAdmin ----
 
     public IReadOnlyList<ServerNetwork> GetNetworks() => _networks.All.Select(_networks.Export).ToList();
+
+    /// <summary>
+    /// Players cannot use the address that a server of a network is monitored at, so it is part of one for as long as it is
+    /// monitored, also if nothing is known of that network yet. One that is in IW4MAdmin's own settings shows by its connection
+    /// </summary>
+    public ServerNetwork? Find(Server server)
+    {
+        var networkId = server.Connection is LinkConnection connection ? IdOf(connection.Linked.Link.Address) : _servers.NetworkOf(server.Id);
+
+        return (_networks.FindFor(server) ?? _networks.Find(networkId)) is { } known ? _networks.Export(known)
+            : networkId is null ? null
+            : new ServerNetwork { Id = networkId, Name = networkId };
+    }
 
     public ServerNetworkMember? Locate(EFClient client) => client.CurrentServer is { } current &&
         _networks.FindFor(current) is { } known && known.ServerOf(client) is { } server

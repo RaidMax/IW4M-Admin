@@ -2,8 +2,8 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using SharedLibraryCore.Helpers;
-using Serilog;
 
 namespace SharedLibraryCore.Events;
 
@@ -33,7 +33,7 @@ public static class EventExtensions
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "InvokeAsync for event type {EventType} failed. Cancellation Token is None", typeof(TEventType).Name);
+                Utilities.DefaultLogger?.LogError(ex, "Handler for event type {EventType} failed", typeof(TEventType).Name);
             }
 
             return;
@@ -53,10 +53,14 @@ public static class EventExtensions
             // and tell the user once instead of silently doing nothing
             PluginApiCompatibility.NotifyNewerApiRequired(handler.Method.DeclaringType?.Assembly);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // shutting down
+        }
         catch (Exception ex)
         {
-            Log.Error(ex, "InvokeAsync for event type {EventType} failed. IsCancellationRequested is {TokenStatus}",
-                typeof(TEventType).Name, tokenSource.Token.IsCancellationRequested);
+            Utilities.DefaultLogger?.LogError(ex, "Handler for event type {EventType} failed. Timed out: {TimedOut}",
+                typeof(TEventType).Name, timeoutToken.IsCancellationRequested);
         }
     }
 }

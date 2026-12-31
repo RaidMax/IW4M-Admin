@@ -21,6 +21,7 @@ public class ParserTeknoMW3 : IParserDefinition
         rcon.StatusHeader.Pattern = "num +score +ping +guid +name +lastmsg +address";
         rcon.Status.AddMapping(ParserRegex.GroupType.RConName, 5);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConNetworkId, 4);
+        rcon.Status.MetadataMapping["LastMsg"] = 6;
         rcon.CommandPrefixes.RConGetInfo = null;
         rcon.CommandPrefixes.RConResponse = "ÿÿÿÿ(print)?";
         rcon.CommandPrefixes.Tell = "tell {0} {1}";

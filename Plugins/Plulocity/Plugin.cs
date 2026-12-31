@@ -18,11 +18,10 @@ public class Plugin : IPluginV2
     public string Version => Utilities.GetVersionAsString();
     public string Author => "Amos";
 
-    public Plugin(NetworkService networks, NetworkGroups groups, ManagedServers servers)
+    public Plugin(NetworkService networks, NetworkGroups groups)
     {
         IManagementEventSubscriptions.Load += groups.OnLoad;
         IManagementEventSubscriptions.Unload += groups.OnUnload;
-        IGameServerEventSubscriptions.MonitoringStarted += servers.OnMonitoringStarted;
         IGameServerEventSubscriptions.MonitoringStopped += networks.OnMonitoringStopped;
     }
 

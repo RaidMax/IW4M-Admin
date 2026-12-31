@@ -9,14 +9,8 @@ using SharedLibraryCore.Interfaces;
 namespace SharedLibraryCore.Plugins;
 
 /// <summary>
-/// <see cref="IPluginBundleLoader"/> that opens bundles in memory and caches by manifest id.
-/// Web assets are pushed into <see cref="InMemoryPluginAssetStorage.Shared"/>. The plugin assembly is loaded
-/// into the <b>default</b> <see cref="AssemblyLoadContext"/> from memory (never written to disk) — the same
-/// context loose plugin dlls use — so Blazor routing, the host layout and interactive rendering treat plugin
-/// pages exactly like first-party pages (a custom/isolated load context renders pages without the host's
-/// layout). Private dependencies shipped in <c>lib/</c> are resolved on demand, also in-memory, via the
-/// default context's <see cref="AssemblyLoadContext.Resolving"/> hook. Only GSC files are surfaced for on-disk
-/// extraction by the caller.
+/// Loads bundles into memory. Their assembly goes into the default load context like that of any other plugin,
+/// because Blazor does not show pages from another one in the layout of the webfront
 /// </summary>
 public sealed class PluginBundleLoader(IPluginAssetStorage assetStore) : IPluginBundleLoader
 {

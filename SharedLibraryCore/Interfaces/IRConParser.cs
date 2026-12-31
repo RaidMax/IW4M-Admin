@@ -96,16 +96,13 @@ namespace SharedLibraryCore.Interfaces
         Task<IStatusResponse> GetStatusAsync(IRConConnection connection, CancellationToken token = default);
 
         /// <summary>
-        ///     retrieves a single client's userinfo key/value table (transmitted client settings such as
-        ///     rate/snaps/com_maxfps) via the parser's configured dumpuser-style command. The command format
-        ///     may reference {0} (slot number) or {1} (cleaned client name) — some titles only resolve by name.
+        ///     retrieves the settings the game of a client sends to the server (e.g. rate, snaps, com_maxfps) with dumpuser
         /// </summary>
         /// <param name="connection">RCon connection to use</param>
-        /// <param name="clientNumber">slot number of the client to query</param>
-        /// <param name="clientName">cleaned (color-stripped) name of the client, for name-based titles</param>
+        /// <param name="clientNumber">slot number of the client</param>
+        /// <param name="clientName">name of the client without colors, as some games only find them by name</param>
         /// <param name="token"></param>
-        /// <returns>parsed key/value pairs, or null when the title/parser does not support the query
-        ///     or the response could not be parsed</returns>
+        /// <returns>keys and values, or null if the game does not support it</returns>
         Task<IReadOnlyDictionary<string, string>> GetClientUserInfoAsync(IRConConnection connection,
             int clientNumber, string clientName = null, CancellationToken token = default);
 

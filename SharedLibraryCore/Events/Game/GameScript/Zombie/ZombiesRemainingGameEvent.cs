@@ -1,14 +1,8 @@
 namespace SharedLibraryCore.Events.Game.GameScript.Zombie;
 
 /// <summary>
-/// Periodic engine snapshot of the current round's zombie state — emitted from
-/// the GSC <c>WatchZombiesRemaining</c> watcher every ~2s during an active round.
-///
-/// Lets IW4MAdmin compute true "zombies cleared" = round size − remaining − alive,
-/// which captures trap kills / environmental kills / friendly-grenade splash —
-/// all things that don't credit to a player's kill count but still reduce the
-/// round's spawn pool. Without this signal, the live-modal SPH calculation
-/// systematically over-estimated pace on trap-heavy strategies.
+/// How many zombies are left in the round, every two seconds or so. Unlike the kills of players this
+/// includes zombies that died to traps and the like
 /// </summary>
 public class ZombiesRemainingGameEvent : GameEventV2
 {

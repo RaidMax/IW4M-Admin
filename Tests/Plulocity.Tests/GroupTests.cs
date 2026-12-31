@@ -90,11 +90,71 @@ public class GroupTests : IDisposable
         SetField(server, "_appConfig", new ApplicationConfiguration());
         SetProxiedPlayers(server, new ServerNetworks([], NullLogger<ServerNetworks>.Instance));
         SetField(server, "_serviceProvider", new ServiceCollection().BuildServiceProvider());
+        SetNetworks(server, () => [_groups]);
         return server;
+    }
+
+    /// <summary>Where the master server is told that players connect to these</summary>
+    private static async Task<List<string>> OnMasterList(params Server[] servers)
+    {
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var manager = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(IW4MAdmin.Application.ApplicationManager));
+        manager.GetType().GetField("_servers", hidden)!.SetValue(manager,
+            new System.Collections.Concurrent.ConcurrentDictionary<string, Server>(servers.ToDictionary(server => server.Id)));
+
+        foreach (var server in servers)
+        {
+            Set(server, "CurrentMap", new Map { Name = "mp_raid", Alias = "Raid" });
+        }
+
+        var api = DispatchProxy.Create<IW4MAdmin.Application.API.Master.IMasterApi, Master>();
+        var type = typeof(ServerNetworks).Assembly.GetType("IW4MAdmin.Application.Misc.MasterCommunication")!;
+        var logger = Activator.CreateInstance(typeof(NullLogger<>).MakeGenericType(type));
+        var master = Activator.CreateInstance(type, logger, new ApplicationConfiguration(), null, api, manager);
+        await (Task)type.GetMethod("UploadStatus", hidden)!.Invoke(master, null)!;
+        var told = ((Master)(object)api).Told!.Servers;
+        return servers.SelectMany(server => told.Where(item => item.Id == server.EndPoint))
+            .Select(item => $"{item.ResolvedExternalIPAddress ?? item.IPAddress}:{item.Port}").ToList();
+    }
+
+    /// <summary>The master server, which keeps what it is told</summary>
+    public class Master : DispatchProxy
+    {
+        public IW4MAdmin.Application.API.Master.ApiInstance? Told { get; private set; }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            switch (method!.Name)
+            {
+                case "Authenticate":
+                    return Task.FromResult(new IW4MAdmin.Application.API.Master.TokenId());
+                case "AddInstance":
+                    Told = (IW4MAdmin.Application.API.Master.ApiInstance)args![0]!;
+                    return Task.FromResult(DispatchProxy.Create<Refit.IApiResponse<IW4MAdmin.Application.API.Master.ResultMessage>, Accepted>());
+                default:
+                    return null;
+            }
+        }
+    }
+
+    public class Accepted : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? method, object?[]? args) =>
+            method!.ReturnType == typeof(HttpStatusCode) ? HttpStatusCode.OK : null;
     }
 
     private static void Set(Server server, string property, object value) =>
         typeof(Server).GetProperty(property, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(server, value);
+
+    /// <summary>What it asks where players connect. The networks can be made after it</summary>
+    internal static void SetNetworks(Server server, Func<IServerNetworkProvider[]> providers) =>
+        typeof(Server).GetField("_networks", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(server, new ServerNetworks(Later(providers), NullLogger<ServerNetworks>.Instance));
+
+    private static IEnumerable<IServerNetworkProvider> Later(Func<IServerNetworkProvider[]> providers)
+    {
+        foreach (var provider in providers()) yield return provider;
+    }
 
     /// <summary>What a server gets when it is set up, which those here are not</summary>
     internal static void SetProxiedPlayers(Server server, IServerNetworks networks, TimeProvider? time = null)
@@ -247,7 +307,7 @@ public class GroupTests : IDisposable
         var gone = _servers[1];
         _servers.Remove(gone);
         await _networks.OnMonitoringStopped(new MonitorStopEvent { Server = gone, Source = gone }, CancellationToken.None);
-        Assert.Null(gone.JoinAddress);
+        Assert.Equal(new ServerJoinAddress("203.0.113.5", 29850), gone.JoinAddress); // until it is gone
         Assert.Null(gone.ProxyAddress);
         Assert.Equal([_servers[0].Id], ServerNetworkMerge.MonitoredIds(Assert.Single(_groups.GetNetworks())));
         await Update();
@@ -273,7 +333,7 @@ public class GroupTests : IDisposable
         _configuration.Networks = null!; // the file was read again
         await UpdateAll();
         Assert.Empty(_groups.GetNetworks());
-        Assert.All(_servers, server => Assert.Null(server.JoinAddress));
+        Assert.All(_servers, server => Assert.Null(server.JoinPort)); // still behind the proxy, so nobody can connect to them
     }
 
     [Fact]
@@ -538,14 +598,60 @@ public class GroupTests : IDisposable
     public async Task Servers_of_a_network_hide_the_address_they_are_monitored_at()
     {
         var ordinary = Monitored("ordinary", 7);
-        await _managed.OnMonitoringStarted(new MonitorStartEvent { Server = ordinary, Source = ordinary }, CancellationToken.None);
         Assert.Null(ordinary.JoinAddress); // any other server is left alone
+        Assert.Equal(7, ordinary.JoinPort);
 
+        // monitored from the start, before there is a network to group it in
+        var unknown = new ServerJoinAddress(null!, null);
+        var (alpha, bravo) = (_servers[0], _servers[1]);
+        _servers.Clear();
+        await Start();
+        Assert.Equal((unknown, unknown), (alpha.JoinAddress, bravo.JoinAddress));
+        Assert.Empty(await OnMasterList(alpha, bravo));
+
+        // the network is known now, but this server is not in it yet
+        _servers.Add(alpha);
         await Update();
-        _servers[1].JoinAddress = null;
-        await _managed.OnMonitoringStarted(new MonitorStartEvent { Server = _servers[1], Source = _servers[1] }, CancellationToken.None);
-        Assert.NotNull(_servers[1].JoinAddress);
-        Assert.Null(_servers[1].JoinPort); // which keeps it off the master list
+        Assert.Equal([alpha.Id], ServerNetworkMerge.MonitoredIds(Assert.Single(_groups.GetNetworks())));
+        Assert.Equal(new ServerJoinAddress("203.0.113.5", 29850), bravo.JoinAddress);
+        Assert.Equal(["203.0.113.5:29850", "203.0.113.5:29850", "127.0.0.1:7"], await OnMasterList(alpha, bravo, ordinary));
+
+        // nor is it an ordinary one while it is being removed
+        var removing = new List<ServerJoinAddress?>();
+        Fakes.Removing = id =>
+        {
+            if (id == bravo.Id) removing.Add(bravo.JoinAddress);
+        };
+        _configuration.Networks = [];
+        await UpdateAll();
+        Assert.Equal([unknown], removing);
+        Assert.Null(bravo.JoinAddress);
+    }
+
+    [Fact]
+    public async Task A_network_whose_public_address_cannot_be_found_is_not_listed()
+    {
+        _proxy.Address = "0.0.0.0:29850"; // and IW4MAdmin could not find out its own
+        await Update();
+        Assert.Equal(new ServerJoinAddress(null!, 29850), _servers[0].JoinAddress);
+        Assert.Empty(await OnMasterList(_servers[0]));
+    }
+
+    /// <summary>It is not one that was added for the network, so only its connection says that it is in there</summary>
+    [Fact]
+    public async Task Servers_in_the_settings_hide_their_address_too_once_they_are_controlled_through_the_network()
+    {
+        var bravo = _servers[1];
+        _servers.Clear();
+        _appConfig.Servers = [new ServerConfiguration { IPAddress = "127.0.0.1", Port = 29862 }];
+        Assert.Equal([29861], (await Start()).Select(server => server.Port));
+        Set(bravo, "Connection", (await _groups.ConnectAsync(bravo, _appConfig.Servers[0], CancellationToken.None))!);
+        Assert.Null(bravo.JoinPort);
+        Assert.Empty(await OnMasterList(bravo));
+
+        _servers.Add(bravo);
+        await Update();
+        Assert.Equal(["203.0.113.5:29850"], await OnMasterList(bravo));
     }
 
     [Fact]
@@ -1169,8 +1275,11 @@ public class GroupTests : IDisposable
             return Fails ? Task.FromException<Server?>(new SharedLibraryCore.Exceptions.ServerException("down")) : Task.FromResult<Server?>(null);
         }
 
+        public Action<string>? Removing { get; set; }
+
         private Task<bool> Remove(string id)
         {
+            Removing?.Invoke(id);
             Removed.Add(id);
             return Task.FromResult(true);
         }

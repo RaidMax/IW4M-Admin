@@ -37,6 +37,7 @@ internal sealed class TestNetwork : IDisposable
         Manager.Servers = Servers;
         Groups = new NetworkGroups(NullLogger<NetworkGroups>.Instance, settings, Networks, appConfig,
             new ManagedServers(NullLogger<ManagedServers>.Instance, appConfig, TimeProvider.System), TimeProvider.System) { PositionsDirectory = null };
+        Servers.ForEach(server => GroupTests.SetNetworks(server, () => [Groups]));
     }
 
     public NetworkLink Link => ((ConcurrentDictionary<string, NetworkLink>)typeof(NetworkGroups).GetField("_links", Hidden)!.GetValue(Groups)!).Values.Single();

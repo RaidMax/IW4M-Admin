@@ -15,6 +15,9 @@ public sealed record ServerNetwork
     /// <summary>What players know the network as</summary>
     public required string Name { get; init; }
 
+    /// <summary>Where players connect to it, and to each of its servers. Not known until the network has said so</summary>
+    public ServerJoinAddress JoinAddress { get; init; } = new(null, null);
+
     public IReadOnlyList<ServerNetworkMember> Servers { get; init; } = [];
 
     /// <summary>If players can be moved with <see cref="Interfaces.IServerNetworks.MoveAsync"/></summary>

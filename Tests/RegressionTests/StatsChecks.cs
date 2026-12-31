@@ -87,7 +87,7 @@ static class StatsChecks
         var cache = new Data.Helpers.LookupCache<EFServer>(NullLogger<Data.Helpers.LookupCache<EFServer>>.Instance, factory);
         await cache.InitializeAsync();
         var statManager = new StatManager(NullLogger<StatManager>.Instance, factory,
-            new StatsConfiguration { EnableAdvancedMetrics = true, TopPlayersMinPlayTime = 0 }, null!, cache);
+            new StatsConfiguration { EnableAdvancedMetrics = true, TopPlayersMinPlayTime = 0 }, null!, cache, new IW4MAdmin.Application.Misc.CustomStatsRegistration());
         IW4MAdmin.Plugins.Stats.Plugin.ServerManager = manager;
         Utilities.CurrentLocalization = new SharedLibraryCore.Localization.Layout(new Dictionary<string, string>())
         { LocalizationName = "en-US" };
@@ -169,8 +169,6 @@ public class ManagerProxy : DispatchProxy
     protected override object? Invoke(MethodInfo? method, object?[]? args) => method!.Name switch
     {
         "GetServers" => Servers,
-        "get_CustomTopStatsTransformers" => new List<Func<IList<ITopStatsMutable>, long?, string, Task>>(),
-        "get_CustomStatsMetrics" => new List<Func<Dictionary<int, List<Data.Models.EFMeta>>, long?, string, bool, Task>>(),
         _ => method.ReturnType.IsValueType ? Activator.CreateInstance(method.ReturnType) : null
     };
 }

@@ -5,7 +5,6 @@ using IW4MAdmin.Plugins.Plulocity.Models;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
-using SharedLibraryCore.Events.Server;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
 
@@ -57,7 +56,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
     public event Action<IManager, string, string, string>? HasSameAddress;
 
     /// <summary>The network that a server at this address was added for, or null if it was not</summary>
-    public string? NetworkOf(ServerConfiguration server) => _managed.GetValueOrDefault(server.Endpoint)?.NetworkId;
+    public string? NetworkOf(string address) => _managed.GetValueOrDefault(address)?.NetworkId;
 
     /// <summary>The servers to monitor from the start, whether they are up or not</summary>
     public async Task<IReadOnlyList<ServerConfiguration>> StartWithAsync(IManager manager, string networkId,
@@ -211,7 +210,7 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
 
     private async Task RemoveAsync(IManager manager, string key, string reason, CancellationToken token)
     {
-        if (!_managed.TryRemove(key, out var managed))
+        if (!_managed.TryGetValue(key, out var managed))
         {
             return;
         }
@@ -219,25 +218,14 @@ public class ManagedServers(ILogger<ManagedServers> logger, ApplicationConfigura
         // it was added there in the meantime, so it is up to them now
         if (appConfig.Servers?.Any(server => server.Endpoint == key) ?? false)
         {
+            _managed.TryRemove(key, out _);
             return;
         }
 
         logger.LogInformation("Removing {Server} at {Address}, as {Reason}", managed.Name, key, reason);
         await manager.RemoveServerAsync(key, false, token);
-    }
-
-    /// <summary>
-    /// Players cannot use the address that a server of a network is monitored at, so that must not be shown until the
-    /// network's is known
-    /// </summary>
-    public Task OnMonitoringStarted(MonitorStartEvent startEvent, CancellationToken token)
-    {
-        if (startEvent.Server is Server { Connection: Link.LinkConnection } server)
-        {
-            server.JoinAddress ??= new ServerJoinAddress(null, null);
-        }
-
-        return Task.CompletedTask;
+        // not before, as it is still monitored until then, and players cannot use its address
+        _managed.TryRemove(key, out _);
     }
 
     /// <summary>What IW4MAdmin needs to monitor a server, or null if that is not known or not wanted</summary>

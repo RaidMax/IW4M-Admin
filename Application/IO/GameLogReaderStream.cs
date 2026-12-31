@@ -19,11 +19,8 @@ using ILogger = Microsoft.Extensions.Logging.ILogger;
 namespace IW4MAdmin.Application.IO;
 
 /// <summary>
-/// Reads a game log over one HTTP response that does not end. The server sends a line of JSON whenever the game has logged
-/// something, and an empty one now and then to show that it is there. After a lost connection it goes on where it was.
-/// <para>
-/// The address is that of a log server with the scheme <see cref="Scheme"/>: http+stream://user:password@host:port
-/// </para>
+/// Reads a game log over one HTTP response that does not end, with a line of JSON for each event and an empty one now and
+/// then. After a lost connection it goes on where it was. The address is http+stream://user:password@host:port
 /// </summary>
 internal sealed class GameLogReaderStream : IGameLogReader
 {

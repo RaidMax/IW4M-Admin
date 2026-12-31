@@ -1,17 +1,7 @@
 namespace SharedLibraryCore.Helpers;
 
 /// <summary>
-/// Canonical handling for performance-bucket codes. A null/empty code in
-/// <c>IW4MAdminSettings.PerformanceBucketCode</c> represents the implicit
-/// "default" bucket — same logical pool as a server explicitly tagged
-/// <c>"default"</c>. Centralising the normalisation here avoids the
-/// historical inconsistency where seed loops, query filters, and writers
-/// each picked a different fallback (<c>"null"</c> vs <c>""</c> vs SQL
-/// NULL FK) and silently produced empty leaderboards.
-///
-/// Lives in SharedLibraryCore so both base Stats and SharedLibraryCore-level
-/// helpers (e.g. <see cref="PerformanceBucketClassifier"/>) can share one
-/// normaliser instead of redefining it per layer.
+/// Normalizes codes of performance buckets. No code means the "default" bucket
 /// </summary>
 public static class PerformanceBucketCodes
 {

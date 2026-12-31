@@ -51,6 +51,7 @@ namespace SharedLibraryCore
         protected readonly string CustomSayName;
         protected readonly DefaultSettings DefaultSettings;
         protected readonly ILogger ServerLogger;
+        private readonly IServerNetworks _networks;
         protected List<string> BroadcastMessages;
         protected int ConnectionErrors;
         protected string FSGame;
@@ -90,6 +91,7 @@ namespace SharedLibraryCore
             RConConnectionFactory = rconConnectionFactory;
             ServerLogger = logger;
             DefaultSettings = serviceProvider.GetRequiredService<DefaultSettings>();
+            _networks = serviceProvider.GetRequiredService<IServerNetworks>();
             PerformanceCode = string.IsNullOrWhiteSpace(ServerConfig.PerformanceBucketCode)
                 ? "default"
                 : ServerConfig.PerformanceBucketCode.ToLowerInvariant();
@@ -144,9 +146,9 @@ namespace SharedLibraryCore
         public int? ZombieRoundNumber { get; set; }
 
         /// <summary>
-        /// Where players connect, if that is not where the server is monitored. Set by plugins. Null means it is the same.
+        /// Where players connect, if that is not where the server is monitored: that of its network. Null means it is the same.
         /// </summary>
-        public ServerJoinAddress JoinAddress { get; set; }
+        public ServerJoinAddress JoinAddress => _networks.Find(this)?.JoinAddress;
 
         /// <summary>
         /// Address of the proxy that players come through, if there is one. Set by plugins. The game can list a player
@@ -157,7 +159,7 @@ namespace SharedLibraryCore
         /// <summary>
         /// Port players connect to, or null if it is not known
         /// </summary>
-        public int? JoinPort => JoinAddress is null ? ListenPort : JoinAddress.Port;
+        public int? JoinPort => JoinAddress is { } address ? address.Port : ListenPort;
 
         public int ClientNum
         {

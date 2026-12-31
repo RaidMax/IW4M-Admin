@@ -6,16 +6,8 @@ using SharedLibraryCore.Interfaces;
 namespace SharedLibraryCore.Helpers;
 
 /// <summary>
-/// Determines whether a performance bucket should be treated as a "zombies bucket"
-/// based on the live server population, replacing the legacy hardcoded literal
-/// "zombies" bucket-code check. A bucket counts as zombies when more than
-/// <see cref="DefaultZombieRatioThreshold"/> of the live servers tagged to that
-/// bucket pass <see cref="Utilities.IsZombieServer(IGameServer)"/>.
-///
-/// Single source of truth for both base Stats (StatManager) and the premium
-/// ZombieStats plugin so admins can name buckets freely (e.g. "T4 - Zombies",
-/// "Comp Zombies") without losing zombie-specific top-stats columns or the
-/// KDR-suppression rule.
+/// Tells if a performance bucket is for zombies by the servers in it, so it can have any name.
+/// It is when more than <see cref="DefaultZombieRatioThreshold"/> of them are zombie servers
 /// </summary>
 public static class PerformanceBucketClassifier
 {

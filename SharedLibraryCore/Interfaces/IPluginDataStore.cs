@@ -1,18 +1,9 @@
 namespace SharedLibraryCore.Interfaces;
 
 /// <summary>
-/// A handle to a plugin's own isolated data directory on disk — <c>Plugins/&lt;plugin&gt;/</c>, next to
-/// the plugin binary. Inject <c>IPluginDataStore&lt;YourPlugin&gt;</c> to read and write files your
-/// plugin owns (caches, exports, seeded assets — anything that is not a routed config or database).
-///
-/// The folder name is derived from the plugin's own assembly and the directory is created on first
-/// access; callers only ever use relative paths inside it. This mirrors PaperMC's
-/// <c>getDataFolder()</c>: the host owns "where", the plugin owns "what".
+/// A plugin's own directory for its files, <c>Plugins/&lt;plugin&gt;/</c>. It is created when it is first used
 /// </summary>
-/// <typeparam name="TPlugin">
-/// The plugin's own type (any type defined in the plugin assembly). Its assembly identifies the
-/// folder, so the same instance is shared by everything in that plugin.
-/// </typeparam>
+/// <typeparam name="TPlugin">any type of the plugin</typeparam>
 public interface IPluginDataStore<TPlugin>
 {
     /// <summary>

@@ -1,14 +1,7 @@
 namespace SharedLibraryCore.Events.Game.GameScript.Zombie;
 
 /// <summary>
-/// Match-level event fired when the map's power state changes — power switch hit,
-/// pylon repaired (TranZit), bus power lost, etc. Distinct from <see cref="ZE"/>
-/// player-action events because power is a world property, not a player property.
-///
-/// Attribution is optional. When a player triggers the change (use trigger fired)
-/// the wire format includes the player block and <see cref="Origin"/> is populated.
-/// When the world flips state (TranZit bus power loss, scripted auto-activation)
-/// <see cref="Origin"/> is null and <see cref="Source"/> is <see cref="PowerSource.World"/>.
+/// The power was turned on or off. <see cref="Origin"/> is null if no player did it, like when the TranZit bus loses it
 /// </summary>
 public class PowerStateChangeGameEvent : GameEventV2
 {

@@ -1005,12 +1005,11 @@ namespace IW4MAdmin
             }
         }
 
-        /// <summary>The address the server says it has (<c>net_ip</c>), which can differ from the configured one.</summary>
         private string _reportedAddress;
 
         /// <summary>
-        /// Where older versions stored this server: under the address it reports instead of the one in the
-        /// configuration. Null when that says nothing, or another server could be the one stored there.
+        /// Servers used to be stored under the address they report (net_ip) instead of the configured one.
+        /// Null if this one doesn't report any, or if another server could be the one stored there
         /// </summary>
         private string GetPreviousEndPoint()
         {
@@ -1044,8 +1043,6 @@ namespace IW4MAdmin
                     "address to keep them", Id, similar.EndPoint);
             }
         }
-
-        private static readonly SemaphoreSlim PerformanceBucketLock = new(1, 1);
 
         public async Task EnsureServerAdded()
         {
@@ -1102,33 +1099,6 @@ namespace IW4MAdmin
             {
                 gameServer.HostName = ServerName;
                 context.Entry(gameServer).Property(property => property.HostName).IsModified = true;
-            }
-
-            var normalizedPerformanceCode = PerformanceCode?.ToLowerInvariant();
-            if (gameServer.PerformanceBucket?.Code != normalizedPerformanceCode && !string.IsNullOrEmpty(normalizedPerformanceCode))
-            {
-                // Servers start in parallel and often share a bucket.
-                await PerformanceBucketLock.WaitAsync();
-                try
-                {
-                    var bucket = await context.Set<Data.Models.Client.Stats.EFPerformanceBucket>()
-                        .FirstOrDefaultAsync(b => b.Code == normalizedPerformanceCode);
-
-                    if (bucket == null)
-                    {
-                        bucket = new Data.Models.Client.Stats.EFPerformanceBucket { Code = normalizedPerformanceCode };
-                        context.Add(bucket);
-                        await context.SaveChangesAsync();
-                    }
-
-                    gameServer.PerformanceBucketId = bucket.PerformanceBucketId;
-                }
-                finally
-                {
-                    PerformanceBucketLock.Release();
-                }
-
-                context.Entry(gameServer).Property(p => p.PerformanceBucketId).IsModified = true;
             }
 
             if (gameServer.IsPasswordProtected != !string.IsNullOrEmpty(GamePassword))
@@ -1841,6 +1811,7 @@ namespace IW4MAdmin
 
             if (logReader is not null)
             {
+                logReader = MatchHeaderReader.Wrap(logReader, EventParser);
                 LogPath = string.Empty;
             }
 

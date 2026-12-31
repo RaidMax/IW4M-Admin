@@ -19,16 +19,7 @@ using Stats.Helpers;
 namespace Stats.Client
 {
     /// <summary>
-    /// Computes log-normal distribution parameters and Z-scores for player performance,
-    /// scoped per server and per performance bucket. During initialization, it builds two caches:
-    /// <list type="bullet">
-    ///   <item><b>Distribution cache</b> — fits a log-normal (mean/sigma) to each server's and
-    ///     each bucket's player performance values (⅓ Elo + ⅔ Skill). Refreshed hourly (1 min in dev).</item>
-    ///   <item><b>Max Z-score cache</b> — tracks the highest playtime-weighted average Z-score per bucket,
-    ///     used to normalize raw Z-scores into a 0–1 performance rating. Refreshed every 30 min.</item>
-    /// </list>
-    /// These caches are keyed by serverId (for per-server lookups) and by bucket code
-    /// (for cross-server aggregate rankings within a bucket).
+    /// Works out how performance is distributed on each server and in each performance bucket, to rate players against it
     /// </summary>
     public class ServerDistributionCalculator(
         IDatabaseContextFactory contextFactory,
@@ -83,22 +74,8 @@ namespace Stats.Client
                     distributions.Add(serverId.ToString(), distributionParams);
                 }
 
-                // Bucket-level distribution fits.
-                //
-                // DB stores PerformanceBucket.Code lower-cased (IW4MServer normalises
-                // via ToLowerInvariant on insert), but IW4MAdminSettings may have
-                // mixed case ("Zombies") or omit the code entirely. Both situations
-                // historically produced empty caches because the iterator-side
-                // fallback ("null", "") never matched the DB filter. PerformanceBucketCodes
-                // collapses both to the canonical "default" string and lower-cases
-                // explicit codes, making the cache key, the LINQ comparison, and
-                // PerformanceBucketCodes.IsDefault all agree.
-                //
-                // The default-bucket OR-clause picks up legacy rows whose bucket FK
-                // is still NULL (servers that never had PerformanceBucketCode set,
-                // or were registered before the bucket column existed). Without this,
-                // a freshly-deployed bucket-aware build sees zero default-bucket data
-                // until every server is manually backfilled.
+                // Codes are stored in lower case, but can be written in any case or left out in the settings. Servers from
+                // before there were buckets have none, and belong to the default one.
                 foreach (var performanceBucket in BucketsOf(servers))
                 {
                     var bucketConfig = ResolveBucket(performanceBucket);
@@ -127,23 +104,8 @@ namespace Stats.Client
             // distribution cache populated first so each maxZScore seed sees fresh data.
             await distributionCache.GetCacheItem(DistributionCacheKey, CancellationToken.None);
 
-            // Per-bucket max-z seed.
-            //
-            // Replaces the previous implementation, which read EFClientStatistics.ZScore
-            // (per-server fits) and took the max of playtime-weighted averages across
-            // a bucket. That model conflated per-server distributions: a single
-            // low-population server with a degenerate sigma fit produced per-row
-            // z-scores in the hundreds, and the aggregation pulled that outlier into
-            // the bucket-wide max. The poisoned max became the rating denominator
-            // (Rating = (z+3) / (max+z+3) * 1000), compressing every other player's
-            // rating in the bucket to single-digit percent.
-            //
-            // The new model derives max-z from the bucket-fitted log-normal in
-            // distributionCache: take the playtime-weighted Performance per qualifying
-            // client across the bucket, find the maximum, transform to z once. This
-            // gives a max in the same z-space the aggregate writer produces, with no
-            // dependence on the per-server ZScore column. A pathological per-server
-            // fit can no longer leak into bucket math.
+            // the highest z-score of a bucket comes from the distribution of the whole bucket. The scores stored for
+            // each server are on different scales, and a server with few players can have extreme ones
             foreach (var performanceBucket in BucketsOf(await LoadServers()))
             {
                 CacheMaxZScore(performanceBucket);
@@ -215,10 +177,7 @@ namespace Stats.Client
                     var distributions = await distributionCache.GetCacheItem(DistributionCacheKey, token);
                     if (!distributions.TryGetValue(localPerformanceBucket, out var bucketDist) || bucketDist.Sigma == 0)
                     {
-                        // No bucket distribution available (cold start or empty bucket).
-                        // Leave max as 0; the rating writer treats max==0 as "not ready"
-                        // and skips the aggregate insert until the next refresh. Rare
-                        // and self-healing.
+                        // cold start or empty bucket. No ratings are written while it is 0
                         return 0.0;
                     }
 
@@ -233,9 +192,8 @@ namespace Stats.Client
                         .Where(stat => stat.Server.PerformanceBucket.Code == localPerformanceBucket
                                        || (isDefaultBucket && stat.Server.PerformanceBucketId == null))
                         .GroupBy(stat => stat.ClientId)
-                        // Performance is [NotMapped] so we recompute the composite inline
-                        // (same formula as the distribution fit and the aggregate writer's
-                        // ranking comparison — three call sites must agree exactly).
+                        // Performance is not mapped. This must be the same formula as in the distribution and the
+                        // ranking of the aggregate
                         .Select(g => g.Sum(s => (s.EloRating / 3.0 + s.Skill * 2.0 / 3.0) * s.TimePlayed)
                                      / g.Sum(s => s.TimePlayed))
                         .MaxAsync(p => (double?)p, token);
@@ -245,9 +203,7 @@ namespace Stats.Client
                         return 0.0;
                     }
 
-                    // Single transform to z-space via the bucket distribution. Negative
-                    // z would mean every qualifying client is below the bucket mean —
-                    // floor at 0 so the rating denominator stays sane.
+                    // negative if everybody is below the mean of the bucket
                     var maxZ = (Math.Log(maxWeightedPerformance.Value) - bucketDist.Mean) / bucketDist.Sigma;
                     return Math.Max(0.0, maxZ);
                 }, MaxZScoreCacheKey, new[] { performanceBucket },

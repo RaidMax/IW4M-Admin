@@ -40,7 +40,7 @@ public class DisclosureAndAuditTests
         var translations = new SharedLibraryCore.Localization.TranslationLookup { Set = new Dictionary<string, string>() };
         return new WebfrontDataService(harness.Manager, null!, null!, null!, database.Clients, meta!, null!, null!,
             search!, null!, null!, accessor, null!, null!, database.Factory, null!, null!, null!, translations,
-            harness.Configuration, [], [], null!, null!);
+            harness.Configuration, [], [], null!, null!, null!);
     }
 
     /// <summary>GET api/client/search carries no [Authorize]; this is what keeps IPs away from guests.</summary>

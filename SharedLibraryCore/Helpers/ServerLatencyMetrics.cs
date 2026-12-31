@@ -32,17 +32,8 @@ public class ServerLatencyMetrics(double alpha = 0.3)
     }
 
     /// <summary>
-    /// Sliding-window median of log ingest latency in milliseconds — the one-way path
-    /// a natural game-side log event traverses: game writes log line → GLS file poll →
-    /// GLS forward → IW4MAdmin parse. Does NOT include RCon out-leg (use
-    /// <see cref="RconRoundTripMs"/>/2 to compose a probe round-trip if needed) nor
-    /// C#-side semaphore/flood-protect/retry.
-    /// Computed per-sample by subtracting estimated one-way RCon delivery (rtt/2) from
-    /// the measured probe-to-parse window, then aggregated as a median over the most
-    /// recent <see cref="LogIngestWindowSize"/> samples. Median rejects per-sample
-    /// outliers from probe-vs-poll-cycle phase aliasing.
-    /// Requires GSC companion + established RCon RTT. Returns null until at least
-    /// <see cref="MinLogIngestSamples"/> samples are in the window.
+    /// Median time in milliseconds from the game writing a line to its log until it is parsed, without the RCon part.
+    /// Needs the GSC and at least <see cref="MinLogIngestSamples"/> samples, and is null until then.
     /// </summary>
     public double? GameLogIngestMs
     {

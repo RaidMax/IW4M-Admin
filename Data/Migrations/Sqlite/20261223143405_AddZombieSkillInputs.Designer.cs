@@ -391,9 +391,6 @@ namespace Data.Migrations.Sqlite
                     b.Property<int?>("MeansOfDeathId")
                         .HasColumnType("INTEGER");
 
-                    b.Property<int?>("PerformanceBucketId")
-                        .HasColumnType("INTEGER");
-
                     b.Property<int>("ReceivedHitCount")
                         .HasColumnType("INTEGER");
 
@@ -423,8 +420,6 @@ namespace Data.Migrations.Sqlite
                     b.HasIndex("HitLocationId");
 
                     b.HasIndex("MeansOfDeathId");
-
-                    b.HasIndex("PerformanceBucketId");
 
                     b.HasIndex("ServerId");
 
@@ -1880,10 +1875,6 @@ namespace Data.Migrations.Sqlite
                         .WithMany()
                         .HasForeignKey("MeansOfDeathId");
 
-                    b.HasOne("Data.Models.Client.Stats.EFPerformanceBucket", "PerformanceBucket")
-                        .WithMany()
-                        .HasForeignKey("PerformanceBucketId");
-
                     b.HasOne("Data.Models.Server.EFServer", "Server")
                         .WithMany()
                         .HasForeignKey("ServerId");
@@ -1901,8 +1892,6 @@ namespace Data.Migrations.Sqlite
                     b.Navigation("HitLocation");
 
                     b.Navigation("MeansOfDeath");
-
-                    b.Navigation("PerformanceBucket");
 
                     b.Navigation("Server");
 

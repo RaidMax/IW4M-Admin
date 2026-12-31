@@ -46,12 +46,6 @@ namespace Data.Migrations.Postgresql
                 type: "integer",
                 nullable: true);
 
-            migrationBuilder.AddColumn<int>(
-                name: "PerformanceBucketId",
-                table: "EFClientHitStatistics",
-                type: "integer",
-                nullable: true);
-
             migrationBuilder.CreateTable(
                 name: "EFClientStatTags",
                 columns: table => new
@@ -382,11 +376,6 @@ namespace Data.Migrations.Postgresql
                 column: "PerformanceBucketId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_EFClientHitStatistics_PerformanceBucketId",
-                table: "EFClientHitStatistics",
-                column: "PerformanceBucketId");
-
-            migrationBuilder.CreateIndex(
                 name: "IX_EFClientStatTagValues_ClientId",
                 table: "EFClientStatTagValues",
                 column: "ClientId");
@@ -453,13 +442,6 @@ namespace Data.Migrations.Postgresql
                 columns: new[] { "ServerId", "GameMatchId", "MatchEndDate" });
 
             migrationBuilder.AddForeignKey(
-                name: "FK_EFClientHitStatistics_EFPerformanceBuckets_PerformanceBucke~",
-                table: "EFClientHitStatistics",
-                column: "PerformanceBucketId",
-                principalTable: "EFPerformanceBuckets",
-                principalColumn: "PerformanceBucketId");
-
-            migrationBuilder.AddForeignKey(
                 name: "FK_EFClientRankingHistory_EFPerformanceBuckets_PerformanceBuck~",
                 table: "EFClientRankingHistory",
                 column: "PerformanceBucketId",
@@ -477,10 +459,6 @@ namespace Data.Migrations.Postgresql
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropForeignKey(
-                name: "FK_EFClientHitStatistics_EFPerformanceBuckets_PerformanceBucke~",
-                table: "EFClientHitStatistics");
-
             migrationBuilder.DropForeignKey(
                 name: "FK_EFClientRankingHistory_EFPerformanceBuckets_PerformanceBuck~",
                 table: "EFClientRankingHistory");
@@ -530,10 +508,6 @@ namespace Data.Migrations.Postgresql
                 name: "IX_EFClientRankingHistory_PerformanceBucketId",
                 table: "EFClientRankingHistory");
 
-            migrationBuilder.DropIndex(
-                name: "IX_EFClientHitStatistics_PerformanceBucketId",
-                table: "EFClientHitStatistics");
-
             migrationBuilder.DropColumn(
                 name: "PerformanceBucketId",
                 table: "EFServers");
@@ -541,10 +515,6 @@ namespace Data.Migrations.Postgresql
             migrationBuilder.DropColumn(
                 name: "PerformanceBucketId",
                 table: "EFClientRankingHistory");
-
-            migrationBuilder.DropColumn(
-                name: "PerformanceBucketId",
-                table: "EFClientHitStatistics");
         }
     }
 }

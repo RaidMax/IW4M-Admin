@@ -498,7 +498,7 @@ namespace IW4MAdmin
 
                 if (E is ClientMessageEvent { Source: GameEvent.EventSource.Log } logged)
                 {
-                    await OnClientNamed(E.Origin, logged.ClientSlotNumber, logged.ClientName, GameEvent.EventSource.Log);
+                    await OnClientNameUpdated(E.Origin, logged.ClientSlotNumber, logged.ClientName, GameEvent.EventSource.Log);
                 }
 
                 if (E.Type == GameEvent.EventType.ConnectionLost)
@@ -1153,7 +1153,7 @@ namespace IW4MAdmin
 
             client.Ping = origin.Ping;
             client.Score = origin.Score;
-            await OnClientNamed(client, origin.ClientNumber, origin.Name, GameEvent.EventSource.Status);
+            await OnClientNameUpdated(client, origin.ClientNumber, origin.Name, GameEvent.EventSource.Status);
 
             // update their IP if it hasn't been set yet
             if (client.IPAddress == null &&
@@ -1190,7 +1190,7 @@ namespace IW4MAdmin
         /// Takes over the name of someone who changed it while they are on. Status and the game log can spell the same
         /// name differently, and either can be late, so a name is only new if its source had another one before
         /// </summary>
-        private async Task OnClientNamed(EFClient client, int clientNumber, string name, GameEvent.EventSource source)
+        private async Task OnClientNameUpdated(EFClient client, int clientNumber, string name, GameEvent.EventSource source)
         {
             // bots, and players without an id of their own, are known by their name
             var isKnownByName = client.IsBot;

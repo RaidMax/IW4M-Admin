@@ -1,8 +1,10 @@
-﻿using Microsoft.AspNetCore.Components;
+﻿using IW4MAdmin.Plugins.Stats;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 using SharedLibraryCore;
 using SharedLibraryCore.Dtos;
+using SharedLibraryCore.Interfaces;
 using Stats.Dtos;
 using WebfrontCore.Core.Services;
 
@@ -18,6 +20,7 @@ public partial class AdvancedStats
 
     [Parameter] public int ClientId { get; set; }
     [SupplyParameterFromQuery] public string? serverId { get; set; }
+    [SupplyParameterFromQuery(Name = "category")] public string? performanceBucket { get; set; }
 
     [PersistentState(AllowUpdates = true)] public AdvancedStatsState? State { get; set; }
 
@@ -31,6 +34,7 @@ public partial class AdvancedStats
     private const int DefaultTableRowCount = 10;
     private int _lastLoadedId;
     private string? _lastLoadedServerId;
+    private string? _lastLoadedBucket;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -40,7 +44,8 @@ public partial class AdvancedStats
         if (State?.Stats != null &&
             _lastLoadedId == ClientId &&
             State.Stats.ClientId == ClientId &&
-            EqualityComparer<string?>.Default.Equals(_lastLoadedServerId, serverId))
+            EqualityComparer<string?>.Default.Equals(_lastLoadedServerId, serverId) &&
+            EqualityComparer<string?>.Default.Equals(_lastLoadedBucket, performanceBucket))
         {
             // Verify server endpoint match if serverId param is provided
             if (serverId == null || State.Stats.ServerEndpoint == serverId)
@@ -54,15 +59,23 @@ public partial class AdvancedStats
         {
             State ??= new AdvancedStatsState();
 
-            State.Stats = await DataService.GetClientStatisticsAsync(ClientId, serverId);
+            State.Stats = await DataService.GetClientStatisticsAsync(ClientId, serverId, performanceBucket);
             _lastLoadedId = ClientId;
             _lastLoadedServerId = serverId;
+            _lastLoadedBucket = performanceBucket;
 
             GenerateMenu();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            NavManager.NavigateTo("/client/" + ClientId);
+            Logger.LogError(ex, "Failed to load advanced stats for client {ClientId}", ClientId);
+            // NavigateTo while prerendering throws a NavigationException that surfaced as an
+            // unobserved task exception (278 in one DB outage). The interactive pass runs this
+            // again and redirects then if the load still fails.
+            if (RendererInfo.IsInteractive)
+            {
+                NavManager.NavigateTo("/client/" + ClientId);
+            }
         }
     }
 
@@ -98,24 +111,27 @@ public partial class AdvancedStats
     {
         if (Stats == null) return;
 
-        MenuItems = new SideContextMenuItems
+        var items = new List<SideContextMenuItem>
         {
-            MenuTitle = AppState.Loc("WEBFRONT_CONTEXT_MENU_GLOBAL_GAME"),
-            Items = Stats.Servers.Select(server => new SideContextMenuItem
-            {
-                IsLink = true,
-                Reference = $"/client/{ClientId}/stats?serverId={server.Endpoint}",
-                Title = server.Name.StripColors(),
-                IsActive = Stats.ServerEndpoint == server.Endpoint,
-                Meta = server.Game.ToString(),
-                IsCollapse = true
-            }).Prepend(new SideContextMenuItem
+            new()
             {
                 IsLink = true,
                 Reference = $"/client/{ClientId}/stats",
                 Title = AppState.Loc("WEBFRONT_STATS_INDEX_ALL_SERVERS"),
-                IsActive = Stats.ServerEndpoint == null
-            }).ToList()
+                IsActive = serverId == null && performanceBucket == null
+            }
+        };
+
+        items.AddRange(StatsMenu.BuildItems(NavManager, $"/client/{ClientId}/stats", Stats.Servers,
+            AppState.Loc("WEBFRONT_STATS_INDEX_CATEGORIES"),
+            activeBucket: serverId == null ? performanceBucket : null,
+            activeServer: performanceBucket == null ? Stats.ServerEndpoint : null,
+            bucketFilter: performanceBucket));
+
+        MenuItems = new SideContextMenuItems
+        {
+            MenuTitle = AppState.Loc("WEBFRONT_CONTEXT_MENU_GLOBAL_GAME"),
+            Items = items
         };
     }
 
@@ -162,42 +178,8 @@ public partial class AdvancedStats
     private string GetOpenGraphImage()
     {
         return Stats?.ZScore is not null
-            ? $"{NavManager.BaseUri}images/stats/ranks/rank_{GetRankIconIndex(Stats.ZScore)}.png"
+            ? $"{NavManager.BaseUri}images/stats/ranks/rank_{Stats.ZScore.RankIconIndexForZScore()}.png"
             : $"{NavManager.BaseUri}images/icon.png";
-    }
-
-    private static int GetRankIconIndex(double? zScore)
-    {
-        if (zScore == null)
-        {
-            return 0;
-        }
-
-        const int zScoreRange = 3;
-        const int rankIconDivisions = 24;
-        const double divisionIncrement = (zScoreRange * 2) / (double)rankIconDivisions;
-        var rank = 1;
-
-        for (var i = rank; i <= rankIconDivisions; i++)
-        {
-            var bottom = Math.Round(-zScoreRange + (i - 1) * divisionIncrement, 5);
-            var top = Math.Round(-zScoreRange + i * divisionIncrement, 5);
-
-            if (zScore > bottom && zScore <= top)
-            {
-                return rank;
-            }
-
-            if (i == 1 && zScore < bottom
-                || i == rankIconDivisions && zScore > top)
-            {
-                return i;
-            }
-
-            rank++;
-        }
-
-        return 0;
     }
 
     public class AdvancedStatsState

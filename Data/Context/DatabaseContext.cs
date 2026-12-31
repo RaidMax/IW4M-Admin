@@ -9,6 +9,7 @@ using Data.Models.Client.Stats;
 using Data.Models.Client.Stats.Reference;
 using Data.Models.Misc;
 using Data.Models.Server;
+using Data.Models.Zombie;
 
 namespace Data.Context
 {
@@ -24,6 +25,7 @@ namespace Data.Context
 
         #region STATS
 
+        public DbSet<EFPerformanceBucket> PerformanceBuckets { get; set; }
         public DbSet<Models.Vector3> Vector3s { get; set; }
         public DbSet<EFACSnapshotVector3> SnapshotVector3s { get; set; }
         public DbSet<EFACSnapshot> ACSnapshots { get; set; }
@@ -37,6 +39,9 @@ namespace Data.Context
         public DbSet<EFClientHitStatistic> HitStatistics { get; set; }
         public DbSet<EFWeapon> Weapons { get; set; }
         public DbSet<EFWeaponAttachment> WeaponAttachments { get; set; }
+        
+        public DbSet<EFClientStatTag> ClientStatTags { get; set; }
+        public DbSet<EFClientStatTagValue> ClientStatTagValues { get; set; }
         public DbSet<EFMap> Maps { get; set; }
         
         #endregion
@@ -48,6 +53,18 @@ namespace Data.Context
         public DbSet<EFServerSnapshot> ServerSnapshots { get;set; }
         public DbSet<EFClientConnectionHistory> ConnectionHistory { get; set; }
 
+        #endregion
+        
+        #region Zombie
+        
+        public DbSet<ZombieMatch> ZombieMatches { get; set; }
+        public DbSet<ZombieMatchClientStat> ZombieMatchClientStats { get; set; }
+        public DbSet<ZombieRoundClientStat> ZombieRoundClientStats { get; set; }
+        public DbSet<ZombieAggregateClientStat> ZombieClientStatAggregates { get; set; }
+        public DbSet<ZombieClientStatRecord> ZombieClientStatRecords { get; set; }
+        public DbSet<ZombieEventLog> ZombieEvents { get; set; }
+        public DbSet<ZombieRoundDurationEma> ZombieRoundDurationEmas { get; set; }
+        
         #endregion
 
         private void SetAuditColumns()
@@ -61,10 +78,6 @@ namespace Data.Context
             {
                 throw new InvalidOperationException();
             }
-        }
-
-        public DatabaseContext(DbContextOptions<DatabaseContext> options) : base(options)
-        {
         }
 
         protected DatabaseContext(DbContextOptions options) : base(options)
@@ -175,7 +188,76 @@ namespace Data.Context
             modelBuilder.Entity<EFPenaltyIdentifier>().ToTable("EFPenaltyIdentifiers");
             modelBuilder.Entity<EFServerSnapshot>().ToTable(nameof(EFServerSnapshot));
             modelBuilder.Entity<EFClientConnectionHistory>().ToTable(nameof(EFClientConnectionHistory));
+            
+            modelBuilder.Entity<ZombieMatch>(ent =>
+            {
+                ent.ToTable($"EF{nameof(ZombieMatches)}");
+                // Index supports the GSC stitching lookup: TrackClient checks
+                // for an open match on this server with the same GameMatchId.
+                ent.HasIndex(m => new { m.ServerId, m.GameMatchId, m.MatchEndDate });
+            });
+            
+            modelBuilder.Entity<ZombieClientStat>(ent =>
+            {
+                ent.ToTable($"EF{nameof(ZombieClientStat)}s");
+                ent.HasOne(prop => prop.Client)
+                    .WithMany(prop => prop.ZombieClientStats)
+                    .HasForeignKey(prop => prop.ClientId);
+            });
 
+            modelBuilder.Entity<ZombieMatchClientStat>(ent =>
+            {
+                ent.ToTable($"EF{nameof(ZombieMatchClientStats)}");
+            });
+
+            modelBuilder.Entity<ZombieRoundClientStat>(ent =>
+            {
+                ent.ToTable($"EF{nameof(ZombieRoundClientStats)}");
+            });
+
+            modelBuilder.Entity<ZombieAggregateClientStat>(ent =>
+            {
+                ent.ToTable($"EF{nameof(ZombieClientStatAggregates)}");
+            });
+
+            modelBuilder.Entity<ZombieEventLog>(ent =>
+            {
+                ent.ToTable($"EF{nameof(ZombieEvents)}");
+                // Composite indexes for hot event-log filter paths:
+                //   • (MatchId, EventType): per-match event-type filters
+                //     (timeline rendering, "all gum events for match X" etc.).
+                //   • (SourceClientId, EventType): per-client lifetime
+                //     event-type counts (career bank ops, gum activations).
+                ent.HasIndex(e => new { e.MatchId, e.EventType });
+                ent.HasIndex(e => new { e.SourceClientId, e.EventType });
+            });
+
+            modelBuilder.Entity<ZombieClientStatRecord>(ent =>
+            {
+                ent.ToTable($"EF{nameof(ZombieClientStatRecords)}");
+            });
+
+            modelBuilder.Entity<ZombieRoundDurationEma>(ent =>
+            {
+                ent.ToTable($"EF{nameof(ZombieRoundDurationEmas)}");
+                ent.HasKey(e => new { e.MapId, e.RoundNumber, e.PlayerCount });
+            });
+
+            modelBuilder.Entity<EFPerformanceBucket>(ent =>
+            {
+                ent.ToTable($"EF{nameof(PerformanceBuckets)}");
+            });
+
+            modelBuilder.Entity<EFClientStatTag>(ent =>
+            {
+                ent.ToTable($"EF{nameof(ClientStatTags)}");
+            });
+
+            modelBuilder.Entity<EFClientStatTagValue>(ent =>
+            {
+                ent.ToTable($"EF{nameof(ClientStatTagValues)}");
+            });
+            
             Models.Configuration.StatsModelConfiguration.Configure(modelBuilder);
 
             base.OnModelCreating(modelBuilder);

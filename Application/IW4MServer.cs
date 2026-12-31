@@ -109,10 +109,12 @@ namespace IW4MAdmin
             ServerLogger.LogDebug("Client slot #{clientNumber} now reserved", clientFromLog.ClientNumber);
 
             var client = await Manager.GetClientService().GetUnique(clientFromLog.NetworkId, GameName);
+            var foundClient = true;
 
             // first time client is connecting to server
             if (client == null)
             {
+                foundClient = false;
                 ServerLogger.LogDebug("Client {client} first time connecting", clientFromLog.ToString());
                 clientFromLog.CurrentServer = this;
                 client = await Manager.GetClientService().Create(clientFromLog);
@@ -120,12 +122,16 @@ namespace IW4MAdmin
 
             client.CopyAdditionalProperties(clientFromLog);
 
-            // this is only a temporary version until the IPAddress is transmitted
-            client.CurrentAlias = new EFAlias()
+            if (foundClient)
             {
-                Name = clientFromLog.Name,
-                IPAddress = clientFromLog.IPAddress
-            };
+                client.CurrentAlias = new EFAlias
+                {
+                    AliasId = client.CurrentAliasId,
+                    LinkId = client.AliasLinkId,
+                    Name = clientFromLog.Name,
+                    IPAddress = clientFromLog.IPAddress
+                };
+            }
 
             // Do the player specific stuff
             client.ClientNumber = clientFromLog.ClientNumber;
@@ -436,10 +442,7 @@ namespace IW4MAdmin
                 {
                     if (E.Origin.State != ClientState.Connected)
                     {
-                        E.Origin.State = ClientState.Connected;
-                        E.Origin.Connections += 1;
-
-                        ChatHistory.Add(new ChatInfo()
+                        ChatHistory.Add(new ChatInfo
                         {
                             ClientId = E.Origin.ClientId,
                             Name = E.Origin.Name,
@@ -454,6 +457,11 @@ namespace IW4MAdmin
                         {
                             E.Origin.Tag = clientTag.Value;
                         }
+                                 
+                        // before OnJoin, which saves the client
+                        E.Origin.Connections += 1;
+                        await E.Origin.OnJoin(E.Origin.IPAddress, Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking);
+                        E.Origin.State = ClientState.Connected;
 
                         try
                         {
@@ -473,8 +481,6 @@ namespace IW4MAdmin
                             ServerLogger.LogError(ex, "Could not get offline message count for {Client}", E.Origin.ToString());
                             throw;
                         }
-                        
-                        await E.Origin.OnJoin(E.Origin.IPAddress, Manager.GetApplicationSettings().Configuration().EnableImplicitAccountLinking);
                     }
                 }
 
@@ -900,7 +906,7 @@ namespace IW4MAdmin
         {
             var gameServer = await _serverCache
                 .FirstAsync(server => server.EndPoint == Id);
-            
+
             if (gameServer == null)
             {
                 gameServer = new EFServer
@@ -1013,6 +1019,7 @@ namespace IW4MAdmin
                 polledClients = polledClients.Where(c => !c.IsBot);
             }
             var disconnectingClients = currentClients.Except(polledClients);
+            LogPlayersNeverListed(disconnectingClients, statusResponse.RawResponse);
             var connectingClients = polledClients.Except(currentClients);
             var updatedClients = polledClients.Except(connectingClients).Except(disconnectingClients);
 
@@ -1033,6 +1040,22 @@ namespace IW4MAdmin
         }
 
         
+        /// <summary>
+        /// A player the game log let in, but who is removed before status ever gave their address, may still be
+        /// playing. Only the reply itself can tell why, so log what it has in their slot.
+        /// </summary>
+        private void LogPlayersNeverListed(IEnumerable<EFClient> disconnectingClients, string[] statusLines)
+        {
+            foreach (var client in disconnectingClients.Where(client => !client.IsBot && client.IPAddress is null))
+            {
+                var slot = client.ClientNumber.ToString();
+                var listed = (statusLines ?? []).Select(line => line.Trim())
+                    .Where(line => line.Split(' ', 2)[0] == slot).ToList();
+                ServerLogger.LogWarning("Removing {Client}, who status never recognised. It has this in their slot: {StatusLine}",
+                    client.ToString(), listed.Count > 0 ? string.Join(" | ", listed) : "nothing");
+            }
+        }
+
         public override async Task<long> GetIdForServer(Server server = null)
         {
             server ??= this;
@@ -1410,6 +1433,7 @@ namespace IW4MAdmin
             RconParser ??= Manager.AdditionalRConParsers[0];
             EventParser ??= Manager.AdditionalEventParsers[0];
 
+            RemoteConnection?.Dispose();
             RemoteConnection = RConConnectionFactory.CreateConnection(ResolvedIpEndPoint, Password, RconParser.RConEngine);
             RemoteConnection.SetConfiguration(RconParser);
 
@@ -1449,7 +1473,6 @@ namespace IW4MAdmin
             var game = await this.GetMappedDvarValueOrDefaultAsync<string>("fs_game", infoResponse: infoResponse, token: Manager.CancellationToken);
             var logfile = await this.GetMappedDvarValueOrDefaultAsync<string>("g_log", token: Manager.CancellationToken);
             var logsync = await this.GetMappedDvarValueOrDefaultAsync<int>("g_logsync", token: Manager.CancellationToken);
-            var ip = await this.GetMappedDvarValueOrDefaultAsync<string>("net_ip", token: Manager.CancellationToken);
             var gamePassword = await this.GetMappedDvarValueOrDefaultAsync("g_password", overrideDefault: "", token: Manager.CancellationToken);
             var privateClients = await this.GetMappedDvarValueOrDefaultAsync("sv_privateClients", overrideDefault: 0,
                 token: Manager.CancellationToken);
@@ -1490,6 +1513,7 @@ namespace IW4MAdmin
 
             if (gameMaps != null)
             {
+                Maps.Clear(); // this runs again when a server was offline the first time
                 Maps.AddRange(gameMaps.Maps);
             }
 
@@ -1498,7 +1522,7 @@ namespace IW4MAdmin
             MaxClients = maxplayers;
             FSGame = game.Value;
             Gametype = gametype;
-            IP = ip.Value is "localhost" or "0.0.0.0" ? ServerConfig.IPAddress : ip.Value ?? ServerConfig.IPAddress;
+            IP = ServerConfig.IPAddress;
             GamePassword = gamePassword.Value;
             PrivateClientSlots = privateClients.Value;
             

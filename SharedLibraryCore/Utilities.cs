@@ -1,20 +1,13 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
-using System.IO;
-using System.Linq;
 using System.Net;
-using System.Net.Http;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
-using System.Threading.Tasks;
+using Data.Extensions;
 using Data.Models;
 using Humanizer;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using Microsoft.EntityFrameworkCore;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Dtos.Meta;
@@ -45,7 +38,14 @@ namespace SharedLibraryCore
             $"{Path.GetDirectoryName(Assembly.GetEntryAssembly().Location)}{Path.DirectorySeparatorChar}..{Path.DirectorySeparatorChar}";
 #endif
         public static string PluginsDirectory => Path.Combine(OperatingDirectory, "Plugins");
-        
+
+        /// <summary>
+        /// Normalizes a bundle-relative path to forward slashes with no leading slash
+        /// (e.g. <c>lib\Credify.dll</c> → <c>lib/Credify.dll</c>). Shared by the plugin-bundle loader and
+        /// the in-memory asset store so this path handling is defined in one place.
+        /// </summary>
+        public static string ToNormalizedBundlePath(this string path) => path.Replace('\\', '/').TrimStart('/');
+
         public static Encoding EncodingType;
         public static Layout CurrentLocalization = new Layout(new Dictionary<string, string>());
 
@@ -174,8 +174,24 @@ namespace SharedLibraryCore
             return str.Replace("//", "/ /");
         }
 
+        /// <summary>
+        ///     Letters that carry meaning a bare accent strip would lose. Mapped to their standard ASCII
+        ///     transliteration first (German: ü → ue, not u; ß has no decomposition and would survive the strip).
+        /// </summary>
+        private static readonly (string Letter, string Ascii)[] DiacriticTransliterations =
+        [
+            ("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("Ä", "Ae"), ("Ö", "Oe"), ("Ü", "Ue"), ("ß", "ss"), ("ẞ", "SS")
+        ];
+
         public static string RemoveDiacritics(this string text)
         {
+            // compose first so a decomposed "u + combining diaeresis" is caught by the transliteration too
+            text = text.Normalize(NormalizationForm.FormC);
+            foreach (var (letter, ascii) in DiacriticTransliterations)
+            {
+                text = text.Replace(letter, ascii, StringComparison.Ordinal);
+            }
+
             var normalizedString = text.Normalize(NormalizationForm.FormD);
             var stringBuilder = new StringBuilder();
 
@@ -222,9 +238,10 @@ namespace SharedLibraryCore
         /// </summary>
         /// <param name="server"></param>
         /// <returns></returns>
-        public static bool IsZombieServer(this Server server)
+        public static bool IsZombieServer(this IGameServer server)
         {
-            return new[] { Game.T4, Game.T5, Game.T6 }.Contains(server.GameName) &&
+            return new[] { Reference.Game.T4, Reference.Game.T5, Reference.Game.T6, Reference.Game.T7 }.Contains(server.GameCode) &&
+                   !string.IsNullOrEmpty(server.Gametype) &&
                    ZmGameTypes.Contains(server.Gametype.ToLower());
         }
 
@@ -835,10 +852,14 @@ namespace SharedLibraryCore
             return await server.GetDvarAsync(mappedKey, defaultValue, token: token);
         }
 
+        // Separate overload: plugins compiled against earlier versions bind to exactly this signature.
+        public static Task SetDvarAsync(this Server server, string dvarName, object dvarValue, CancellationToken token) =>
+            SetDvarAsync(server, dvarName, dvarValue, token, null);
+
         public static async Task SetDvarAsync(this Server server, string dvarName, object dvarValue,
-            CancellationToken token)
+            CancellationToken token, Action<DateTime> onPacketSent)
         {
-            await server.RconParser.SetDvarAsync(server.RemoteConnection, dvarName, dvarValue, token);
+            await server.RconParser.SetDvarAsync(server.RemoteConnection, dvarName, dvarValue, token, onPacketSent);
         }
 
         public static async Task SetDvarAsync(this Server server, string dvarName, object dvarValue)
@@ -1158,6 +1179,14 @@ namespace SharedLibraryCore
             Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Development" || AppContext.TryGetSwitch("IsDevelop", out _);
 
         /// <summary>
+        ///     indicates if an environment variable is set to 1, true or yes
+        /// </summary>
+        /// <param name="name">name of the variable</param>
+        /// <returns></returns>
+        public static bool IsEnvironmentFlagSet(string name) =>
+            Environment.GetEnvironmentVariable(name)?.Trim().ToLowerInvariant() is "1" or "true" or "yes";
+
+        /// <summary>
         ///     replaces any directory separator chars with the platform specific character
         /// </summary>
         /// <param name="path">original file path</param>
@@ -1227,6 +1256,11 @@ namespace SharedLibraryCore
         }
 
         public static string ToNumericalString(this int value)
+        {
+            return value.ToString("#,##0", CurrentLocalization.Culture);
+        }
+
+        public static string ToNumericalString(this long value)
         {
             return value.ToString("#,##0", CurrentLocalization.Culture);
         }
@@ -1342,7 +1376,21 @@ namespace SharedLibraryCore
 
             return serviceCollection;
         }
-        
+
+        /// <summary>
+        /// Registers a SQLite database in the plugin's own folder, which is migrated before the plugin is loaded.
+        /// <paramref name="name"/> is the type name by default and can have subfolders
+        /// </summary>
+        public static IServiceCollection AddDatabase<TContext>(this IServiceCollection serviceCollection,
+            string name = null) where TContext : DbContext
+        {
+            var directory = PluginDirectoryResolver.ResolveDirectory(typeof(TContext).Assembly);
+            var databasePath =
+                PluginDirectoryResolver.CombineWithinRoot(directory, name ?? typeof(TContext).Name, ".db");
+
+            return serviceCollection.AddPluginDatabase<TContext>(databasePath);
+        }
+
         public static TimeSpan GetExponentialBackoffDelay(int retryCount, int staticDelay = 5)
         {
             var maxTimeout = TimeSpan.FromMinutes(2.1);

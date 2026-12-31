@@ -29,6 +29,7 @@ public class ParserCoD4x : IParserDefinition
         rcon.GuidNumberStyle = NumberStyles.Integer;
         rcon.NoticeLineSeparator = ". "; // CoD4x does not support \n in the client notice
         rcon.DefaultRConPort = 28960;
+        rcon.DumpuserCommandFormat = "dumpuser {0}"; // per-client userinfo query (stock quake-derived command; graceful no-op if absent)
 
         rconParser.Version = "CoD4 X - win_mingw-x86 build 1056 Dec 12 2020";
         rconParser.GameName = Server.Game.IW3;

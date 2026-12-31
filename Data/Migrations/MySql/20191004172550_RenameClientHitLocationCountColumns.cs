@@ -77,10 +77,12 @@ PRAGMA foreign_keys = 1;
 ", true);
             }
 
-            else if (migrationBuilder.ActiveProvider == "Pomelo.EntityFrameworkCore.MySql")
+            else if (migrationBuilder.ActiveProvider == "Microting.EntityFrameworkCore.MySql")
             {
                 migrationBuilder.Sql("ALTER TABLE `EFHitLocationCounts` CHANGE `EFClientStatistics_ClientId` `EFClientStatisticsClientId` INT(11) NOT NULL;");
                 migrationBuilder.Sql("ALTER TABLE `EFHitLocationCounts` CHANGE `EFClientStatistics_ServerId` `EFClientStatisticsServerId` INT(11) NOT NULL;");
+                // later migrations use the index by its new name
+                migrationBuilder.Sql("ALTER TABLE `EFHitLocationCounts` RENAME INDEX `IX_EFHitLocationCounts_EFClientStatistics_ServerId` TO `IX_EFHitLocationCounts_EFClientStatisticsServerId`;");
                 migrationBuilder.Sql("CREATE INDEX `IX_EFClientStatisticsClientId_EFClientStatisticsServerId` ON `EFHitLocationCounts` (`EFClientStatisticsClientId`, `EFClientStatisticsServerId`);");
             }
 

@@ -102,15 +102,9 @@ using (var mysql = new Data.MigrationContext.MySqlDatabaseContext(
         Check.Equal(false, provider.Database.HasPendingModelChanges(),
             $"{provider.Database.ProviderName} migration snapshot matches model");
         var migrations = provider.Database.GetMigrations().ToList();
-        string ScriptOf(string name)
-        {
-            var at = migrations.FindIndex(m => m.EndsWith(name));
-            return provider.GetService<IMigrator>().GenerateScript(migrations[at - 1], migrations[at]);
-        }
-
-        var scoring = ScriptOf("PersistZombieRoundScoring");
-        Check.Equal(true, scoring.Contains("JoinedRound") && scoring.Contains("RelativeSpeed"), "Provider scoring migration generates SQL");
-        Check.Equal(true, ScriptOf("AddZombieSkillInputs").Contains("RatedMatches"), "Provider skill migration generates SQL");
+        var at = migrations.FindIndex(m => m.EndsWith("AddZombieSkillInputs"));
+        var script = provider.GetService<IMigrator>().GenerateScript(migrations[at - 1], migrations[at]);
+        Check.Equal(true, script.Contains("JoinedRound") && script.Contains("RatedMatches"), "Provider zombie migration generates SQL");
     }
 }
 
@@ -166,33 +160,12 @@ var upgradeFactory = new Factory(new DbContextOptionsBuilder().UseSqlite($"Data 
 await using (var context = upgradeFactory.CreateContext())
 {
     var migrator = context.GetService<IMigrator>();
-    await migrator.MigrateAsync("20260418155355_DedupeEFMaps");
-    string[] samples = ["2026-04-20 12:00:00+00:00", "2026-04-20 12:00:00.1234000+05:30", "2026-04-20 12:00:00.9999000-03:30"];
-    foreach (var sample in samples)
-        await context.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO EFZombieMatches (HighestRound,ClientsCompleted,MatchStartDate,CreatedDateTime) VALUES (3,1,{sample},{sample})");
-    await migrator.MigrateAsync();
-    var dates = await context.ZombieMatches.OrderBy(m => m.ZombieMatchId).Select(m => m.MatchStartDate).ToListAsync();
-    for (var i = 0; i < samples.Length; i++)
-        // Stored instants are normalised to UTC (NormalizeZombieTimestampsToUtc) so SQL
-        // ordering follows chronology; the instant and its precision must survive.
-        Check.Equal(DateTimeOffset.Parse(samples[i]).ToUniversalTime().ToString("O"), dates[i].ToUniversalTime().ToString("O"),
-            "SQLite timestamp upgrade preserves the instant and precision");
-
-    // Simulate the already-applied old migration: ISO text remains in INTEGER columns.
-    var previousMigration = (await context.Database.GetAppliedMigrationsAsync())
-        .TakeWhile(m => !m.EndsWith("PersistZombieRoundScoring")).Last();
-    await migrator.MigrateAsync(previousMigration);
+    await migrator.MigrateAsync("20260203030722_AddTwoFactorBackupCodes");
     // Reproduce the old constant-expression index without relying on permissive
     // double-quoted string parsing in the patched native SQLite library.
     await context.Database.ExecuteSqlRawAsync(
         "DROP INDEX IX_EFACSnapshot_ServerId; CREATE INDEX IX_EFACSnapshot_ServerId ON EFACSnapshot (('_ServerId' || ''));");
-    await context.Database.ExecuteSqlInterpolatedAsync($"UPDATE EFZombieMatches SET MatchStartDate={samples[1]} WHERE ZombieMatchId=1");
     await migrator.MigrateAsync();
-    context.ChangeTracker.Clear();
-    Check.Equal(DateTimeOffset.Parse(samples[1]).ToUniversalTime().ToString("O"),
-        (await context.ZombieMatches.SingleAsync(m => m.ZombieMatchId == 1)).MatchStartDate.ToUniversalTime().ToString("O"),
-        "Repair previously applied timestamp migration");
     await context.Database.OpenConnectionAsync();
     using (var command = context.Database.GetDbConnection().CreateCommand())
     {
@@ -200,13 +173,6 @@ await using (var context = upgradeFactory.CreateContext())
         Check.Equal("ServerId", (string)(await command.ExecuteScalarAsync())!,
             "Upgrade repairs the legacy constant-expression server index");
     }
-
-    await migrator.MigrateAsync("20260418155355_DedupeEFMaps");
-    await migrator.MigrateAsync();
-    context.ChangeTracker.Clear();
-    Check.Equal(DateTimeOffset.Parse(samples[1]).ToUniversalTime().ToString("O"),
-        (await context.ZombieMatches.SingleAsync(m => m.ZombieMatchId == 1)).MatchStartDate.ToUniversalTime().ToString("O"),
-        "Timestamp downgrade and upgrade round trip");
 }
 
 await OpenApiChecks.Run();

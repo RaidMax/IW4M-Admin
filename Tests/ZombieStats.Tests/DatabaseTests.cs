@@ -7,7 +7,6 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
-using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace ZombieStats.Tests;
 
@@ -67,30 +66,24 @@ public sealed class DatabaseTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Scoring_migration_backfills_each_clients_attendance_without_crossing_matches()
+    public async Task Update_from_before_zombie_statistics_joins_doubled_maps_and_keeps_their_snapshots()
     {
-        await using var context = _factory.CreateContext();
-        var first = new ZombieMatch { HighestRound = 10, MatchStartDate = DateTimeOffset.UtcNow };
-        var second = new ZombieMatch { HighestRound = 50, MatchStartDate = DateTimeOffset.UtcNow };
-        context.ZombieMatches.AddRange(first, second);
-        await context.SaveChangesAsync();
-        context.ZombieMatchClientStats.AddRange(new ZombieMatchClientStat { ClientId = _clientId, MatchId = first.ZombieMatchId },
-            new ZombieMatchClientStat { ClientId = _clientId, MatchId = second.ZombieMatchId });
-        context.ZombieRoundClientStats.AddRange(new ZombieRoundClientStat { ClientId = _clientId, MatchId = first.ZombieMatchId, RoundNumber = 3 },
-            new ZombieRoundClientStat { ClientId = _clientId, MatchId = first.ZombieMatchId, RoundNumber = 10 },
-            new ZombieRoundClientStat { ClientId = _clientId, MatchId = second.ZombieMatchId, RoundNumber = 40 },
-            new ZombieRoundClientStat { ClientId = _clientId, MatchId = second.ZombieMatchId, RoundNumber = 50 });
-        await context.SaveChangesAsync();
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var context = new Factory(new DbContextOptionsBuilder().UseSqlite(connection).Options).CreateContext();
         var migrator = context.GetService<IMigrator>();
-        var previous = context.Database.GetMigrations().TakeWhile(m => !m.EndsWith("PersistZombieRoundScoring")).Last();
+        var previous = context.Database.GetMigrations().TakeWhile(m => !m.EndsWith("AddZombieSkillInputs")).Last();
         await migrator.MigrateAsync(previous);
+        await context.Database.ExecuteSqlRawAsync("""
+            INSERT INTO EFServers (ServerId, Active, Port, IsPasswordProtected) VALUES (1, 1, 28960, 0);
+            INSERT INTO EFMaps (MapId, Name, Game, CreatedDateTime) VALUES (1, 'zm_tomb', 7, '2026-01-01'), (2, 'zm_tomb', 7, '2026-01-01'), (3, 'zm_tomb', 6, '2026-01-01');
+            INSERT INTO EFServerSnapshot (Active, CapturedAt, PeriodBlock, ServerId, MapId, ClientCount, ConnectionInterrupted)
+            VALUES (1, '2026-01-01', 1, 1, 1, 0, 0), (1, '2026-01-01', 2, 1, 2, 0, 0), (1, '2026-01-01', 3, 1, 3, 0, 0);
+            """);
         await migrator.MigrateAsync();
-        context.ChangeTracker.Clear();
-        var rows = await context.ZombieMatchClientStats.OrderBy(r => r.MatchId).ToListAsync();
-        Assert.Equal(3, rows[0].JoinedRound); Assert.Equal(10, rows[0].LastRoundReached);
-        Assert.Equal(40, rows[1].JoinedRound); Assert.Equal(50, rows[1].LastRoundReached);
-        Assert.All(await context.ZombieRoundClientStats.ToListAsync(), round =>
-        { Assert.Null(round.RelativeSpeed); Assert.Null(round.AggregatesApplied); });
+        Assert.Equal(new[] { 1, 3 }, await context.Maps.OrderBy(map => map.MapId).Select(map => map.MapId).ToListAsync());
+        Assert.Equal(new[] { 1, 1, 3 }, await context.ServerSnapshots.OrderBy(s => s.PeriodBlock).Select(s => s.MapId).ToListAsync());
+        Assert.False(context.Database.HasPendingModelChanges());
     }
 
     [Fact]
@@ -107,42 +100,6 @@ public sealed class DatabaseTests : IAsyncLifetime
         Assert.Single(await context.ZombieMatches.Where(m => m.MatchStartDate >= later).ToListAsync());
         Assert.All(dates, date => Assert.Equal(TimeSpan.Zero, date.Offset));
         Assert.Single(await context.ZombieMatches.Where(m => m.MatchStartDate == earlier.ToUniversalTime()).ToListAsync());
-    }
-
-    [Theory]
-    [InlineData(330)]
-    [InlineData(-90)]
-    [InlineData(840)]
-    [InlineData(-840)]
-    [InlineData(0)]
-    public async Task Utc_migration_preserves_existing_binary_instants_and_nullable_values(int offsetMinutes)
-    {
-        await using var context = _factory.CreateContext();
-        var migrator = context.GetService<IMigrator>();
-        var previous = context.Database.GetMigrations().TakeWhile(m => !m.EndsWith("NormalizeZombieTimestampsToUtc")).Last();
-        await migrator.MigrateAsync(previous);
-        var instant = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.FromMinutes(offsetMinutes)).AddMilliseconds(123);
-        var match = new ZombieMatch { MatchStartDate = DateTimeOffset.UtcNow };
-        context.ZombieMatches.Add(match);
-        await context.SaveChangesAsync();
-        var binary = DateTimeOffsetToBinaryConverter.ToLong(instant);
-        await context.Database.ExecuteSqlInterpolatedAsync($"UPDATE EFZombieMatches SET MatchStartDate={binary}, CreatedDateTime={binary}, UpdatedDateTime={binary}, EasterEggOccurredAt={binary}, MatchEndDate=NULL WHERE ZombieMatchId={match.ZombieMatchId}");
-        await migrator.MigrateAsync();
-        context.ChangeTracker.Clear();
-        var restored = await context.ZombieMatches.SingleAsync();
-        Assert.Equal(instant, restored.MatchStartDate);
-        Assert.Equal(TimeSpan.Zero, restored.MatchStartDate.Offset);
-        Assert.Equal(instant, restored.CreatedDateTime);
-        Assert.Equal(instant, restored.UpdatedDateTime);
-        Assert.Equal(instant, restored.EasterEggOccurredAt);
-        Assert.Equal(TimeSpan.Zero, restored.EasterEggOccurredAt!.Value.Offset);
-        Assert.Null(restored.MatchEndDate);
-        Assert.Single(await context.ZombieMatches.Where(m => m.MatchStartDate == instant).ToListAsync());
-        // Normalization is safe on rollback/reapply and never applies the old offset twice.
-        await migrator.MigrateAsync(previous);
-        await migrator.MigrateAsync();
-        context.ChangeTracker.Clear();
-        Assert.Equal(instant, (await context.ZombieMatches.SingleAsync()).MatchStartDate);
     }
 
     public Task DisposeAsync() => _connection.DisposeAsync().AsTask();

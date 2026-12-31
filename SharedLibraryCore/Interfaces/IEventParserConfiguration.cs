@@ -62,6 +62,11 @@ namespace SharedLibraryCore.Interfaces
         ParserRegex MapChange { get; }
 
         /// <summary>
+        /// Game types that repeat the match header between rounds on the same map.
+        /// </summary>
+        ISet<string> RoundBasedGameTypes => null;
+
+        /// <summary>
         ///     stores the regex information for the map end game log
         /// </summary>
         ParserRegex MapEnd { get; }

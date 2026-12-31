@@ -12,7 +12,7 @@ using SharedLibraryCore.Interfaces;
 
 namespace IW4MAdmin.Application.IO;
 
-public class BaseConfigurationHandlerV2<TConfigurationType> : IConfigurationHandlerV2<TConfigurationType>
+public class BaseConfigurationHandlerV2<TConfigurationType> : IConfigurationHandlerV2<TConfigurationType>, IDisposable
     where TConfigurationType : class
 {
     private readonly ILogger<BaseConfigurationHandlerV2<TConfigurationType>> _logger;
@@ -46,6 +46,15 @@ public class BaseConfigurationHandlerV2<TConfigurationType> : IConfigurationHand
     {
         FileUpdated -= OnFileUpdated;
         _watcher.Unregister(Filename);
+    }
+
+    // The watcher references this handler, so the finalizer never runs while registered; plugin scopes dispose
+    // their handlers on unload instead, which would otherwise keep the plugin loaded.
+    public void Dispose()
+    {
+        FileUpdated -= OnFileUpdated;
+        _watcher.Unregister(Filename);
+        GC.SuppressFinalize(this);
     }
 
     public async Task<TConfigurationType> Get(string configurationName,

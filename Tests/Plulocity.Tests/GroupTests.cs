@@ -565,7 +565,10 @@ public class GroupTests : IDisposable
 
         // nor is it an ordinary one while it is being removed
         ServerJoinAddress? removing = null;
-        Fakes.Removing = _ => removing = server.JoinAddress;
+        Fakes.Removing = id =>
+        {
+            if (id == server.Id) removing = server.JoinAddress;
+        };
         _configuration.Networks = [];
         await UpdateAll();
         Assert.Contains(server.Id, Fakes.Removed);

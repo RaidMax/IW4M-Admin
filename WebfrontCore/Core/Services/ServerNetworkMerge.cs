@@ -11,13 +11,24 @@ public static class ServerNetworkMerge
 {
     private const int ChatMessages = 32;
 
+    /// <summary>How far apart the two servers may tell of the same move</summary>
+    private static readonly TimeSpan MoveTime = TimeSpan.FromMinutes(1);
+
     /// <summary>The servers to show together. None if the network itself is monitored as a server</summary>
     public static List<string> MonitoredIds(ServerNetwork network) =>
         network.Servers.Select(server => server.Monitored?.Id).OfType<string>().ToList();
 
     /// <summary>Puts each network where the first of its servers was, and takes its servers out</summary>
     public static List<ServerInfo> Cards(IReadOnlyList<ServerInfo> servers, IEnumerable<ServerNetwork> networks,
-        TimeSpan historyInterval)
+        TimeSpan historyInterval) =>
+        Cards(servers, networks, server => server.Id, (network, members) => Merge(network, members, historyInterval));
+
+    /// <summary>The ids of the cards that these servers have</summary>
+    public static List<string> CardIds(IReadOnlyList<string> serverIds, IEnumerable<ServerNetwork> networks) =>
+        Cards(serverIds, networks, id => id, (network, _) => network.Id);
+
+    private static List<T> Cards<T>(IReadOnlyList<T> servers, IEnumerable<ServerNetwork> networks, Func<T, string> idOf,
+        Func<ServerNetwork, List<T>, T> merge)
     {
         var cards = servers.ToList();
 
@@ -30,13 +41,13 @@ public static class ServerNetworkMerge
             }
 
             var ids = MonitoredIds(network);
-            var members = cards.Where(server => ids.Contains(server.Id)).ToList();
+            var members = cards.Where(server => ids.Contains(idOf(server))).ToList();
             if (members.Count == 0)
             {
                 continue;
             }
 
-            cards[cards.IndexOf(members[0])] = Merge(network, members, historyInterval);
+            cards[cards.IndexOf(members[0])] = merge(network, members);
             cards.RemoveAll(members.Contains);
         }
 
@@ -61,8 +72,7 @@ public static class ServerNetworkMerge
             MaxClients = members.Sum(server => server.MaxClients),
             PrivateClientSlots = members.Sum(server => server.PrivateClientSlots),
             Players = once,
-            ChatHistory = members.SelectMany(server => server.ChatHistory ?? []).OrderBy(chat => chat.Time)
-                .TakeLast(ChatMessages).ToList(),
+            ChatHistory = Activity(network, members),
             ClientHistory = new ClientHistoryInfo
             {
                 ClientCounts = History(members.Select(server => server.ClientHistory?.ClientCounts ?? []).ToList(),
@@ -77,6 +87,27 @@ public static class ServerNetworkMerge
             ConnectProtocolUrl = first.ConnectProtocolUrl,
             IsPasswordProtected = first.IsPasswordProtected
         };
+    }
+
+    /// <summary>What happened on all of them. Someone who was moved has not left, though the server they were on says so</summary>
+    private static List<ChatInfo> Activity(ServerNetwork network, IReadOnlyList<ServerInfo> members)
+    {
+        var all = members.SelectMany(server => server.ChatHistory ?? []).OrderBy(chat => chat.Time).ToList();
+
+        foreach (var move in all.Where(chat => chat.MovedFrom is not null).ToList())
+        {
+            var from = network.Servers.FirstOrDefault(server => server.Name == move.MovedFrom)?.Monitored?.Id;
+            var left = members.FirstOrDefault(server => server.Id == from)?.ChatHistory?
+                .Where(chat => chat.ClientId == move.ClientId && chat.Message == "DISCONNECTED" && all.Contains(chat) &&
+                               (chat.Time - move.Time).Duration() < MoveTime)
+                .MinBy(chat => (chat.Time - move.Time).Duration());
+            if (left is not null)
+            {
+                all.Remove(left);
+            }
+        }
+
+        return all.TakeLast(ChatMessages).ToList();
     }
 
     public static ScoreboardInfo Merge(ServerNetwork network, IReadOnlyList<ScoreboardInfo> members) => new()

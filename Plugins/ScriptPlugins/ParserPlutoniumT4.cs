@@ -25,6 +25,7 @@ public class ParserPlutoniumT4 : IParserDefinition
         rcon.GuidNumberStyle = NumberStyles.Integer;
         rcon.DefaultRConPort = 28960;
         rcon.DumpuserCommandFormat = "dumpuser {1}"; // per-client userinfo query — T4 resolves by NAME, not slot (verified)
+        rcon.EscapedQuote = "\\\\\"";
         rcon.OverrideDvarNameMapping.Add("fs_homepath", "fs_localAppData");
         rcon.DefaultInstallationDirectoryHint = "{LocalAppData}/Plutonium/storage/t4";
 

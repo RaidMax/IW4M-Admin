@@ -17,6 +17,8 @@
 
     <ItemGroup>
         <ProjectReference Include="..\..\Data\Data.csproj" PrivateAssets="All" Private="false"/>
+        <!-- comes with IW4MAdmin itself -->
+        <PackageReference Include="protobuf-net" Version="3.4.52" ExcludeAssets="runtime" PrivateAssets="All"/>
         <ProjectReference Include="..\..\SharedLibraryCore\SharedLibraryCore.csproj" PrivateAssets="All" Private="false"/>
         <ProjectReference Include="..\..\WebCommon\WebCommon.csproj" PrivateAssets="All" Private="false"/>
     </ItemGroup>

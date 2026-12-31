@@ -282,6 +282,48 @@ public sealed class ProxiedPlayers(IServerNetworks networks, TimeProvider timePr
     }
 
     /// <summary>
+    /// Forgets the oldest of what happened here. A network shows that of all its servers together, so there it stays
+    /// when the last player of this one is moved to another
+    /// </summary>
+    public void TrimChatHistory()
+    {
+        var others = OthersOfNetwork();
+        var players = _server.ClientNum + others.Sum(other => other.ClientNum);
+        var limit = (others.Count == 0 ? players : Math.Max(1, players)) * 5;
+
+        lock (_server.ChatHistory)
+        {
+            while (_server.ChatHistory.Count > limit)
+            {
+                _server.ChatHistory.RemoveAt(0);
+            }
+        }
+    }
+
+    /// <summary>The first player on an empty network does not see what happened there before</summary>
+    public void OnConnecting(EFClient client)
+    {
+        var others = OthersOfNetwork();
+
+        if (others.Count == 0 || others.Append(_server)
+                .SelectMany(other => other.GetClientsAsList()).Any(other => other.NetworkId != client.NetworkId))
+        {
+            return;
+        }
+
+        foreach (var other in others.Append(_server))
+        {
+            lock (other.ChatHistory)
+            {
+                other.ChatHistory.Clear();
+            }
+        }
+    }
+
+    private List<Server> OthersOfNetwork() => networks.Find(_server)?.Servers.Select(member => member.Monitored)
+        .OfType<Server>().Where(other => other.Id != _server.Id).ToList() ?? [];
+
+    /// <summary>
     /// The players of a status reply who are on this server, without those it lists from before they were moved away.
     /// None of them has the proxy's address
     /// </summary>

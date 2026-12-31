@@ -74,6 +74,11 @@ namespace SharedLibraryCore
         public string Description { get; protected set; }
 
         /// <summary>
+        ///     What the help command lists it under, see <see cref="CommandCategories" />
+        /// </summary>
+        public virtual string Category { get; protected set; }
+
+        /// <summary>
         ///     Helper property to provide the syntax of the command
         /// </summary>
         public string Syntax =>
@@ -103,6 +108,12 @@ namespace SharedLibraryCore
         ///     Indicates if the command requires a target to execute on
         /// </summary>
         public bool RequiresTarget { get; protected set; }
+
+        /// <summary>
+        ///     Indicates that the target is whoever uses the command if they give nothing but the required arguments. For that
+        ///     <see cref="RequiresTarget" /> is set, and the argument for the player is not required
+        /// </summary>
+        public bool TargetsSelfByDefault { get; protected set; }
 
         /// <summary>
         ///     Minimum permission level to execute command

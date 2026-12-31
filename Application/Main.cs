@@ -629,6 +629,7 @@ namespace IW4MAdmin.Application
             appConfigHandler.BuildAsync().GetAwaiter().GetResult();
             var commandConfigHandler = new BaseConfigurationHandler<CommandConfiguration>("CommandConfiguration");
             commandConfigHandler.BuildAsync().GetAwaiter().GetResult();
+            ConfigurationMigration.ClearGameInterfaceGames20261229(commandConfigHandler.Configuration());
 
             if (appConfigHandler.Configuration()?.MasterUrl == new Uri("http://api.raidmax.org:5000"))
             {

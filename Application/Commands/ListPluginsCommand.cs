@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Data.Models.Client;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Interfaces;
 
@@ -21,6 +22,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "plugins";
             Description = _translationLookup["COMMANDS_PLUGINS_DESC"];
             Alias = "p";
+            Category = CommandCategories.Manage;
             Permission = EFClient.Permission.Administrator;
             RequiresTarget = false;
             _plugins = plugins;

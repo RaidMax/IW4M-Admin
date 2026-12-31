@@ -1,4 +1,5 @@
 using Data.Models.Client;
+using IW4MAdmin.Plugins.Plulocity.Services;
 using SharedLibraryCore;
 using SharedLibraryCore.Commands;
 using SharedLibraryCore.Configuration;
@@ -20,6 +21,7 @@ public class SayServerCommand : Command
         Name = "sayserver";
         Description = _translationLookup["PLUGINS_PLULOCITY_SAY_DESC"];
         Alias = "ss";
+        Category = CommandCategories.Chat;
         Permission = EFClient.Permission.Moderator;
         RequiresTarget = false;
         Arguments =
@@ -31,7 +33,7 @@ public class SayServerCommand : Command
 
     public override async Task ExecuteAsync(GameEvent gameEvent)
     {
-        if (_networks.FindFor(gameEvent.Owner) is not { Network: { CanMessage: true } network } known)
+        if (_networks.FindFor(gameEvent.Owner) is not { Network: { CanControl: true } network } known)
         {
             gameEvent.Fail(_translationLookup["PLUGINS_PLULOCITY_UNAVAILABLE"]);
             return;
@@ -46,8 +48,7 @@ public class SayServerCommand : Command
         }
 
         var message = _translationLookup["COMMANDS_SAY_FORMAT"].FormatExt(gameEvent.Origin.Name, words[1].Trim());
-        var result = await _networks.SayAsync(known, destination, message,
-            gameEvent.Owner.Manager.CancellationToken);
+        var result = await _networks.SayAsync(known, destination, message);
         if (result.Success)
         {
             gameEvent.Origin.Tell(_translationLookup["COMMANDS_SAY_SUCCESS"]);

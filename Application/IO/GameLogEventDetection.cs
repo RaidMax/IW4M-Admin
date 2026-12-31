@@ -14,14 +14,12 @@ namespace IW4MAdmin.Application.IO
     public class GameLogEventDetection(
         ILogger<GameLogEventDetection> logger,
         IW4MServer server,
-        Uri[] gameLogUris,
-        IGameLogReaderFactory gameLogReaderFactory)
+        IGameLogReader reader)
         : IDisposable
     {
         private readonly Server _server = server;
 
-        private readonly IGameLogReader _reader =
-            gameLogReaderFactory.CreateGameLogReader(gameLogUris, server.EventParser);
+        private readonly IGameLogReader _reader = reader;
 
         private readonly bool _ignoreBots =
             server.Manager.GetApplicationSettings().Configuration()?.IgnoreBots ?? false;

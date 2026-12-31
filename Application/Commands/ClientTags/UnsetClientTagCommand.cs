@@ -18,6 +18,7 @@ namespace IW4MAdmin.Application.Commands.ClientTags
             Name = "unsetclienttag";
             Description = layout["COMMANDS_UNSET_CLIENT_TAG_DESC"];
             Alias = "uct";
+            Category = CommandCategories.Players;
             Permission = EFClient.Permission.Owner;
             RequiresTarget = true;
             Arguments = new[]

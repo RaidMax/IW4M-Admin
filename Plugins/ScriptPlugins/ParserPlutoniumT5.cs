@@ -28,6 +28,7 @@ public class ParserPlutoniumT5 : IParserDefinition
         rcon.GuidNumberStyle = NumberStyles.Integer;
         rcon.DefaultRConPort = 28960;
         rcon.DumpuserCommandFormat = "dumpuser {1}"; // per-client userinfo query — name-based like the verified Plutonium T4
+        rcon.EscapedQuote = "\\\\\"";
 
         rconParser.Version = version;
         rconParser.GameName = Server.Game.T5;

@@ -11,6 +11,10 @@ namespace IW4MAdmin.Application.IO;
 // Parsers are shared by multiple servers, so track match boundaries per log reader.
 internal sealed class MatchHeaderReader(IGameLogReader reader, ISet<string> roundBasedGameTypes) : IGameLogReader
 {
+    /// <summary>The same reader, unless the parser says that a game repeats its headers</summary>
+    public static IGameLogReader Wrap(IGameLogReader reader, IEventParser eventParser) =>
+        eventParser.Configuration.RoundBasedGameTypes is { Count: > 0 } modes ? new MatchHeaderReader(reader, modes) : reader;
+
     private (string Map, string Mode, long? StartTime)? _match;
     private long _lastTime;
 

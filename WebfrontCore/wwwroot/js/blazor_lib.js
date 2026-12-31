@@ -94,6 +94,11 @@ window.visibilityObserver = {
     observe: function (element, dotNetRef) {
         if (!element) return;
         const observer = new IntersectionObserver((entries) => {
+            // removed from the page, so there is nothing left to tell
+            if (!element.isConnected) {
+                observer.disconnect();
+                return;
+            }
             const isVisible = entries[0].isIntersecting;
             dotNetRef.invokeMethodAsync('OnVisibilityChanged', isVisible);
         }, { threshold: 0 });

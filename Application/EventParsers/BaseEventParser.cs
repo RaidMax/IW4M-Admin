@@ -350,7 +350,7 @@ namespace IW4MAdmin.Application.EventParsers
             var originIdString =
                 match.Values[Configuration.Quit.GroupMapping[ParserRegex.GroupType.OriginNetworkId]];
             var originName = match.Values[Configuration.Quit.GroupMapping[ParserRegex.GroupType.OriginName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
             var originClientNumber =
                 Convert.ToInt32(
                     match.Values[Configuration.Join.GroupMapping[ParserRegex.GroupType.OriginClientNumber]]);
@@ -395,7 +395,7 @@ namespace IW4MAdmin.Application.EventParsers
             var originIdString =
                 match.Values[Configuration.JoinTeam.GroupMapping[ParserRegex.GroupType.OriginNetworkId]];
             var originName = match.Values[Configuration.JoinTeam.GroupMapping[ParserRegex.GroupType.OriginName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
             var team = match.Values[Configuration.JoinTeam.GroupMapping[ParserRegex.GroupType.OriginTeam]];
             var clientSlotNumber =
                 Parse(match.Values[
@@ -446,7 +446,7 @@ namespace IW4MAdmin.Application.EventParsers
 
             var originIdString = match.Values[Configuration.Join.GroupMapping[ParserRegex.GroupType.OriginNetworkId]];
             var originName = match.Values[Configuration.Join.GroupMapping[ParserRegex.GroupType.OriginName]]
-                .TrimNewLine();
+                .TrimNewLine().TrimColorReset();
             var originClientNumber =
                 Convert.ToInt32(
                     match.Values[Configuration.Join.GroupMapping[ParserRegex.GroupType.OriginClientNumber]]);
@@ -495,9 +495,9 @@ namespace IW4MAdmin.Application.EventParsers
             var targetIdString = match.Values[Configuration.Damage.GroupMapping[ParserRegex.GroupType.TargetNetworkId]];
 
             var originName = match.Values[Configuration.Damage.GroupMapping[ParserRegex.GroupType.OriginName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
             var targetName = match.Values[Configuration.Damage.GroupMapping[ParserRegex.GroupType.TargetName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
 
             var originId = ParseNetworkId(originIdString, ref originName, Utilities.WORLD_ID);
             var targetId = ParseNetworkId(targetIdString, ref targetName, Utilities.WORLD_ID);
@@ -569,9 +569,9 @@ namespace IW4MAdmin.Application.EventParsers
             var targetIdString = match.Values[Configuration.Kill.GroupMapping[ParserRegex.GroupType.TargetNetworkId]];
 
             var originName = match.Values[Configuration.Kill.GroupMapping[ParserRegex.GroupType.OriginName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
             var targetName = match.Values[Configuration.Kill.GroupMapping[ParserRegex.GroupType.TargetName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
 
             var originId = ParseNetworkId(originIdString, ref originName, Utilities.WORLD_ID);
             var targetId = ParseNetworkId(targetIdString, ref targetName, Utilities.WORLD_ID);
@@ -659,7 +659,7 @@ namespace IW4MAdmin.Application.EventParsers
             var originIdString =
                 matchResult.Values[Configuration.Say.GroupMapping[ParserRegex.GroupType.OriginNetworkId]];
             var originName = matchResult.Values[Configuration.Say.GroupMapping[ParserRegex.GroupType.OriginName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
             var clientNumber =
                 Parse(matchResult.Values[Configuration.Say.GroupMapping[ParserRegex.GroupType.OriginClientNumber]]);
 

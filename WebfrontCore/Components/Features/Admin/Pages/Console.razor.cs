@@ -14,6 +14,12 @@ public partial class Console
     [Inject] public required IToastService ToastService { get; set; }
     
     private List<ServerInfo> Servers { get; set; } = [];
+    private ServerInfo? _removedServer;
+
+    // A removed server stays while it is selected, so that a command isn't sent to another one than it was typed for
+    private IEnumerable<ServerInfo> SelectableServers =>
+        _removedServer?.Id == SelectedServerId ? Servers.Append(_removedServer) : Servers;
+
     private string SelectedServerId { get; set; } = string.Empty;
     private string Command { get; set; } = string.Empty;
     private List<string> CommandOutput { get; set; } = [];
@@ -48,6 +54,26 @@ public partial class Console
         }
     }
     
+    private async Task RefreshServersAsync()
+    {
+        var servers = await Servers.FollowAsync(DataService.GetServerIds(), () => DataService.GetServersAsync());
+        if (ReferenceEquals(servers, Servers))
+        {
+            return;
+        }
+
+        var selected = SelectableServers.FirstOrDefault(server => server.Id == SelectedServerId);
+        _removedServer = servers.Any(server => server.Id == SelectedServerId) ? null : selected;
+        Servers = servers;
+
+        if (selected is null)
+        {
+            SelectedServerId = servers.FirstOrDefault()?.Id ?? string.Empty;
+        }
+
+        StateHasChanged();
+    }
+
     private async Task ScrollToBottomAsync()
     {
         try

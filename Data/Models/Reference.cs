@@ -20,7 +20,10 @@
             L4D2 = 12,
             H2M = 13,
             IW7 = 14,
-            S2 = 15
+            S2 = 15,
+            IW1 = 16,
+            UO = 17,
+            IW2 = 18
         }
         
         public enum ConnectionType

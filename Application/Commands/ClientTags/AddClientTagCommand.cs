@@ -22,6 +22,7 @@ namespace IW4MAdmin.Application.Commands.ClientTags
             Name = "addclienttag";
             Description = layout["COMMANDS_ADD_CLIENT_TAG_DESC"];
             Alias = "act";
+            Category = CommandCategories.Manage;
             Permission = EFClient.Permission.Owner;
             RequiresTarget = false;
             Arguments = new[]

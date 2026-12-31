@@ -40,7 +40,7 @@
                         <i class="ph-bold ph-chart-bar text-xs"></i>
                     </a>
                 }
-                @if (known.Network.CanMessage)
+                @if (known.Network.CanControl)
                 {
                     <AuthorizeView Policy="Permissions.ChatMessage.Write">
                         <button type="button" @onclick="() => OpenMessage(known, server)" disabled="@(!server.IsOnline)"

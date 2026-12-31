@@ -885,6 +885,101 @@
           "Alias": "Zombies"
         }
       ]
+    },
+    {
+      "Game": "IW1",
+      "Gametypes": [
+        {
+          "Name": "bel",
+          "Alias": "Behind Enemy Lines"
+        },
+        {
+          "Name": "dm",
+          "Alias": "Deathmatch"
+        },
+        {
+          "Name": "hq",
+          "Alias": "Headquarters"
+        },
+        {
+          "Name": "re",
+          "Alias": "Retrieval"
+        },
+        {
+          "Name": "sd",
+          "Alias": "Search & Destroy"
+        },
+        {
+          "Name": "tdm",
+          "Alias": "Team Deathmatch"
+        }
+      ]
+    },
+    {
+      "Game": "UO",
+      "Gametypes": [
+        {
+          "Name": "bas",
+          "Alias": "Base Assault"
+        },
+        {
+          "Name": "bel",
+          "Alias": "Behind Enemy Lines"
+        },
+        {
+          "Name": "ctf",
+          "Alias": "Capture The Flag"
+        },
+        {
+          "Name": "dm",
+          "Alias": "Deathmatch"
+        },
+        {
+          "Name": "dom",
+          "Alias": "Domination"
+        },
+        {
+          "Name": "hq",
+          "Alias": "Headquarters"
+        },
+        {
+          "Name": "re",
+          "Alias": "Retrieval"
+        },
+        {
+          "Name": "sd",
+          "Alias": "Search & Destroy"
+        },
+        {
+          "Name": "tdm",
+          "Alias": "Team Deathmatch"
+        }
+      ]
+    },
+    {
+      "Game": "IW2",
+      "Gametypes": [
+        {
+          "Name": "ctf",
+          "Alias": "Capture The Flag"
+        },
+        {
+          "Name": "dm",
+          "Alias": "Deathmatch"
+        },
+        {
+          "Name": "hq",
+          "Alias": "Headquarters"
+        },
+        {
+          "Name": "sd",
+          "Alias": "Search & Destroy"
+        },
+        {
+          "Name": "tdm",
+          "Alias": "Team Deathmatch"
+        }
+      ]
     }
   ],
   "Maps": [
@@ -3107,6 +3202,253 @@
         {
           "Alias": "Crimean Mountains",
           "Name": "mp_mountain_dogfight"
+        }
+      ]
+    },
+    {
+      "Game": "IW1",
+      "Maps": [
+        {
+          "Alias": "Bocage",
+          "Name": "mp_bocage"
+        },
+        {
+          "Alias": "Brecourt",
+          "Name": "mp_brecourt"
+        },
+        {
+          "Alias": "Carentan",
+          "Name": "mp_carentan"
+        },
+        {
+          "Alias": "Chateau",
+          "Name": "mp_chateau"
+        },
+        {
+          "Alias": "Dawnville",
+          "Name": "mp_dawnville"
+        },
+        {
+          "Alias": "Depot",
+          "Name": "mp_depot"
+        },
+        {
+          "Alias": "Harbor",
+          "Name": "mp_harbor"
+        },
+        {
+          "Alias": "Hurtgen",
+          "Name": "mp_hurtgen"
+        },
+        {
+          "Alias": "Neuville",
+          "Name": "mp_neuville"
+        },
+        {
+          "Alias": "Pavlov",
+          "Name": "mp_pavlov"
+        },
+        {
+          "Alias": "POW Camp",
+          "Name": "mp_powcamp"
+        },
+        {
+          "Alias": "Railyard",
+          "Name": "mp_railyard"
+        },
+        {
+          "Alias": "Rocket",
+          "Name": "mp_rocket"
+        },
+        {
+          "Alias": "Ship",
+          "Name": "mp_ship"
+        },
+        {
+          "Alias": "Stalingrad",
+          "Name": "mp_stalingrad"
+        },
+        {
+          "Alias": "Tigertown",
+          "Name": "mp_tigertown"
+        }
+      ]
+    },
+    {
+      "Game": "UO",
+      "Maps": [
+        {
+          "Alias": "Arnhem",
+          "Name": "mp_arnhem"
+        },
+        {
+          "Alias": "Berlin",
+          "Name": "mp_berlin"
+        },
+        {
+          "Alias": "Cassino",
+          "Name": "mp_cassino"
+        },
+        {
+          "Alias": "Foy",
+          "Name": "mp_foy"
+        },
+        {
+          "Alias": "Italy",
+          "Name": "mp_italy"
+        },
+        {
+          "Alias": "Kharkov",
+          "Name": "mp_kharkov"
+        },
+        {
+          "Alias": "Kursk",
+          "Name": "mp_kursk"
+        },
+        {
+          "Alias": "Ponyri",
+          "Name": "mp_ponyri"
+        },
+        {
+          "Alias": "Rhine Valley",
+          "Name": "mp_rhinevalley"
+        },
+        {
+          "Alias": "Sicily",
+          "Name": "mp_sicily"
+        },
+        {
+          "Alias": "Stanjel",
+          "Name": "mp_uo_stanjel"
+        },
+        {
+          "Alias": "Bocage",
+          "Name": "mp_bocage"
+        },
+        {
+          "Alias": "Brecourt",
+          "Name": "mp_brecourt"
+        },
+        {
+          "Alias": "Carentan",
+          "Name": "mp_carentan"
+        },
+        {
+          "Alias": "Chateau",
+          "Name": "mp_chateau"
+        },
+        {
+          "Alias": "Dawnville",
+          "Name": "mp_dawnville"
+        },
+        {
+          "Alias": "Depot",
+          "Name": "mp_depot"
+        },
+        {
+          "Alias": "Harbor",
+          "Name": "mp_harbor"
+        },
+        {
+          "Alias": "Hurtgen",
+          "Name": "mp_hurtgen"
+        },
+        {
+          "Alias": "Neuville",
+          "Name": "mp_neuville"
+        },
+        {
+          "Alias": "Pavlov",
+          "Name": "mp_pavlov"
+        },
+        {
+          "Alias": "POW Camp",
+          "Name": "mp_powcamp"
+        },
+        {
+          "Alias": "Railyard",
+          "Name": "mp_railyard"
+        },
+        {
+          "Alias": "Rocket",
+          "Name": "mp_rocket"
+        },
+        {
+          "Alias": "Ship",
+          "Name": "mp_ship"
+        },
+        {
+          "Alias": "Stalingrad",
+          "Name": "mp_stalingrad"
+        },
+        {
+          "Alias": "Tigertown",
+          "Name": "mp_tigertown"
+        }
+      ]
+    },
+    {
+      "Game": "IW2",
+      "Maps": [
+        {
+          "Alias": "Beltot",
+          "Name": "mp_farmhouse"
+        },
+        {
+          "Alias": "Brecourt",
+          "Name": "mp_brecourt"
+        },
+        {
+          "Alias": "Burgundy",
+          "Name": "mp_burgundy"
+        },
+        {
+          "Alias": "Caen",
+          "Name": "mp_trainstation"
+        },
+        {
+          "Alias": "Carentan",
+          "Name": "mp_carentan"
+        },
+        {
+          "Alias": "El Alamein",
+          "Name": "mp_decoy"
+        },
+        {
+          "Alias": "Leningrad",
+          "Name": "mp_leningrad"
+        },
+        {
+          "Alias": "Matmata",
+          "Name": "mp_matmata"
+        },
+        {
+          "Alias": "Moscow",
+          "Name": "mp_downtown"
+        },
+        {
+          "Alias": "Rostov",
+          "Name": "mp_harbor"
+        },
+        {
+          "Alias": "St. Mere Eglise",
+          "Name": "mp_dawnville"
+        },
+        {
+          "Alias": "Stalingrad",
+          "Name": "mp_railyard"
+        },
+        {
+          "Alias": "Toujane",
+          "Name": "mp_toujane"
+        },
+        {
+          "Alias": "Villers-Bocage",
+          "Name": "mp_breakout"
+        },
+        {
+          "Alias": "Wallendar",
+          "Name": "mp_rhine"
         }
       ]
     }

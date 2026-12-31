@@ -155,6 +155,39 @@ public class GameSideTests
             new CommandConfiguration()));
     }
 
+    private sealed class TargetCommand : Command
+    {
+        public TargetCommand(string name, bool isForSelf) : base(new CommandConfiguration(), Translations)
+        {
+            (Name, Alias, RequiresTarget, TargetsSelfByDefault) = (name, name, true, isForSelf);
+            Arguments = [new CommandArgument { Name = "player", Required = !isForSelf }];
+        }
+
+        public override Task ExecuteAsync(GameEvent gameEvent) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Without_a_name_the_target_is_whoever_uses_the_command_only_if_it_says_so()
+    {
+        var (harness, server) = GateHarness();
+        harness.Commands.Add(new TargetCommand("heal", true));
+        harness.Commands.Add(new TargetCommand("kill", false));
+        Task<Command> Validate(GameEvent used) => CommandProcessing.ValidateCommand(used, new ApplicationConfiguration(), new CommandConfiguration());
+
+        var alone = CommandEvent(server, Permission.Owner, "!heal");
+        await Validate(alone);
+        Assert.Same(alone.Origin, alone.Target);
+
+        // a wrong name must not fall back to them
+        var wrong = CommandEvent(server, Permission.Owner, "!heal nobody");
+        await Assert.ThrowsAsync<CommandException>(() => Validate(wrong));
+        Assert.Null(wrong.Target);
+
+        var other = CommandEvent(server, Permission.Owner, "!kill");
+        await Assert.ThrowsAsync<CommandException>(() => Validate(other));
+        Assert.Null(other.Target);
+    }
+
     // ---- S7: audit log content (SharedLibraryCore/Services/ChangeHistoryService.cs) ----
 
     private static async Task<string> RecordedCommandTextAsync(Command command, string message)

@@ -20,6 +20,7 @@ public class SetLogLevelCommand : Command
 
         Name = "loglevel";
         Alias = "ll";
+        Category = CommandCategories.Manage;
         Description = layout["COMMANDS_LOGLEVEL_DESC"];
         Permission = EFClient.Permission.Owner;
         Arguments = new CommandArgument[]

@@ -17,7 +17,7 @@
                     @foreach (var chat in Model.ChatHistory.AsEnumerable().Reverse())
                     {
                         var message = chat.IsHidden && (AppState.User == null /* || TODO: Check Auth */) ? chat.HiddenMessage : chat.Message;
-                        var stateIcon = GetIconForState(chat.Message);
+                        var stateIcon = GetIconFor(chat);
                         var isEvent = !string.IsNullOrEmpty(stateIcon);
 
                         <div
@@ -27,7 +27,18 @@
                                 <i class="@stateIcon text-[13px] self-center shrink-0 mr-1.5 leading-none"></i>
                                 <a href="/client/@chat.ClientId"
                                    class="truncate flex-1 hover:text-foreground transition-colors leading-tight">
+                                    @if (chat.OldName is not null)
+                                    {
+                                        <span><ColorCode Value="@chat.OldName"/></span>
+                                        <i class="ph-bold ph-arrow-right text-[11px] mr-2"></i>
+                                    }
                                     <span class="font-bold"><ColorCode Value="@chat.Name"/></span>
+                                    @if (chat.MovedFrom is not null)
+                                    {
+                                        <span class="ml-2">@chat.MovedFrom</span>
+                                        <i class="ph-bold ph-arrow-right text-[11px]"></i>
+                                        <span>@chat.MovedTo</span>
+                                    }
                                 </a>
                                 <span
                                     class="text-muted/75 select-none shrink-0 text-[13px]">@((DateTime.UtcNow - chat.Time).HumanizeForCurrentCulture()) ago</span>

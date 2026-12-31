@@ -13,6 +13,12 @@
                 <ScoreboardTable Model="ScoreboardModel" />
             </div>
         }
+        else if (_isServerGone)
+        {
+            <div class="bg-error/10 border border-error/20 text-error p-4 rounded-lg text-sm text-center" role="alert">
+                @AppState.Loc("WEBFRONT_RESPONSE_SERVER_NOT_FOUND")
+            </div>
+        }
         else
         {
              <div class="flex justify-center mt-20">

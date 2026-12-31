@@ -8,6 +8,7 @@ using IW4MAdmin.Application.Alerts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using SharedLibraryCore.Alerts;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Interfaces;
@@ -29,6 +30,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "offlinemessage";
             Description = _translationLookup["COMMANDS_OFFLINE_MESSAGE_DESC"];
             Alias = "om";
+            Category = CommandCategories.Chat;
             Permission = EFClient.Permission.Moderator;
             RequiresTarget = true;
 

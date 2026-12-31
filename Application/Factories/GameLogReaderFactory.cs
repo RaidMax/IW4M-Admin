@@ -15,13 +15,8 @@ namespace IW4MAdmin.Application.Factories
             _serviceProvider = serviceProvider;
         }
 
-        public IGameLogReader CreateGameLogReader(Uri[] logUris, IEventParser eventParser)
-        {
-            var reader = CreateReader(logUris, eventParser);
-            return eventParser.Configuration.RoundBasedGameTypes is { Count: > 0 } modes
-                ? new MatchHeaderReader(reader, modes)
-                : reader;
-        }
+        public IGameLogReader CreateGameLogReader(Uri[] logUris, IEventParser eventParser) =>
+            MatchHeaderReader.Wrap(CreateReader(logUris, eventParser), eventParser);
 
         private IGameLogReader CreateReader(Uri[] logUris, IEventParser eventParser)
         {

@@ -7,6 +7,7 @@ using SharedLibraryCore.Dtos;
 using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
+using SharedLibraryCore.RCon;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -34,6 +35,7 @@ using IW4MAdmin.Application.Services;
 using IW4MAdmin.Plugins.Stats.Helpers;
 using Microsoft.EntityFrameworkCore;
 using SharedLibraryCore.Alerts;
+using SharedLibraryCore.Events.Game;
 using SharedLibraryCore.Events.Management;
 using SharedLibraryCore.Events.Server;
 using SharedLibraryCore.Interfaces.Events;
@@ -201,7 +203,7 @@ namespace IW4MAdmin
             try
             {
                 await ((IW4MServer)previous.CurrentServer).RememberDeparture(previous);
-                await JoinClient(client);
+                await JoinClient(client, move);
             }
             catch (Exception ex)
             {
@@ -222,7 +224,7 @@ namespace IW4MAdmin
         /// Checks if someone may be here, and shows them. Bans and the rules for names and reserved slots hold for those
         /// who were moved here as well
         /// </summary>
-        private async Task JoinClient(EFClient client)
+        private async Task JoinClient(EFClient client, ClientMove move = null)
         {
             if (client.State == ClientState.Unknown)
             {
@@ -234,6 +236,8 @@ namespace IW4MAdmin
                 ClientId = client.ClientId,
                 Name = client.Name,
                 Message = "CONNECTED",
+                MovedFrom = move?.From.Name,
+                MovedTo = move?.To.Name,
                 Time = DateTime.UtcNow
             });
 
@@ -492,6 +496,11 @@ namespace IW4MAdmin
             {
                 ServerLogger.LogDebug("processing event of type {type}", E.Type);
 
+                if (E is ClientMessageEvent { Source: GameEvent.EventSource.Log } logged)
+                {
+                    await OnClientNameUpdated(E.Origin, logged.ClientSlotNumber, logged.ClientName, GameEvent.EventSource.Log);
+                }
+
                 if (E.Type == GameEvent.EventType.ConnectionLost)
                 {
                     var exception = E.Extra as Exception;
@@ -562,6 +571,7 @@ namespace IW4MAdmin
                     // they can have left or moved on since, and those are done with
                     if (E.Origin.State == ClientState.Connecting)
                     {
+                        ProxiedPlayers.OnConnecting(E.Origin);
                         // before OnJoin, which saves the client
                         E.Origin.Connections += 1;
                         await JoinClient(E.Origin);
@@ -974,7 +984,10 @@ namespace IW4MAdmin
                 {
                     if (!Utilities.IsDevelopment && E.Data != null) // hides broadcast when in development mode
                     {
-                        await E.Owner.ExecuteCommandAsync(E.Data);
+                        // plugins can raise one with nothing but the command for it
+                        await (E.Message is null
+                            ? E.Owner.ExecuteCommandAsync(E.Data)
+                            : E.Owner.Connection.SayAsync(E.Message, CancellationToken.None));
                     }
                 }
                 
@@ -983,19 +996,9 @@ namespace IW4MAdmin
                     E.Origin.UpdateTeam(E.Extra as string);
                 }
 
-                lock (ChatHistory)
+                if (ChatHistory.Count > ClientNum * 5)
                 {
-                    while (ChatHistory.Count > ClientNum * 5)
-                    {
-                        ChatHistory.RemoveAt(0);
-                    }
-                }
-
-                // the last client hasn't fully disconnected yet
-                // so there will still be at least 1 client left
-                if (ClientNum == 0)
-                {
-                    ChatHistory.Clear();
+                    ProxiedPlayers.TrimChatHistory();
                 }
 
                 return true;
@@ -1081,6 +1084,7 @@ namespace IW4MAdmin
 
             client.Ping = origin.Ping;
             client.Score = origin.Score;
+            await OnClientNameUpdated(client, origin.ClientNumber, origin.Name, GameEvent.EventSource.Status);
 
             // update their IP if it hasn't been set yet
             if (client.IPAddress == null &&
@@ -1114,6 +1118,74 @@ namespace IW4MAdmin
         }
 
         /// <summary>
+        /// Takes over the name of someone who changed it while they are on. Status and the game log can spell the same
+        /// name differently, and either can be late, so a name is only new if its source had another one before
+        /// </summary>
+        private async Task OnClientNameUpdated(EFClient client, int clientNumber, string name, GameEvent.EventSource source)
+        {
+            // bots, and players without an id of their own, are known by their name
+            var isKnownByName = client.IsBot;
+            var isInSlot = client.State == ClientState.Connected && client.ClientNumber == clientNumber;
+
+            if (isKnownByName || !isInSlot || string.IsNullOrWhiteSpace(name))
+            {
+                return;
+            }
+
+            var lastName = client.GetAdditionalProperty<string>($"{source}Name");
+            client.SetAdditionalProperty($"{source}Name", name);
+
+            var isSameName = name == lastName || IsNameOf(client, name);
+            // some logs add to a name, such as a clan tag, and those are left to status
+            var isLeftToStatus = source == GameEvent.EventSource.Log && !IsNameOf(client, lastName);
+
+            if (isSameName || isLeftToStatus)
+            {
+                return;
+            }
+
+            var oldName = client.Name;
+            client.Name = name.CapClientName(EFAlias.MAX_NAME_LENGTH);
+
+            // nobody has heard of them yet, and it is saved with their address
+            if (client.IPAddress is null && !client.HasJoinedWithoutAddress)
+            {
+                return;
+            }
+
+            ServerLogger.LogInformation("{Client} was called {OldName} before", client.ToString(), oldName);
+
+            ChatHistory.Add(new ChatInfo
+            {
+                ClientId = client.ClientId,
+                Name = client.Name,
+                OldName = oldName,
+                Message = string.Empty,
+                Time = DateTime.UtcNow
+            });
+
+            try
+            {
+                await Manager.GetClientService().UpdateAlias(client);
+            }
+            catch (Exception ex)
+            {
+                ServerLogger.LogError(ex, "Could not save the new name of {Client}", client.ToString());
+            }
+
+            Manager.QueueEvent(new ClientNameChangeEvent
+            {
+                Client = client,
+                Source = this,
+                OldName = oldName,
+                NewName = client.Name
+            });
+        }
+
+        private static bool IsNameOf(EFClient client, string name) => name is not null &&
+            (client.Name == name || client.Name == name.CapClientName(EFAlias.MAX_NAME_LENGTH));
+
+        /// <summary>
         /// lists the connecting and disconnecting clients via RCon response
         /// array index 0 = connecting clients
         /// array index 1 = disconnecting clients
@@ -1122,7 +1194,7 @@ namespace IW4MAdmin
         /// <returns></returns>
         async Task<List<EFClient>[]> PollPlayersAsync(CancellationToken token)
         {
-            if (DateTime.Now - (MatchEndTime ?? MatchStartTime) < TimeSpan.FromSeconds(15))
+            if (!Connection.IsLive && DateTime.Now - (MatchEndTime ?? MatchStartTime) < TimeSpan.FromSeconds(15))
             {
                 ServerLogger.LogDebug("Skipping status poll attempt because the match ended recently");
                 return null;
@@ -1536,6 +1608,21 @@ namespace IW4MAdmin
             _lastPlayerCount = DateTime.Now;
         }
 
+        /// <summary>Over RCON, unless a plugin has another way to this server</summary>
+        private async Task<IGameServerConnection> ConnectAsync()
+        {
+            foreach (var provider in _serviceProvider.GetServices<IGameServerConnectionProvider>())
+            {
+                if (await provider.ConnectAsync(this, ServerConfig, Manager.CancellationToken) is { } connection)
+                {
+                    return connection;
+                }
+            }
+
+            return new RConServerConnection(this,
+                RConConnectionFactory.CreateConnection(ResolvedIpEndPoint, Password, RconParser.RConEngine));
+        }
+
         public async Task Initialize()
         {
             try
@@ -1564,8 +1651,9 @@ namespace IW4MAdmin
             RconParser ??= Manager.AdditionalRConParsers[0];
             EventParser ??= Manager.AdditionalEventParsers[0];
 
-            RemoteConnection?.Dispose();
-            RemoteConnection = RConConnectionFactory.CreateConnection(ResolvedIpEndPoint, Password, RconParser.RConEngine);
+            Connection?.Dispose();
+            Connection = await ConnectAsync();
+            RemoteConnection = Connection.RemoteConnection;
             RemoteConnection.SetConfiguration(RconParser);
 
             var version = await this.GetMappedDvarValueOrDefaultAsync<string>("version", token: Manager.CancellationToken);
@@ -1659,7 +1747,9 @@ namespace IW4MAdmin
             
             UpdateMap(mapname);
 
-            if (RconParser.CanGenerateLogPath && string.IsNullOrEmpty(ServerConfig.ManualLogPath))
+            var logReader = Connection.CreateLogReader(EventParser);
+
+            if (logReader is null && RconParser.CanGenerateLogPath && string.IsNullOrEmpty(ServerConfig.ManualLogPath))
             {
                 if (logsync.Value == 0)
                 {
@@ -1678,8 +1768,14 @@ namespace IW4MAdmin
 
             CustomCallback = await ScriptLoaded();
 
+            if (logReader is not null)
+            {
+                logReader = MatchHeaderReader.Wrap(logReader, EventParser);
+                LogPath = string.Empty;
+            }
+
             // they've manually specified the log path
-            if (!string.IsNullOrEmpty(ServerConfig.ManualLogPath) || !RconParser.CanGenerateLogPath)
+            else if (!string.IsNullOrEmpty(ServerConfig.ManualLogPath) || !RconParser.CanGenerateLogPath)
             {
                 LogPath = ServerConfig.ManualLogPath;
 
@@ -1713,10 +1809,16 @@ namespace IW4MAdmin
                 }
             }
 
-            ServerLogger.LogInformation("Generated game log path is {logPath}", LogPath);
-            LogEvent = new GameLogEventDetection( _serviceProvider.GetRequiredService<ILogger<GameLogEventDetection>>(), 
-                this, 
-                GenerateUriForLog(LogPath, ServerConfig.GameLogServerUrl?.AbsoluteUri), gameLogReaderFactory);
+            if (logReader is null)
+            {
+                ServerLogger.LogInformation("Generated game log path is {logPath}", LogPath);
+                logReader = gameLogReaderFactory.CreateGameLogReader(
+                    GenerateUriForLog(LogPath, ServerConfig.GameLogServerUrl?.AbsoluteUri), EventParser);
+            }
+
+            LogEvent?.Dispose(); // this runs again when a server was offline the first time
+            LogEvent = new GameLogEventDetection(_serviceProvider.GetRequiredService<ILogger<GameLogEventDetection>>(),
+                this, logReader);
 
             await _serverCache.InitializeAsync();
             _ = Task.Run(() => LogEvent.HandleLogAsync());
@@ -1858,13 +1960,10 @@ namespace IW4MAdmin
 
                 Manager.AddEvent(gameEvent);
 
-                var formattedKick = string.Format(RconParser.Configuration.CommandPrefixes.Kick, 
-                    activeClient.TemporalClientNumber, 
-                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, 
-                        newPenalty, 
-                        previousPenalty));
                 ServerLogger.LogDebug("Executing tempban kick command for {ActiveClient}", activeClient.ToString());
-                await activeClient.CurrentServer.ExecuteCommandAsync(formattedKick);
+                await activeClient.CurrentServer.Connection.KickAsync(activeClient,
+                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, newPenalty, previousPenalty),
+                    CancellationToken.None);
             }
 
             Manager.QueueEvent(new ClientPenaltyEvent
@@ -1905,11 +2004,10 @@ namespace IW4MAdmin
 
             if (activeClient.IsIngame)
             {
-                var formattedKick = string.Format(RconParser.Configuration.CommandPrefixes.Kick,
-                    activeClient.TemporalClientNumber,
-                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, newPenalty));
                 ServerLogger.LogDebug("Executing tempban kick command for {ActiveClient}", activeClient.ToString());
-                await activeClient.CurrentServer.ExecuteCommandAsync(formattedKick);
+                await activeClient.CurrentServer.Connection.KickAsync(activeClient,
+                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, newPenalty),
+                    CancellationToken.None);
             }
             
             Manager.QueueEvent(new ClientPenaltyEvent
@@ -1947,11 +2045,9 @@ namespace IW4MAdmin
             if (activeClient.IsIngame)
             {
                 ServerLogger.LogDebug("Attempting to kicking newly banned client {ActiveClient}", activeClient.ToString());
-                
-                var formattedString = string.Format(RconParser.Configuration.CommandPrefixes.Kick, 
-                    activeClient.TemporalClientNumber, 
-                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, newPenalty));
-                await activeClient.CurrentServer.ExecuteCommandAsync(formattedString);
+                await activeClient.CurrentServer.Connection.KickAsync(activeClient,
+                    _messageFormatter.BuildFormattedMessage(RconParser.Configuration, newPenalty),
+                    CancellationToken.None);
             }
             
             Manager.QueueEvent(new ClientPenaltyEvent

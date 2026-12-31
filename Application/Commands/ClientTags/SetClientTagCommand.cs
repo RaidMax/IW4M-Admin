@@ -22,6 +22,7 @@ namespace IW4MAdmin.Application.Commands.ClientTags
             Name = "setclienttag";
             Description = layout["COMMANDS_SET_CLIENT_TAG_DESC"];
             Alias = "sct";
+            Category = CommandCategories.Players;
             Permission = EFClient.Permission.Owner;
             RequiresTarget = true;
             Arguments = new[]

@@ -190,6 +190,7 @@ public class MoveTests : IAsyncLifetime
         Assert.Equal((Address, 2, true, EFClient.ClientState.Connected), (after.IPAddress, after.Warnings, after.IsAuthorized, after.State));
         Assert.Equal((_alpha, EFClient.ClientState.Unknown), (before.CurrentServer, before.State));
         Assert.Equal(("DISCONNECTED", "CONNECTED"), (_alpha.ChatHistory.Last().Message, _bravo.ChatHistory.Last().Message));
+        Assert.Equal(("alpha", "bravo"), (_bravo.ChatHistory.Last().MovedFrom, _bravo.ChatHistory.Last().MovedTo));
         var saved = await Saved();
         Assert.Equal(6, saved.Connections); // once, for alpha
         Assert.InRange(saved.TotalConnectionTime, 1595, 1605);

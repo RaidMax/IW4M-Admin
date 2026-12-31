@@ -35,4 +35,14 @@ public partial class ScoreboardIndex
             Loading = false;
         }
     }
+
+    private Task RefreshAsync()
+    {
+        if (DataService.GetServerIds() is [var id, ..])
+        {
+            NavManager.NavigateTo($"/scoreboard/{id}", replace: true);
+        }
+
+        return Task.CompletedTask;
+    }
 }

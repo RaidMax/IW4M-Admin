@@ -1,4 +1,5 @@
 using Data.Models.Client;
+using IW4MAdmin.Plugins.Plulocity.Services;
 using SharedLibraryCore;
 using SharedLibraryCore.Commands;
 using SharedLibraryCore.Configuration;
@@ -20,6 +21,7 @@ public class MovePlayerCommand : Command
         Name = "moveplayer";
         Description = _translationLookup["PLUGINS_PLULOCITY_MOVE_DESC"];
         Alias = "mv";
+        Category = CommandCategories.Players;
         Permission = EFClient.Permission.Moderator;
         RequiresTarget = true;
         Arguments =
@@ -33,7 +35,7 @@ public class MovePlayerCommand : Command
     {
         var host = gameEvent.Target.CurrentServer ?? gameEvent.Owner;
 
-        if (_networks.FindFor(host) is not { Network: { CanMove: true } network } known)
+        if (_networks.FindFor(host) is not { Network: { CanControl: true } network } known)
         {
             gameEvent.Fail(_translationLookup["PLUGINS_PLULOCITY_UNAVAILABLE"]);
             return;

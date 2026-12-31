@@ -29,6 +29,7 @@ public partial class StatsOverview
     private string? _previousBucket;
     private bool _firstLoad = true;
     private bool _isLoadingMore;
+    private List<ServerInfo> _menuServers = [];
 
     private const int InitialBatchSize = 25;
     private const int LoadMoreBatchSize = 25;
@@ -176,7 +177,8 @@ public partial class StatsOverview
     private async Task GenerateMenu()
     {
         if (State == null) return;
-        var servers = await DataService.GetServersAsync();
+        var servers = await _menuServers.FollowAsync(DataService.GetServerIds(), () => DataService.GetServersAsync());
+        _menuServers = servers;
 
         State.MenuItems = new SideContextMenuItems
         {
@@ -187,6 +189,17 @@ public partial class StatsOverview
                 activeServer: ServerId,
                 bucketFilter: PerformanceBucket)
         };
+    }
+
+    private async Task RefreshMenu()
+    {
+        var servers = _menuServers;
+        await GenerateMenu();
+
+        if (!ReferenceEquals(servers, _menuServers))
+        {
+            StateHasChanged();
+        }
     }
 
     // Properties that proxy to State

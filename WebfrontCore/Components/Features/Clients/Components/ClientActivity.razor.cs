@@ -51,10 +51,12 @@ public partial class ClientActivity
             }).ToList();
     }
 
-    private string GetIconForState(string messageState)
+    private static string GetIconFor(ChatInfo chat)
     {
-        return messageState switch
+        return chat.Message switch
         {
+            _ when chat.OldName is not null => "ph-bold ph-pencil-simple text-amber-500",
+            _ when chat.MovedFrom is not null => "ph-bold ph-arrows-left-right text-sky-500",
             "CONNECTED" => "ph-bold ph-sign-in text-emerald-500",
             "DISCONNECTED" => "ph-bold ph-sign-out text-rose-500",
             _ => ""

@@ -34,7 +34,10 @@ namespace IW4MAdmin.Application.Meta
             var iqConnections = context.ConnectionHistory.AsNoTracking()
                 .Where(history => query.ClientId == history.ClientId)
                 .Where(history => history.CreatedDateTime < query.Before)
-                .OrderByDescending(history => history.CreatedDateTime);
+                .OrderByDescending(history => history.CreatedDateTime)
+                .ThenByDescending(history => history.ClientConnectionId)
+                .Skip(query.Offset)
+                .Take(query.Count);
 
             var connections = await iqConnections.Select(history => new ConnectionHistoryResponse
                 {

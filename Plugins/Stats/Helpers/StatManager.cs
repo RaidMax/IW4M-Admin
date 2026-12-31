@@ -375,22 +375,13 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                 .OrderBy(r => r.Ranking)
                 .ToList();
 
-            // Run typed-field transformers BEFORE the metric-row loop below so any
-            // premium override of Kills/Deaths/KDR (e.g. zombies bucket sourcing
-            // from EFZombieClientStatAggregates instead of bridged EFClientStatistics)
-            // flows into the displayed metric values without us having to re-sync.
-            // Single source of truth: the typed DTO fields. Custom metrics still
-            // runs after the metric loop and can append additional rows.
+            // before the metrics below, which are made from what these replace
             foreach (var transformer in customStats.TopStatsTransformers)
             {
                 await transformer(finished.Cast<ITopStatsMutable>().ToList(), serverId, bucketConfig.Code);
             }
 
-            // Zombies bucket (classified above by live server ratio): suppress
-            // Kills/Deaths/KDR rows. Kills scale ~round^2 and deaths floor at 1 in
-            // zombies, so K/D is mathematically broken as a skill signal — the
-            // premium plugin appends RPD/Highest Round/Solo Index/etc as the
-            // canonical zombie metrics and reorders TimePlayed to end.
+            // kills and deaths say little about skill in zombies, so plugins add other metrics for it
             foreach (var topStatsInfo in finished)
             {
                 if (!suppressMpMetrics)
@@ -675,10 +666,10 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                 return;
             }
 
+            // the server is shared, so it only changes once this is saved
+            await context.Servers.Where(dbServer => dbServer.ServerId == server.ServerId)
+                .ExecuteUpdateAsync(update => update.SetProperty(dbServer => dbServer.PerformanceBucketId, bucketId), token);
             server.PerformanceBucketId = bucketId;
-            context.Servers.Attach(server);
-            context.Entry(server).Property(property => property.PerformanceBucketId).IsModified = true;
-            await context.SaveChangesAsync(token);
         }
 
         /// <summary>

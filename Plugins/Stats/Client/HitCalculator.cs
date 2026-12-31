@@ -503,9 +503,7 @@ public class HitCalculator : IClientStatisticCalculator
             throw new InvalidOperationException($"No hit state found for client {clientId}");
         }
 
-        // Defence-in-depth: PerformanceBucket.Code on persisted hits is always
-        // the lower-cased canonical form (the writer in IW4MServer normalises);
-        // a raw capitalised caller-supplied value would silently never match.
+        // codes are stored in lower case
         var normalizedBucket = performanceBucketCode is null
             ? null
             : PerformanceBucketCodes.Normalize(performanceBucketCode);

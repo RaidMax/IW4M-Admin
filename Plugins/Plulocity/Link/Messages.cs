@@ -3,13 +3,15 @@ using ProtoBuf.Meta;
 
 namespace IW4MAdmin.Plugins.Plulocity.Link;
 
-// The parts of link.proto, beside this file, that IW4MAdmin has a use for. That one explains them. It is a copy of the
-// one in Plulocity, which it belongs to.
+// The messages of link.proto, beside this file, but for those between the proxy and its agents only. That one explains
+// them. It is a copy of the one in Plulocity, which it belongs to. A test compares the two.
 
 public enum Kind { Unknown = 0, Hello = 1, State = 2, Event = 3, Command = 4, Result = 5, Alive = 6 }
 public enum Arrival { Ordinary = 0, Moved = 1, Rescued = 2 }
 public enum Reason { Quit = 0, TimedOut = 1, Kicked = 2, LeftForAnother = 3, NeverArrived = 4 }
 public enum Outcome { Done = 0, Failed = 1, BrokenOff = 2, NotKnown = 3 }
+public enum Cause { Other = 0, NotHere = 1, StillLoading = 2, NotYet = 3, LoadingMap = 4, ServerFull = 5, NoSuchSetting = 6 }
+public enum Lane { Admin = 0, Moves = 1 }
 
 [ProtoContract]
 public sealed class Envelope
@@ -63,9 +65,16 @@ public sealed class Hello
     [ProtoMember(4)] public string Game { get; set; } = "";
     [ProtoMember(5)] public List<string> Can { get; set; } = [];
     [ProtoMember(6)] public List<Position> From { get; set; } = [];
+    [ProtoMember(7)] public List<Position> Now { get; set; } = [];
     [ProtoMember(8)] public string Role { get; set; } = "";
+    [ProtoMember(9)] public string Platform { get; set; } = "";
+    [ProtoMember(10)] public bool WantsAgent { get; set; }
+    [ProtoMember(11)] public Lane Lane { get; set; }
     [ProtoMember(12)] public string Network { get; set; } = "";
     [ProtoMember(13)] public string Address { get; set; } = "";
+    [ProtoMember(14)] public long Clock { get; set; }
+    [ProtoMember(15)] public bool Online { get; set; }
+    [ProtoMember(16)] public string Build { get; set; } = "";
 }
 
 [ProtoContract]
@@ -84,6 +93,10 @@ public sealed class State
     [ProtoMember(3)] public uint Slots { get; set; }
     [ProtoMember(4)] public string Hostname { get; set; } = "";
     [ProtoMember(5)] public List<Person> Players { get; set; } = [];
+    [ProtoMember(6)] public uint Match { get; set; }
+    [ProtoMember(7)] public bool MatchOver { get; set; }
+    [ProtoMember(8)] public uint FreeSlots { get; set; }
+    [ProtoMember(10)] public string More { get; set; } = "";
     [ProtoMember(11)] public string ProxyAddress { get; set; } = "";
     [ProtoMember(12)] public Dictionary<string, string> Dvars { get; set; } = [];
     [ProtoMember(13)] public bool Online { get; set; }
@@ -92,6 +105,8 @@ public sealed class State
     [ProtoMember(16)] public string Address { get; set; } = "";
     [ProtoMember(17)] public bool Unmanaged { get; set; }
     [ProtoMember(18)] public string Game { get; set; } = "";
+    [ProtoMember(19)] public uint Round { get; set; }
+    [ProtoMember(20)] public bool ChecksTickets { get; set; }
 }
 
 [ProtoContract]
@@ -105,6 +120,11 @@ public sealed class Person
     [ProtoMember(6)] public uint Ping { get; set; }
     [ProtoMember(7)] public int Score { get; set; }
     [ProtoMember(8)] public string Address { get; set; } = "";
+    [ProtoMember(9)] public bool Arriving { get; set; }
+    [ProtoMember(10)] public bool Emulated { get; set; }
+    [ProtoMember(11, DataFormat = DataFormat.ZigZag)] public long Client { get; set; }
+    [ProtoMember(12)] public bool Confirmed { get; set; }
+    [ProtoMember(13)] public bool Muted { get; set; }
 }
 
 [ProtoContract]
@@ -128,9 +148,18 @@ public sealed class PlayerAddress
 }
 
 [ProtoContract]
+public sealed class PlayerRenamed
+{
+    [ProtoMember(1)] public ulong Connection { get; set; }
+    [ProtoMember(2)] public string Name { get; set; } = "";
+}
+
+[ProtoContract]
 public sealed class PlayerLeft
 {
     [ProtoMember(1)] public ulong Connection { get; set; }
+    [ProtoMember(2)] public string Id { get; set; } = "";
+    [ProtoMember(3)] public uint Slot { get; set; }
     [ProtoMember(4)] public Reason Why { get; set; }
 }
 
@@ -147,6 +176,7 @@ public sealed class ScriptMessage
     [ProtoMember(1)] public ulong Connection { get; set; }
     [ProtoMember(2)] public string Channel { get; set; } = "";
     [ProtoMember(3)] public byte[] Text { get; set; } = [];
+    [ProtoMember(4, DataFormat = DataFormat.ZigZag)] public long Client { get; set; }
 }
 
 /// <summary>"say", "exec" and "dvar.get" have a text first. That of "dvar.get" is a name</summary>
@@ -164,7 +194,7 @@ public sealed class SetDvar
     [ProtoMember(2)] public byte[] Value { get; set; } = [];
 }
 
-/// <summary>"tell" and "kick"</summary>
+/// <summary>"tell" and "kick". "player.settings" has no text</summary>
 [ProtoContract]
 public sealed class PlayerCommand
 {
@@ -196,11 +226,15 @@ public sealed class Result
     [ProtoMember(3)] public byte[] Output { get; set; } = [];
     [ProtoMember(4)] public bool More { get; set; }
     [ProtoMember(5)] public bool Unreadable { get; set; }
+    [ProtoMember(6)] public Cause Cause { get; set; }
 }
 
 [ProtoContract]
 public sealed class Alive
 {
+    [ProtoMember(1)] public uint FrameAge { get; set; }
+    [ProtoMember(2)] public bool Loading { get; set; }
+    [ProtoMember(3)] public bool Busy { get; set; }
     [ProtoMember(4)] public long Clock { get; set; }
 }
 

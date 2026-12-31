@@ -4,6 +4,7 @@ using IW4MAdmin.Application.RConParsers;
 using IW4MAdmin.Plugins.Plulocity.Link;
 using Microsoft.Extensions.Logging.Abstractions;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Exceptions;
@@ -253,6 +254,155 @@ public class LinkTests : IDisposable
             (await Connection.GetStatusAsync(CancellationToken.None))!.Clients.Select(client => client.Name).Order();
     }
 
+    [Fact]
+    public async Task A_new_name_shows_at_once()
+    {
+        await _test.StartAsync();
+        _proxy.Happen("alpha", "player.joined", Ann());
+        _proxy.Happen("alpha", "player.joined", new PlayerJoined { Connection = 6, Name = "Bot", Slot = 3, Bot = true });
+        _proxy.Tell("alpha", state => state.Players = [new Person { Connection = 5, Id = "70", Name = "Ann", Slot = 2, Ping = 33 }, new Person { Connection = 6, Name = "Bot", Slot = 3, Bot = true }]);
+        await EventsAsync();
+        _proxy.Happen("alpha", "player.renamed", new PlayerRenamed { Connection = 5, Name = "Jeff" });
+        _proxy.Happen("alpha", "player.renamed", new PlayerRenamed { Connection = 6, Name = "Other" }); // known by its name
+        _proxy.Happen("alpha", "player.renamed", new PlayerRenamed { Connection = 99, Name = "Nobody" });
+        _proxy.Log("alpha", "  0:02 say;70;2;Jeff;hello");
+        var events = (await EventsAsync()).Where(item => item.Type != GameEvent.EventType.PreConnect).ToList();
+        Assert.Equal([GameEvent.EventType.Update, GameEvent.EventType.Say], events.Select(item => item.Type));
+
+        var ann = Alpha.Clients.Single(client => client.NetworkId == 70);
+        (ann.State, ann.CurrentAlias.Name) = (EFClient.ClientState.Connected, "Ann");
+        events[0].Owner = Alpha;
+        await Alpha.ExecuteEvent(events[0]);
+        Assert.Equal(("Jeff", 33), (ann.Name, ann.Ping));
+    }
+
+    [Fact]
+    public async Task The_round_shows_and_what_another_plugin_knows_stays_if_the_server_does_not_say()
+    {
+        await _test.StartAsync();
+        Alpha.RoundNumber = 3;
+        Assert.Equal(3, await Round(0));
+        Assert.Equal(7, await Round(7));
+        Alpha.RoundNumber = null; // as at the start of a game by the log
+        Assert.Equal(1, await Round(1));
+        Assert.Null(await Round(0));
+
+        async Task<int?> Round(uint round)
+        {
+            _proxy.Tell("alpha", state => state.Round = round);
+            await FakeNetwork.Until(() => _test.Link.Find("alpha")!.Latest!.Round == round);
+            await EventsAsync();
+            await Connection.GetStatusAsync(CancellationToken.None);
+            return Alpha.RoundNumber;
+        }
+    }
+
+    // ---- who may do what ----
+
+    private sealed class Recorded(string name, EFClient.Permission permission) : Command(new CommandConfiguration(), Utilities.CurrentLocalization.LocalizationIndex)
+    {
+        public int Runs { get; private set; }
+        public Recorded Prepare() { (Name, Alias, Permission) = (name, name, permission); return this; }
+        public override Task ExecuteAsync(GameEvent gameEvent) { Runs++; return Task.CompletedTask; }
+    }
+
+    /// <summary>Has IW4MAdmin deal with a command as it does with any other. The id belongs to an owner</summary>
+    private async Task<(int Runs, List<string> Told)> UseAsync(GameEvent typed, string name = "power", EFClient.Permission permission = EFClient.Permission.Moderator)
+    {
+        var command = new Recorded(name, permission).Prepare();
+        var forEveryone = new CommandConfiguration { Commands = { ["RequestTokenCommand"] = new CommandProperties { MinimumPermission = EFClient.Permission.User } } };
+        IManagerCommand[] real = [new OwnerCommand(new CommandConfiguration(), Texts), new RequestTokenCommand(forEveryone, Texts),
+            new IW4MAdmin.Application.Commands.ReadMessageCommand(new CommandConfiguration(), Texts, null!, null!),
+            new IW4MAdmin.Plugins.Stats.Commands.ResetStats(new CommandConfiguration(), Texts, null!, null!)];
+        _test.Manager.Usable = [command, .. real.Where(item => item.Name == name)];
+        _test.Manager.Told = [];
+        typed.Owner = Alpha;
+        typed.Origin = new EFClient { ClientId = 7, NetworkId = 70, ClientNumber = 2, Level = EFClient.Permission.Owner, CurrentServer = Alpha, CurrentAlias = new Data.Models.EFAlias { Name = "Ann" } };
+        await Alpha.ExecuteEvent(typed);
+        return (command.Runs, _test.Manager.Told);
+    }
+
+    private static SharedLibraryCore.Localization.TranslationLookup Texts => Utilities.CurrentLocalization.LocalizationIndex;
+
+    private async Task<GameEvent> TypeAsync(string text)
+    {
+        _proxy.Log("alpha", $"  0:02 say;70;2;Ann;{text}");
+        return (await EventsAsync()).Last(item => item.Type == GameEvent.EventType.Command);
+    }
+
+    private async Task StartWithAsync(params Person[] players)
+    {
+        await _test.StartAsync();
+        await _test.Groups.OnLoad(Alpha.Manager, CancellationToken.None);
+        foreach (var player in players) _proxy.Happen("alpha", "player.joined", new PlayerJoined { Connection = player.Connection, Id = player.Id, Name = player.Name, Slot = player.Slot });
+        await SayWhoIsOnAsync(players);
+    }
+
+    private async Task SayWhoIsOnAsync(params Person[] players)
+    {
+        _proxy.Tell("alpha", state => state.Players = [.. players]);
+        await FakeNetwork.Until(() => _test.Link.Find("alpha")!.Latest!.Players.Select(player => (player.Connection, player.Confirmed)).SequenceEqual(players.Select(player => (player.Connection, player.Confirmed))));
+    }
+
+    private static Person Claiming(bool isConfirmed, ulong visit = 5, uint slot = 2) => new() { Connection = visit, Id = "70", Name = "Ann", Slot = slot, Confirmed = isConfirmed };
+
+    [Theory]
+    [InlineData(true, "power", EFClient.Permission.Moderator, true)]
+    [InlineData(false, "power", EFClient.Permission.Moderator, false)]
+    [InlineData(false, "power", EFClient.Permission.Trusted, false)]
+    [InlineData(false, "power", EFClient.Permission.User, true)] // what every player can do
+    [InlineData(false, "owner", EFClient.Permission.User, false)]
+    [InlineData(false, "requesttoken", EFClient.Permission.User, false)] // the settings can give it to everyone
+    [InlineData(false, "readmessage", EFClient.Permission.User, false)] // the messages and statistics are someone else's
+    [InlineData(false, "resetstats", EFClient.Permission.User, false)]
+    public async Task An_id_that_is_not_certain_gives_no_rights(bool isConfirmed, string name, EFClient.Permission permission, bool runs)
+    {
+        await StartWithAsync(Claiming(isConfirmed));
+        var result = await UseAsync(await TypeAsync($"!{name}"), name, permission);
+        Assert.Equal(runs ? 1 : 0, result.Runs);
+        Assert.Equal(runs, !result.Told.Contains("SERVER_COMMANDS_INTERCEPTED"));
+    }
+
+    [Fact]
+    public async Task Rights_come_and_go_with_what_the_network_says()
+    {
+        await StartWithAsync(); // the state with them in it is still to come
+        _proxy.Happen("alpha", "player.joined", Ann());
+        Assert.Equal(0, (await UseAsync(await TypeAsync("!power"))).Runs);
+        await SayWhoIsOnAsync(Claiming(true));
+        Assert.Equal(1, (await UseAsync(await TypeAsync("!power"))).Runs);
+        await SayWhoIsOnAsync(Claiming(false));
+        Assert.Equal(0, (await UseAsync(await TypeAsync("!power"))).Runs);
+    }
+
+    [Fact]
+    public async Task Someone_with_the_id_of_an_admin_who_is_there_or_comes_next_gets_nothing_from_it()
+    {
+        await StartWithAsync(Claiming(true), Claiming(false, 6, 4));
+        Assert.Equal(0, (await UseAsync(await TypeAsync("!power"))).Runs); // the log does not tell which of them it was
+
+        _proxy.Happen("alpha", "player.left", new PlayerLeft { Connection = 5 });
+        var typed = await TypeAsync("!power");
+        _proxy.Happen("alpha", "player.left", new PlayerLeft { Connection = 6 });
+        _proxy.Happen("alpha", "player.joined", Ann(8));
+        await SayWhoIsOnAsync(Claiming(true, 8));
+        await EventsAsync();
+        Assert.Equal(0, (await UseAsync(typed)).Runs);
+        Assert.Equal(1, (await UseAsync(await TypeAsync("!power"))).Runs);
+    }
+
+    /// <summary>Such as from the web front, where people have logged in.</summary>
+    [Fact]
+    public async Task What_was_not_typed_in_the_game_has_nothing_to_do_with_it()
+    {
+        await StartWithAsync(Claiming(false));
+        Assert.Equal(1, (await UseAsync(new GameEvent { Type = GameEvent.EventType.Command, Data = "!power", IsRemote = true })).Runs);
+        Assert.Equal(0, (await UseAsync(new GameEvent { Type = GameEvent.EventType.Command, Data = "!power", Source = GameEvent.EventSource.Log })).Runs);
+
+        await _test.Groups.OnUnload(Alpha.Manager, CancellationToken.None);
+        Assert.Empty(_test.Manager.Interceptors);
+    }
+
     // ---- what is asked and told ----
 
     [Fact]
@@ -292,6 +442,24 @@ public class LinkTests : IDisposable
         Assert.Equal(3, _proxy.Received.Count);
     }
 
+    /// <summary>The answer can come before the event that says so.</summary>
+    [Fact]
+    public async Task Who_the_server_says_is_not_there_has_left()
+    {
+        await _test.StartAsync();
+        _proxy.Happen("alpha", "player.joined", Ann(5));
+        await EventsAsync();
+        var ann = new EFClient { NetworkId = 70, ClientNumber = 2, CurrentServer = Alpha };
+        _proxy.Answer = _ => new Result { Outcome = Outcome.Failed, Reason = "gone", Cause = Cause.NotHere };
+        await Connection.TellAsync(ann, "hi", CancellationToken.None);
+        await Connection.KickAsync(ann, "enough", CancellationToken.None);
+        Assert.Null(await Connection.GetPlayerSettingsAsync(ann, CancellationToken.None));
+        Assert.Equal(3, _proxy.Received.Count);
+
+        _proxy.Answer = _ => new Result { Outcome = Outcome.Failed, Reason = "no", Cause = (Cause)99 };
+        await Assert.ThrowsAsync<CommandRefusedException>(() => Connection.KickAsync(ann, "enough", CancellationToken.None));
+    }
+
     [Fact]
     public async Task How_a_players_game_is_set_up_can_be_asked()
     {
@@ -312,7 +480,7 @@ public class LinkTests : IDisposable
         Assert.Equal(2, _proxy.Received.Count);
 
         _proxy.Answer = _ => new Result { Outcome = Outcome.Failed, Reason = "this server cannot do that" };
-        await Assert.ThrowsAsync<NetworkException>(() => Connection.GetPlayerSettingsAsync(ann, CancellationToken.None));
+        await Assert.ThrowsAnyAsync<NetworkException>(() => Connection.GetPlayerSettingsAsync(ann, CancellationToken.None));
     }
 
     [Theory]
@@ -384,6 +552,23 @@ public class LinkTests : IDisposable
     }
 
     // ---- the connection ----
+
+    [Fact]
+    public async Task What_a_newer_proxy_says_besides_does_not_matter()
+    {
+        byte[] unknown = [0xC0, 0x0C, 0x01, 0xCA, 0x0C, 0x02, 0x68, 0x69]; // the fields 200 and 201
+        await _test.StartAsync();
+        var alpha = _proxy["alpha"];
+        _proxy.Tell(new Envelope { Kind = (Kind)99, Server = "alpha", Type = "new", Body = [0xFF] });
+        _proxy.Tell(new Envelope { Kind = Kind.Event, Type = "proxy.new", Start = 1, Sequence = 1, Body = [0xFF] });
+        _proxy.Happen("alpha", "player.new", new Alive { Clock = 5 });
+        alpha.State.Map = "mp_dig";
+        _proxy.Tell(new Envelope { Kind = Kind.State, Server = "alpha", Start = alpha.Start, Sequence = alpha.Sequence, Body = [.. Envelope.Write(alpha.State), .. unknown] });
+        _proxy.Happen("alpha", "player.joined", Ann());
+        Assert.Equal("Ann", Assert.Single(await EventsAsync()).Origin.Name);
+        Assert.Equal("mp_dig", (await Connection.GetStatusAsync(CancellationToken.None))!.Map);
+        Assert.Single(_proxy.Came);
+    }
 
     [Fact]
     public async Task A_command_whose_answer_was_lost_is_not_sent_again()

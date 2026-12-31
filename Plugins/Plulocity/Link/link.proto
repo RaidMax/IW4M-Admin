@@ -15,7 +15,7 @@ option csharp_namespace = "Plulocity.Contract";
 
 enum Kind {
   UNKNOWN = 0;
-  HELLO = 1;    // both ways, first
+  HELLO = 1;    // both ways, first. From an agent again if what it can do has changed
   STATE = 2;    // all about one server: on connecting, when something of it changes, and every few seconds
   EVENT = 3;    // one thing that happened
   COMMAND = 4;  // to the agent or the proxy
@@ -40,7 +40,7 @@ message Envelope {
 // ---- HELLO ----
 
 message Hello {
-  uint32 version = 1;            // of this contract
+  uint32 version = 1;            // of this contract: 1. Another means that one side does not know what the other counts on. The proxy then goes on, and says so in its log
   string secret = 2;             // from whoever the proxy lets in
   string software = 3;           // name and version, for people to read
   string game = 4;               // which one an agent is for, such as "t6mp"
@@ -54,6 +54,8 @@ message Hello {
   string network = 12;           // from the proxy to a tool: its name
   string address = 13;           // from the proxy to a tool: where players join
   int64 clock = 14;              // from an agent, see Alive
+  bool online = 15;              // from an agent of Plutonium's: the game runs without -lan, so it checks players itself, and lists itself if it has a key
+  string build = 16;             // from an agent: which one it is. From the proxy to an agent: which one it hands out to this server
 }
 
 enum Lane {
@@ -78,7 +80,7 @@ message State {
   uint32 match = 6;              // another number for each
   bool match_over = 7;
   uint32 free_slots = 8;
-  uint32 number = 9;             // PLULOCITY_SERVER_NUMBER
+  reserved 9;                    // a number that told servers apart
   string more = 10;              // what else there is to its level, for games that have more than map and mode
   string proxy_address = 11;     // the proxy's, as the server sees it. Also that of every player it knows no other of
   map<string, string> dvars = 12;  // some that tools ask for when they start
@@ -89,6 +91,9 @@ message State {
   string address = 16;           // the game's own, which is what a tool may know the server by
   bool unmanaged = 17;           // the game runs, but its agent does not: no events and no commands
   string game = 18;
+  // From the agent again:
+  uint32 round = 19;             // of a zombies game, from 1. 0 where there are none, or if it is not known
+  bool checks_tickets = 20;      // it can say whether a player's ticket is genuine: see CheckTicket
 }
 
 message Person {
@@ -103,6 +108,8 @@ message Person {
   bool arriving = 9;             // handed over, but not here yet
   bool emulated = 10;            // by a test
   sint64 client = 11;            // what the game numbers their connection with, for the proxy. It can come back
+  bool confirmed = 12;           // it is certain that the id is theirs. From the proxy: what an agent says only counts in some games
+  bool muted = 13;               // what they say is logged, but nobody sees it
 }
 
 // ---- EVENT ----
@@ -125,6 +132,10 @@ message PlayerAddress {          // "player.address"
   string address = 2;
 }
 
+message PlayerRenamed {          // "player.renamed", before their first line in the log with that name
+  uint64 connection = 1;
+  string name = 2;
+}
 enum Reason { QUIT = 0; TIMED_OUT = 1; KICKED = 2; LEFT_FOR_ANOTHER = 3; NEVER_ARRIVED = 4; }
 
 message PlayerLeft {             // "player.left", always after their last line in the log
@@ -136,7 +147,7 @@ message PlayerLeft {             // "player.left", always after their last line 
 
 message LogLine { bytes line = 1; }  // "log": as the game wrote it, without the end of the line
 
-message ScriptMessage {          // "script", and the command "script.send"
+message ScriptMessage {          // "script", and the command "script.send". The text is one line of at most 1000 characters
   uint64 connection = 1;         // 0 for the whole server
   string channel = 2;
   bytes text = 3;
@@ -145,7 +156,6 @@ message ScriptMessage {          // "script", and the command "script.send"
 
 message ServerChanged {          // of the proxy itself: "server.up", "server.down", "server.added" or "server.removed"
   string server = 1;
-  string why = 2;
 }
 
 // ---- COMMAND and RESULT ----
@@ -176,12 +186,24 @@ enum Outcome {
   NOT_KNOWN = 3;     // the connection was lost before the answer. Never send it again by itself
 }
 
+// What came in the way, for whoever has to act on it. More may follow, so take one that you do not know for OTHER.
+enum Cause {
+  OTHER = 0;            // also from something older
+  NOT_HERE = 1;         // the player is not on this server
+  STILL_LOADING = 2;    // the player is, a map
+  NOT_YET = 3;          // ask again in a moment
+  LOADING_MAP = 4;      // the server is, and does nothing else meanwhile
+  SERVER_FULL = 5;
+  NO_SUCH_SETTING = 6;  // of "dvar.get", which is DONE all the same, with no output. Some games cannot tell
+}
+
 message Result {
   Outcome outcome = 1;
-  string reason = 2;       // for people to read, if it is not DONE
+  string reason = 2;       // for people to read, if it is not DONE. The words can change
   bytes output = 3;        // as the game wrote it. A long one comes in several results
   bool more = 4;           // another result for the same request follows
   bool unreadable = 5;     // it ran, but this game does not let its output be read
+  Cause cause = 6;
 }
 
 // ---- ALIVE ----
@@ -207,6 +229,9 @@ message Ask {              // the body of "agent." commands
   uint32 patience = 3;     // milliseconds after which the answer is of no use. It must not be carried out later
   string from = 4;         // of a handover: the server they come from
   uint64 base = 5;         // of a copy: the number of the last one that arrived. 0 for none
+  string who = 6;          // of an import: the id that the proxy knows them by. One with another is refused. Empty if it does not know yet
+  bool confirmed = 7;      // of an import: the proxy is certain of that. What the server they come from says does not count
+  optional sint64 client = 8;  // of an import: whose connection it has to be, see Person. 0 is a number like any other
 }
 
 message Copy {             // the output of "agent.copy"
@@ -217,8 +242,37 @@ message Copy {             // the output of "agent.copy"
 
 message Change { uint32 at = 1; bytes bytes = 2; }
 
-message Typed {            // events without a number, which only the proxy gets: "proxy.typed", "proxy.chat" and "proxy.level"
+// "agent.login.check": what someone's game logs in with. It goes nowhere else, and in no log. Any server's agent can say, as
+// the ticket is not for a certain server or game. FAILED if it cannot say just now.
+message CheckTicket { bytes ticket = 1; }
+message CheckedTicket {
+  bool valid = 1;
+  string reason = 2;             // if not, in Plutonium's words
+  uint32 account = 3;            // whose it is. Nobody has compared that with who they say they are
+  bytes name = 4;
+}
+
+// "agent.restart", with no body: the game stops, to start again with the agent that this proxy hands out. Refused while anyone is on
+// or on their way, or another proxy that is connected hands out the agent that is there. Only for those with it in `can`.
+//
+// "agent.login.expect": someone is about to log in. The agent refuses everyone who was not announced.
+message ExpectLogin {
+  string key = 1;                // the proxy puts it into the login. Empty if it cannot in this one
+  uint32 account = 2;            // whose ticket it was. 0 if nobody has checked, and any will do
+  bytes name = 3;                // the name in that
+  string address = 4;            // where they are, as in Person
+  uint32 seconds = 5;            // for how long this counts
+}
+
+// Events without a number, which only the proxy gets: "proxy.typed", "proxy.chat" and "proxy.level"
+message Typed {
   sint64 client = 1;             // see Person
   bytes text = 2;
   bool to_team = 3;
+  bool withheld = 4;             // nobody saw it, as they are muted
+}
+
+message Answered {         // the same: "proxy.answer", from a game script
+  uint64 question = 1;           // the number that "agent.script" had
+  bytes text = 2;
 }

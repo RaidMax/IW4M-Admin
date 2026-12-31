@@ -23,6 +23,10 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
     internal static readonly Encoding GameText = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
 
     private Rcon? _rcon;
+    private bool _hasRound;
+
+    // by the visits there were when it was typed, as whoever typed it can be gone by the time it is dealt with
+    private readonly ConditionalWeakTable<GameEvent, ulong[]> _typedBy = new();
 
     public bool IsLive => true;
 
@@ -56,6 +60,13 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
         if (linked.Current is not { Online: true } state)
         {
             return Task.FromResult<IStatusResponse?>(null);
+        }
+
+        // other plugins have it from the log. Theirs stays if this server does not know
+        if (state.Round > 0 || _hasRound)
+        {
+            server.RoundNumber = state.Round > 0 ? (int)state.Round : null;
+            _hasRound = state.Round > 0;
         }
 
         var status = new Status
@@ -133,6 +144,21 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
         .Where(visit => IdOf(visit.Id, visit.Name.TrimNewLine().TrimColorReset(), visit.Bot) == client.NetworkId)
         .OrderByDescending(visit => visit.Slot == client.ClientNumber).ThenByDescending(visit => visit.Connection)
         .FirstOrDefault()?.Connection;
+
+    private ulong[] VisitsOf(long networkId) => linked.Visits.Values
+        .Where(visit => IdOf(visit.Id, visit.Name.TrimNewLine().TrimColorReset(), visit.Bot) == networkId)
+        .Select(visit => visit.Connection).ToArray();
+
+    /// <summary>
+    /// If it is certain that a command typed in the game is from whom the log says. The log has whatever id a player's
+    /// game claims, so with two of the same id it takes both. Not certain until the network says so
+    /// </summary>
+    public bool IsFromWhoItSays(GameEvent command)
+    {
+        var people = linked.Latest?.Players;
+        return people is not null && _typedBy.TryGetValue(command, out var visits) && visits.Length > 0 &&
+               visits.All(visit => people.Any(person => person.Connection == visit && person.Confirmed));
+    }
 
     /// <summary>How a player came to be here, or null if they were here before IW4MAdmin or have left</summary>
     public PlayerJoined? ArrivalOf(EFClient client) => linked.Visits.Values
@@ -228,11 +254,15 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
 
             return result.Count > 0 ? result : null;
         }
-        catch (NetworkException) when (!linked.Visits.ContainsKey(visit))
+        catch (NetworkException ex) when (HasLeft(visit, ex))
         {
             return null;
         }
     }
+
+    // the server can say so before that they left has been read
+    private bool HasLeft(ulong visit, NetworkException problem) =>
+        problem is CommandRefusedException { Cause: Cause.NotHere } || !linked.Visits.ContainsKey(visit);
 
     // they can leave at any moment, and then there is nothing left to do
     private async Task AskAboutAsync(string type, EFClient client, string text, CancellationToken token)
@@ -247,7 +277,7 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
         {
             await linked.AskAsync(type, new PlayerCommand { Connection = visit, Text = Format(text) }, token);
         }
-        catch (NetworkException ex) when (!linked.Visits.ContainsKey(visit))
+        catch (NetworkException ex) when (HasLeft(visit, ex))
         {
             logger.LogDebug(ex, "{Client} left before {Command}", client.ToString(), type);
         }
@@ -323,13 +353,15 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
             Departure { Visit: var visit } => Listed(visit) is { } client ? Event(GameEvent.EventType.PreDisconnect, client) : null,
             AddressFound { Visit: var visit } => Listed(visit) is { IPAddress: null } && ClientOf(visit) is { } client
                 ? Event(GameEvent.EventType.Update, client) : null,
+            Renamed { Visit: var visit } => Listed(visit) is not null && ClientOf(visit) is { } client ? Event(GameEvent.EventType.Update, client) : null,
             WrittenLine line => Parse(line),
             _ => null
         };
 
         private bool IsIgnored(PlayerJoined visit) => visit.Bot && connection.IgnoresBots;
 
-        private EFClient? ClientOf(PlayerJoined visit) => connection.ClientOf(visit.Id, visit.Name, visit.Slot, visit.Bot, visit.Address);
+        private EFClient? ClientOf(PlayerJoined visit) => connection.ClientOf(visit.Id, visit.Name, visit.Slot, visit.Bot, visit.Address,
+            connection.Linked.Describe(visit));
 
         private EFClient? Listed(PlayerJoined visit)
         {
@@ -364,6 +396,11 @@ public sealed class LinkConnection(Server server, LinkedServer linked, Applicati
                 if (gameEvent is null || gameEvent.Type is GameEvent.EventType.PreConnect or GameEvent.EventType.PreDisconnect)
                 {
                     return null;
+                }
+
+                if (gameEvent is { Type: GameEvent.EventType.Command, Origin: { } origin })
+                {
+                    connection._typedBy.AddOrUpdate(gameEvent, connection.VisitsOf(origin.NetworkId));
                 }
 
                 return gameEvent.Type is GameEvent.EventType.Say or GameEvent.EventType.Command && connection.Linked.AgeOf(line.At) > CommandAge &&

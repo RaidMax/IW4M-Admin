@@ -1252,6 +1252,7 @@ public class GroupTests : IDisposable
             "get_AdditionalRConParsers" => Parsers,
             "get_AlertManager" => _alerts,
             "get_Commands" => Usable,
+            "get_Plugins" => Array.Empty<IPlugin>(),
             "GetActiveClients" => Active.ToList(),
             "GetClientService" => Clients,
             "GenerateDynamicRConParser" => Named((string)args![0]!),

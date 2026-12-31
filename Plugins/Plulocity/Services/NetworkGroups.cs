@@ -9,6 +9,7 @@ using IW4MAdmin.Plugins.Plulocity.Link;
 using IW4MAdmin.Plugins.Plulocity.Models;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Events.Management;
@@ -66,6 +67,7 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
 
     public Task OnLoad(IManager manager, CancellationToken token)
     {
+        manager.CommandInterceptors.Add(MayRun);
         _running = CancellationTokenSource.CreateLinkedTokenSource(manager.CancellationToken);
         _running.Token.Register(() =>
         {
@@ -81,6 +83,7 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
     public Task OnUnload(IManager manager, CancellationToken token)
     {
         _running?.Cancel();
+        manager.CommandInterceptors.Remove(MayRun);
 
         foreach (var link in _links.Values)
         {
@@ -90,6 +93,29 @@ public class NetworkGroups : IServerNetworkProvider, IServerSource, IGameServerC
         _links.Clear();
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Rights belong to an id, and in some games and in networks without a login anyone can claim that of an admin. So
+    /// whoever is not certain to be who they say can only do what every player can
+    /// </summary>
+    private bool MayRun(GameEvent gameEvent)
+    {
+        if (gameEvent is not { Type: GameEvent.EventType.Command, Source: GameEvent.EventSource.Log, Extra: Command command,
+                Owner.Connection: LinkConnection connection } || !NeedsCertainty(command) || connection.IsFromWhoItSays(gameEvent))
+        {
+            return true;
+        }
+
+        _logger.LogWarning("{Client} on {Server} cannot use {Command}, as it is not certain that their id is theirs",
+            gameEvent.Origin?.ToString(), connection.Linked.Name, command.Name);
+        return false;
+    }
+
+    // some are about rights, or about what belongs to one person, whatever level the settings give them. The last two are not
+    // in SharedLibraryCore
+    private static bool NeedsCertainty(Command command) => command.Permission > Data.Models.Client.EFClient.Permission.User ||
+        command is OwnerCommand or RequestTokenCommand or SetPasswordCommand or RunAsCommand ||
+        command.GetType().Name is "ReadMessageCommand" or "ResetStats";
 
     private async Task KeepUpdatingAsync(IManager manager, CancellationToken token)
     {

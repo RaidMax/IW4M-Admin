@@ -88,6 +88,7 @@ internal sealed class TestNetwork : IDisposable
         server.EventParser = DispatchProxy.Create<IEventParser, GroupTests.Parser>();
         server.RconParser = Parser();
         typeof(IW4MAdmin.IW4MServer).GetField("_serviceProvider", Hidden)!.SetValue(server, new ServiceCollection().BuildServiceProvider());
+        typeof(IW4MAdmin.IW4MServer).GetField("_translationLookup", Hidden)!.SetValue(server, Utilities.CurrentLocalization?.LocalizationIndex);
         typeof(IW4MAdmin.IW4MServer).GetField("_stateChecker", Hidden)!.SetValue(server, DispatchProxy.Create<IServerStateChecker, GroupTests.NoError>());
         GroupTests.SetProxiedPlayers(server, new ServerNetworks([], NullLogger<ServerNetworks>.Instance));
         return server;

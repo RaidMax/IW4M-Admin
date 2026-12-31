@@ -242,6 +242,17 @@ public sealed class LinkedServer : IDisposable
                 }
 
                 break;
+            case "player.renamed":
+                var renamed = message.Read<PlayerRenamed>();
+
+                // bots are known by their names
+                if (renamed.Name.Length > 0 && _visits.TryGetValue(renamed.Connection, out var called) && !called.Bot)
+                {
+                    called.Name = renamed.Name;
+                    yield return new Renamed(called);
+                }
+
+                break;
             case "player.left":
                 var left = message.Read<PlayerLeft>();
 
@@ -340,11 +351,17 @@ public sealed class LinkedServer : IDisposable
         return outcome.Outcome switch
         {
             Outcome.Done or Outcome.BrokenOff => outcome,
-            _ => throw new NetworkException($"{Name}: {outcome.Reason}")
+            _ => throw new CommandRefusedException($"{Name}: {outcome.Reason}", outcome.Cause)
         };
     }
 
     public void Dispose() => _waiting.Writer.TryComplete();
+}
+
+/// <summary>A server did not do what it was asked to</summary>
+public sealed class CommandRefusedException(string message, Cause cause) : NetworkException(message)
+{
+    public Cause Cause => cause;
 }
 
 /// <summary>Someone has left</summary>
@@ -352,6 +369,9 @@ public sealed record Departure(PlayerJoined Visit);
 
 /// <summary>A player's address has become known after they joined</summary>
 public sealed record AddressFound(PlayerJoined Visit);
+
+/// <summary>A player goes by another name now</summary>
+public sealed record Renamed(PlayerJoined Visit);
 
 /// <summary>A line of the game log, without its end</summary>
 public sealed record WrittenLine(byte[] Text, DateTimeOffset At);

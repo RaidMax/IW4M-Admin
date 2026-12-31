@@ -15,7 +15,8 @@ namespace IW4MAdmin.Plugins.Plulocity.Link;
 /// <summary>What a command came to</summary>
 /// <param name="Output">what the server printed, in its own encoding</param>
 /// <param name="IsUnreadable">it ran, but this game does not let its output be read</param>
-public sealed record CommandOutcome(Outcome Outcome, string Reason, byte[] Output, bool IsUnreadable = false);
+/// <param name="Cause">what came in the way. The reason is only for people, as its words can change</param>
+public sealed record CommandOutcome(Outcome Outcome, string Reason, byte[] Output, bool IsUnreadable = false, Cause Cause = Cause.Other);
 
 /// <summary>
 /// The connection with one network's proxy, which stays open and is made again when it is lost. Everything the servers
@@ -319,7 +320,8 @@ public sealed class NetworkLink(LinkAddress line, SavedPositions positions, ILog
 
         if (!result.More)
         {
-            asked.Done.TrySetResult(new CommandOutcome(result.Outcome, result.Reason, asked.Output.ToArray(), result.Unreadable));
+            asked.Done.TrySetResult(new CommandOutcome(result.Outcome, result.Reason, asked.Output.ToArray(),
+                result.Unreadable, result.Cause));
         }
     }
 

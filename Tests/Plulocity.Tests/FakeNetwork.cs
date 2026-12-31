@@ -142,7 +142,7 @@ internal sealed class FakeNetwork : IDisposable
     private static Envelope Describe(FakeServer server) => new()
         { Kind = Kind.State, Server = server.Name, Start = server.Start, Sequence = server.Sequence, Body = Envelope.Write(server.State) };
 
-    private void Tell(Envelope message)
+    public void Tell(Envelope message)
     {
         lock (_lock)
         {

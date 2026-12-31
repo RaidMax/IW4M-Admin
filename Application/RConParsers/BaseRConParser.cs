@@ -53,10 +53,10 @@ namespace IW4MAdmin.Application.RConParsers
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConPing, 3);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConNetworkId, 4);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConName, 5);
-            Configuration.Status.AddMapping(ParserRegex.GroupType.RConLastMsg, 6);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConIpAddress, 7);
-            Configuration.Status.AddMapping(ParserRegex.GroupType.RConQPort, 8);
-            Configuration.Status.AddMapping(ParserRegex.GroupType.RConRate, 9);
+            Configuration.Status.MetadataMapping["LastMsg"] = 6;
+            Configuration.Status.MetadataMapping["QPort"] = 8;
+            Configuration.Status.MetadataMapping["Rate"] = 9;
 
             Configuration.Dvar.Pattern = "^\"(.+)\" is: \"(.+)?\" default: \"(.+)?\"\n?(?:latched: \"(.+)?\"\n?)? *(.+)?$";
             Configuration.Dvar.AddMapping(ParserRegex.GroupType.RConDvarName, 1);
@@ -411,11 +411,13 @@ namespace IW4MAdmin.Application.RConParsers
 
                     client.SetAdditionalProperty("BotGuid", networkIdString);
 
-                    // surface the remaining status columns (transmitted client settings/state) so plugins can
-                    // consume them without re-parsing the raw response; not every title reports every column
-                    SetNumericStatusProperty(client, match.Values, ParserRegex.GroupType.RConLastMsg, "LastMsg");
-                    SetNumericStatusProperty(client, match.Values, ParserRegex.GroupType.RConQPort, "QPort");
-                    SetNumericStatusProperty(client, match.Values, ParserRegex.GroupType.RConRate, "Rate");
+                    foreach (var (key, index) in Configuration.Status.MetadataMapping)
+                    {
+                        if (match.Values.ElementAtOrDefault(index) is { Length: > 0 } value)
+                        {
+                            client.SetAdditionalProperty(key, int.TryParse(value, out var number) ? number : value);
+                        }
+                    }
 
                     if (Configuration.Status.GroupMapping.ContainsKey(ParserRegex.GroupType.AdditionalGroup))
                     {
@@ -455,18 +457,6 @@ namespace IW4MAdmin.Application.RConParsers
             if (_unreadablePlayers.Count < 100 && _unreadablePlayers.TryAdd(columns.ElementAtOrDefault(3) ?? statusLine, 0))
             {
                 _logger.LogWarning("Could not read a player from the status reply: {StatusLine}", statusLine);
-            }
-        }
-
-        private void SetNumericStatusProperty(EFClient client, string[] matchValues, ParserRegex.GroupType groupType,
-            string propertyName)
-        {
-            if (Configuration.Status.GroupMapping.TryGetValue(groupType, out var index)
-                && index > 0
-                && matchValues.Length > index
-                && int.TryParse(matchValues[index], out var value))
-            {
-                client.SetAdditionalProperty(propertyName, value);
             }
         }
 

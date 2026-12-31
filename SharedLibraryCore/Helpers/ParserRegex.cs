@@ -40,9 +40,6 @@ namespace SharedLibraryCore.Interfaces
             RConStatusGametype = 112,
             RConStatusHostname = 113,
             RConStatusMaxPlayers = 114,
-            RConLastMsg = 115,
-            RConQPort = 116,
-            RConRate = 117,
             AdditionalGroup = 200
         }
 
@@ -51,6 +48,7 @@ namespace SharedLibraryCore.Interfaces
         public ParserRegex(IParserPatternMatcher pattern)
         {
             GroupMapping = new Dictionary<GroupType, int>();
+            MetadataMapping = new Dictionary<string, int>();
             PatternMatcher = pattern;
         }
 
@@ -65,6 +63,7 @@ namespace SharedLibraryCore.Interfaces
             set
             {
                 pattern = value;
+                MetadataMapping.Clear();
                 PatternMatcher.Compile(value);
             }
         }
@@ -73,6 +72,12 @@ namespace SharedLibraryCore.Interfaces
         ///     stores the mapping from group type to group index in the regular expression
         /// </summary>
         public Dictionary<GroupType, int> GroupMapping { get; }
+
+        /// <summary>
+        ///     groups that IW4MAdmin doesn't use itself, by the name plugins find them under.
+        ///     they belong to the pattern, so setting <see cref="Pattern"/> clears them
+        /// </summary>
+        public Dictionary<string, int> MetadataMapping { get; }
 
         /// <summary>
         ///     helper method to enable script parsers to app regex mapping

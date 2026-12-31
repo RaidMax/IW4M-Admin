@@ -20,10 +20,10 @@ public class ParserCoD4x : IParserDefinition
         rcon.Status.Pattern =
             @"^ *([0-9]+) +-?([0-9]+) +((?:[A-Z]+|[0-9]+)) +((?:[a-z]|[0-9]{16,32})|0) +([[0-9]+|0]) +(.{0,34}) +([0-9]+) +(\d+\.\d+\.\d+.\d+\:-*\d{1,5}|0+.0+:-*\d{1,5}|loopback|bot) +(-*[0-9]+) +([0-9]+) *$";
         rcon.Status.AddMapping(ParserRegex.GroupType.RConName, 6);
-        rcon.Status.AddMapping(ParserRegex.GroupType.RConLastMsg, 7);
         rcon.Status.AddMapping(ParserRegex.GroupType.RConIpAddress, 8);
-        rcon.Status.AddMapping(ParserRegex.GroupType.RConQPort, 9);
-        rcon.Status.AddMapping(ParserRegex.GroupType.RConRate, 10);
+        rcon.Status.MetadataMapping["LastMsg"] = 7;
+        rcon.Status.MetadataMapping["QPort"] = 9;
+        rcon.Status.MetadataMapping["Rate"] = 10;
         rcon.CommandPrefixes.RConResponse = "ÿÿÿÿprint\n";
 
         rcon.Dvar.Pattern = @"^""(.+)"" is: ""(.+)?"" default: ""(.+)?"" info: ""(.+)?""$";

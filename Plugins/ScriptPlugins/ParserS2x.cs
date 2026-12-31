@@ -26,6 +26,9 @@ public class ParserS2x : IParserDefinition
         rcon.CommandPrefixes.RconGetInfoResponseHeader = "ÿÿÿÿs2x_infoResponse";
         rcon.Status.Pattern =
             @"^ *([0-9]+) +-?([0-9]+) +((?:[A-Z]+|[0-9]+)) +((?:[a-z]|[0-9]){8,32}|bot[0-9]+|(?:[0-9]+)) *(.{0,35}) +([0-9]+) +(\d+\.\d+\.\d+.\d+\:-*\d{1,5}|0+.0+:-*\d{1,5}|loopback|unknown|bot) +(-*[0-9]+) +([0-9]+) *$";
+        rcon.Status.MetadataMapping["LastMsg"] = 6;
+        rcon.Status.MetadataMapping["QPort"] = 8;
+        rcon.Status.MetadataMapping["Rate"] = 9;
         rcon.GametypeStatus.Pattern = "^gametype: (.+)$";
         rcon.GametypeStatus.AddMapping(ParserRegex.GroupType.RConStatusGametype, 1);
         rcon.DefaultRConPort = 27016;

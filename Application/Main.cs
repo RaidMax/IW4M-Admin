@@ -663,6 +663,7 @@ namespace IW4MAdmin.Application
                 .AddSingleton<IGameLogReaderFactory, GameLogReaderFactory>()
                 .AddSingleton<IScriptCommandFactory, ScriptCommandFactory>()
                 .AddSingleton<IAuditInformationRepository, AuditInformationRepository>()
+                .AddSingleton<IMapRepository, MapRepository>()
                 .AddSingleton<IEntityService<EFClient>, ClientService>()
 #pragma warning disable CS0618
                 .AddSingleton<IMetaService, MetaService>()

@@ -87,6 +87,24 @@ public sealed class DatabaseTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_new_map_on_many_servers_at_once_is_added_once()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"maps-{Guid.NewGuid():N}.db");
+        try
+        {
+            var factory = new Factory(new DbContextOptionsBuilder().UseSqlite($"Data Source={path};Pooling=False").Options);
+            await using var context = factory.CreateContext();
+            await context.Database.MigrateAsync();
+            var maps = new SharedLibraryCore.Repositories.MapRepository(factory);
+            var ids = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => maps.GetOrCreateMapId("zm_tomb", Reference.Game.T6))));
+            Assert.Single(ids.Distinct());
+            Assert.NotEqual(ids[0], await maps.GetOrCreateMapId("zm_tomb", Reference.Game.T7));
+            Assert.Equal(2, await context.Maps.CountAsync());
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task Date_time_offsets_roundtrip_and_sql_ordering_follow_chronological_instants()
     {
         await using var context = _factory.CreateContext();

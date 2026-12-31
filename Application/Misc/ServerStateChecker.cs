@@ -62,6 +62,7 @@ public class ServerStateChecker(ApplicationConfiguration config, ILogger<ServerS
         // Subscribe to client state events for join/leave activity tracking
         IManagementEventSubscriptions.ClientStateInitialized += OnClientStateInitialized;
         IManagementEventSubscriptions.ClientStateDisposed += OnClientStateDisposed;
+        IManagementEventSubscriptions.ClientMoved += OnClientMoved;
     }
 
     /// <summary>
@@ -73,6 +74,7 @@ public class ServerStateChecker(ApplicationConfiguration config, ILogger<ServerS
         IGameServerEventSubscriptions.ClientDataUpdated -= OnClientDataUpdated;
         IManagementEventSubscriptions.ClientStateInitialized -= OnClientStateInitialized;
         IManagementEventSubscriptions.ClientStateDisposed -= OnClientStateDisposed;
+        IManagementEventSubscriptions.ClientMoved -= OnClientMoved;
     }
 
     private async Task OnClientKilled(ClientKillEvent killEvent, CancellationToken token)
@@ -127,6 +129,17 @@ public class ServerStateChecker(ApplicationConfiguration config, ILogger<ServerS
         {
             RecordActivity();
         }
+    }
+
+    private Task OnClientMoved(ClientMoveEvent moveEvent, CancellationToken token)
+    {
+        // as good as a join on one server, and a leave on the other
+        if (IsServerMatch(moveEvent.Source as IGameServer) || IsServerMatch(moveEvent.Move.PreviousClient?.CurrentServer))
+        {
+            RecordActivity();
+        }
+
+        return Task.CompletedTask;
     }
 
     /// <summary>

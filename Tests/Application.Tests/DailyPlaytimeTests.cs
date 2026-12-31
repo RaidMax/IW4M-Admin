@@ -87,7 +87,7 @@ public sealed class DailyPlaytimeTests : IAsyncLifetime
         Substitute.For<IDataValueCache<EFServerSnapshot, (int?, DateTime?)>>(),
         Substitute.For<IDataValueCache<EFClient, (int, int)>>(),
         Substitute.For<IDataValueCache<EFServerSnapshot, List<ClientHistoryInfo>>>(),
-        Substitute.For<IDataValueCache<EFClientRankingHistory, int>>(),
+        Substitute.For<IDataValueCache<EFClientRankingHistory, int>>(), null!,
         new DataValueCache<EFServerSnapshot, List<ServerDataViewer.DailyClientCount>>(
             NullLogger<DataValueCache<EFServerSnapshot, List<ServerDataViewer.DailyClientCount>>>.Instance, _factory),
         new ApplicationConfiguration(), _time);

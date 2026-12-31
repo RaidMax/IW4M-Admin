@@ -17,6 +17,7 @@ public class MuteCommand : Command
         Name = "mute";
         Description = translationLookup["PLUGINS_MUTE_COMMANDS_MUTE_DESC"];
         Alias = "mu";
+        Category = CommandCategories.Punish;
         Permission = EFClient.Permission.Moderator;
         RequiresTarget = true;
         SupportedGames = Plugin.SupportedGames;

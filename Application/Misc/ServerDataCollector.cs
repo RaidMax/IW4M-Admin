@@ -6,12 +6,11 @@ using System.Threading.Tasks;
 using Data.Abstractions;
 using Data.Models;
 using Data.Models.Client;
-using Data.Models.Client.Stats.Reference;
 using Data.Models.Server;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
+using SharedLibraryCore.Events;
 using SharedLibraryCore.Events.Management;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
 using SharedLibraryCore.Interfaces;
@@ -25,21 +24,24 @@ namespace IW4MAdmin.Application.Misc
         private readonly ILogger _logger;
         private readonly IManager _manager;
         private readonly IDatabaseContextFactory _contextFactory;
+        private readonly IMapRepository _mapRepository;
         private readonly ApplicationConfiguration _appConfig;
 
         private bool _inProgress;
         private TimeSpan _period;
 
         public ServerDataCollector(ILogger<ServerDataCollector> logger, ApplicationConfiguration appConfig,
-            IManager manager, IDatabaseContextFactory contextFactory)
+            IManager manager, IDatabaseContextFactory contextFactory, IMapRepository mapRepository)
         {
             _logger = logger;
             _appConfig = appConfig;
             _manager = manager;
             _contextFactory = contextFactory;
+            _mapRepository = mapRepository;
 
             IManagementEventSubscriptions.ClientStateAuthorized += SaveConnectionInfo;
             IManagementEventSubscriptions.ClientStateDisposed += SaveConnectionInfo;
+            IManagementEventSubscriptions.ClientMoved += SaveMoveInfo;
         }
 
         /// <summary>
@@ -91,35 +93,12 @@ namespace IW4MAdmin.Application.Misc
                     CapturedAt = DateTime.UtcNow,
                     PeriodBlock = (int) (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMinutes,
                     ServerId = await server.GetIdForServer(),
-                    MapId = await GetOrCreateMap(server.CurrentMap.Name, (Reference.Game) server.GameName, token),
+                    MapId = await _mapRepository.GetOrCreateMapId(server.CurrentMap.Name, (Reference.Game) server.GameName, token),
                     ClientCount = server.ClientNum,
                     ConnectionInterrupted = server.Throttled || server.IsErrorState,
                 }));
 
             return data;
-        }
-
-        private async Task<int> GetOrCreateMap(string mapName, Reference.Game game, CancellationToken token)
-        {
-            await using var context = _contextFactory.CreateContext();
-            var existingMap =
-                await context.Maps.FirstOrDefaultAsync(map => map.Name == mapName && map.Game == game, token);
-
-            if (existingMap != null)
-            {
-                return existingMap.MapId;
-            }
-
-            var newMap = new EFMap
-            {
-                Name = mapName,
-                Game = game
-            };
-
-            context.Maps.Add(newMap);
-            await context.SaveChangesAsync(token);
-
-            return newMap.MapId;
         }
 
         private async Task SaveData(IEnumerable<EFServerSnapshot> snapshots, CancellationToken token)
@@ -129,17 +108,40 @@ namespace IW4MAdmin.Application.Misc
             await context.SaveChangesAsync(token);
         }
 
-        private async Task SaveConnectionInfo(ClientStateEvent stateEvent, CancellationToken token)
+        private Task SaveConnectionInfo(ClientStateEvent stateEvent, CancellationToken token) =>
+            SaveConnections(stateEvent, (stateEvent.Client, stateEvent is ClientStateAuthorizeEvent
+                ? Reference.ConnectionType.Connect
+                : Reference.ConnectionType.Disconnect));
+
+        /// <summary>
+        /// The history has the time on each server, so a move ends one entry and starts another. If they were not
+        /// authorized before the move there is none to end, and the other one starts when they are
+        /// </summary>
+        private Task SaveMoveInfo(ClientMoveEvent moveEvent, CancellationToken token) =>
+            moveEvent.Move.PreviousClient is { IsAuthorized: true } previous
+                ? SaveConnections(moveEvent, (previous, Reference.ConnectionType.Disconnect), (moveEvent.Client, Reference.ConnectionType.Connect))
+                : Task.CompletedTask;
+
+        /// <summary>
+        /// They have the time of what happened. Events are handled side by side, so whoever leaves right after a move could
+        /// be saved as gone before they came
+        /// </summary>
+        private async Task SaveConnections(CoreEvent happened, params (SharedLibraryCore.Database.Models.EFClient Client, Reference.ConnectionType Type)[] connections)
         {
             await using var context = _contextFactory.CreateContext(enableTracking: false);
-            context.ConnectionHistory.Add(new EFClientConnectionHistory
+            var time = happened.CreatedAt.UtcDateTime;
+
+            foreach (var (client, type) in connections)
             {
-                ClientId = stateEvent.Client.ClientId,
-                ServerId = await stateEvent.Client.CurrentServer.GetIdForServer(),
-                ConnectionType = stateEvent is ClientStateAuthorizeEvent
-                    ? Reference.ConnectionType.Connect
-                    : Reference.ConnectionType.Disconnect
-            });
+                context.ConnectionHistory.Add(new EFClientConnectionHistory
+                {
+                    ClientId = client.ClientId,
+                    ServerId = await client.CurrentServer.GetIdForServer(),
+                    ConnectionType = type,
+                    CreatedDateTime = time
+                });
+                time = time.AddMicroseconds(1); // databases keep no more than that
+            }
 
             await context.SaveChangesAsync();
         }

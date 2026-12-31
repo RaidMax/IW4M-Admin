@@ -1,4 +1,5 @@
 ﻿using SharedLibraryCore;
+using SharedLibraryCore.Database.Models;
 using SharedLibraryCore.Interfaces;
 using System;
 using System.Linq;
@@ -13,15 +14,12 @@ namespace IW4MAdmin.Application.IO
     public class GameLogEventDetection(
         ILogger<GameLogEventDetection> logger,
         IW4MServer server,
-        Uri[] gameLogUris,
-        IGameLogReaderFactory gameLogReaderFactory)
+        IGameLogReader reader)
         : IDisposable
     {
-        private long _previousFileSize;
         private readonly Server _server = server;
 
-        private readonly IGameLogReader _reader =
-            gameLogReaderFactory.CreateGameLogReader(gameLogUris, server.EventParser);
+        private readonly IGameLogReader _reader = reader;
 
         private readonly bool _ignoreBots =
             server.Manager.GetApplicationSettings().Configuration()?.IgnoreBots ?? false;
@@ -30,116 +28,102 @@ namespace IW4MAdmin.Application.IO
         private readonly CancellationTokenSource _cts = new();
         private bool _disposed;
 
-        public async Task PollForChanges()
+        /// <summary>
+        /// Handles what the game logs until the server is no longer monitored
+        /// </summary>
+        public async Task HandleLogAsync()
         {
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
                 _cts.Token, _server.Manager.CancellationToken);
+            var token = linkedCts.Token;
 
-            while (!linkedCts.Token.IsCancellationRequested)
+            try
             {
-                if (_server.IsInitialized)
+                while (!_server.IsInitialized)
+                {
+                    await Task.Delay(100, token);
+                }
+
+                await foreach (var gameEvent in _reader.ReadEventsAsync(_server, token))
                 {
                     try
                     {
-                        await UpdateLogEvents();
+                        HandleEvent(gameEvent);
                     }
-
-                    catch (Exception e)
+                    catch (Exception ex)
                     {
-                        using (LogContext.PushProperty("Server", _server.ToString()))
-                        {
-                            _logger.LogError(e, "Failed to update log event for {endpoint}", _server.EndPoint);
-                        }
+                        _logger.LogError(ex, "Could not handle event line {Data} of {Endpoint}", gameEvent.Data,
+                            _server.EndPoint);
                     }
-                }
-
-                try
-                {
-                    await Task.Delay(_reader.UpdateInterval, linkedCts.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
                 }
             }
-
-            _logger.LogDebug("Stopped polling for changes");
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                _logger.LogDebug("Stopped reading the game log");
+            }
         }
 
-        private async Task UpdateLogEvents()
+        private void HandleEvent(GameEvent gameEvent)
         {
-            var fileSize = _reader.Length;
-
-            if (_previousFileSize == 0)
+            try
             {
-                _previousFileSize = fileSize;
-            }
+                gameEvent.Owner = _server;
 
-            var fileDiff = fileSize - _previousFileSize;
-
-            // this makes the http log get pulled
-            if (fileDiff < 1 && fileSize != -1)
-            {
-                _previousFileSize = fileSize;
-                return;
-            }
-
-            var events = await _reader.ReadEventsFromLog(fileDiff, _previousFileSize, _server);
-
-            foreach (var gameEvent in events)
-            {
-                try
+                // we don't want to add the event if ignoreBots is on and the event comes from a bot
+                if (!_ignoreBots || (_ignoreBots &&
+                                     !((gameEvent.Origin?.IsBot ?? false) || (gameEvent.Target?.IsBot ?? false))))
                 {
-                    gameEvent.Owner = _server;
-
-                    // we don't want to add the event if ignoreBots is on and the event comes from a bot
-                    if (!_ignoreBots || (_ignoreBots &&
-                                         !((gameEvent.Origin?.IsBot ?? false) || (gameEvent.Target?.IsBot ?? false))))
+                    if ((gameEvent.RequiredEntity & GameEvent.EventRequiredEntity.Origin) ==
+                        GameEvent.EventRequiredEntity.Origin && gameEvent.Origin.NetworkId != Utilities.WORLD_ID)
                     {
-                        if ((gameEvent.RequiredEntity & GameEvent.EventRequiredEntity.Origin) ==
-                            GameEvent.EventRequiredEntity.Origin && gameEvent.Origin.NetworkId != Utilities.WORLD_ID)
-                        {
-                            gameEvent.Origin = _server.GetClientsAsList()
-                                .First(_client => _client.NetworkId == gameEvent.Origin?.NetworkId);
-                        }
-
-                        if ((gameEvent.RequiredEntity & GameEvent.EventRequiredEntity.Target) ==
-                            GameEvent.EventRequiredEntity.Target)
-                        {
-                            gameEvent.Target = _server.GetClientsAsList()
-                                .First(_client => _client.NetworkId == gameEvent.Target?.NetworkId);
-                        }
-
-                        if (gameEvent.Origin != null)
-                        {
-                            gameEvent.Origin.CurrentServer = _server;
-                        }
-
-                        if (gameEvent.Target != null)
-                        {
-                            gameEvent.Target.CurrentServer = _server;
-                        }
-
-                        _server.Manager.AddEvent(gameEvent);
-                    }
-                }
-
-                catch (InvalidOperationException)
-                {
-                    if (_ignoreBots)
-                    {
-                        continue;
+                        gameEvent.Origin = FindListed(gameEvent.Origin);
                     }
 
-                    using (LogContext.PushProperty("Server", _server.ToString()))
+                    if ((gameEvent.RequiredEntity & GameEvent.EventRequiredEntity.Target) ==
+                        GameEvent.EventRequiredEntity.Target)
                     {
-                        _logger.LogError("Could not find client in client list when parsing event line {data}",
-                            gameEvent.Data);
+                        gameEvent.Target = FindListed(gameEvent.Target);
                     }
+
+                    if (gameEvent.Origin != null)
+                    {
+                        gameEvent.Origin.CurrentServer = _server;
+                    }
+
+                    if (gameEvent.Target != null)
+                    {
+                        gameEvent.Target.CurrentServer = _server;
+                    }
+
+                    _server.Manager.AddEvent(gameEvent);
                 }
             }
 
-            _previousFileSize = fileSize;
+            catch (InvalidOperationException)
+            {
+                if (_ignoreBots)
+                {
+                    return;
+                }
+
+                using (LogContext.PushProperty("Server", _server.ToString()))
+                {
+                    _logger.LogError("Could not find client in client list when parsing event line {data}",
+                        gameEvent.Data);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Finds the client on the server that the log means. Bots go by a number made from their name. Logs that number
+        /// them by slot also cut long names, so then the slot tells who it is. Only a number from a name fits in an int
+        /// </summary>
+        private EFClient FindListed(EFClient logged)
+        {
+            var clients = _server.GetClientsAsList();
+            var isCutName = _server.EventParser.Configuration.HasSlotNumberedBots && logged.NetworkId is >= int.MinValue and <= int.MaxValue;
+            return clients.FirstOrDefault(client => client.NetworkId == logged.NetworkId) ??
+                   clients.First(client => isCutName && client.IsBot && client.ClientNumber == logged.ClientNumber);
         }
 
         public void Dispose()

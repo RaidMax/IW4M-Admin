@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -41,7 +41,8 @@ namespace SharedLibraryCore.Services
                         Password = client.Password,
                         PasswordSalt = client.PasswordSalt,
                         TwoFactorSecret = client.TwoFactorSecret,
-                        GameName = client.GameName
+                        GameName = client.GameName,
+                        CurrentAliasId = client.CurrentAliasId
                     })
                     .FirstOrDefault(client => client.NetworkId == networkId && client.GameName == game)
             );
@@ -242,6 +243,23 @@ namespace SharedLibraryCore.Services
         {
             await using var context = _contextFactory.CreateContext(false);
             return await GetUniqueQuery(context, entityAttribute, (Reference.Game)altKey);
+        }
+
+        /// <summary>
+        ///     Adds a finished session to a client's total. Done in the database, as another of their sessions can
+        ///     have been saved since this one began, such as when they changed servers and were seen on both.
+        /// </summary>
+        public async Task AddConnectionTime(int clientId, int seconds)
+        {
+            if (clientId < 1 || seconds <= 0)
+            {
+                return;
+            }
+
+            await using var context = _contextFactory.CreateContext(false);
+            await context.Clients.Where(client => client.ClientId == clientId)
+                .ExecuteUpdateAsync(update => update.SetProperty(client => client.TotalConnectionTime,
+                    client => client.TotalConnectionTime + seconds));
         }
 
         public async Task<EFClient> Update(EFClient temporalClient)
@@ -561,8 +579,7 @@ namespace SharedLibraryCore.Services
             var name = originalName.CapClientName(EFAlias.MAX_NAME_LENGTH);
 
             var existingAliases = await context.Aliases
-                .Where(alias => alias.Name == name && alias.LinkId == entity.AliasLinkId ||
-                                alias.Name == name && alias.IPAddress != null && alias.IPAddress == ip)
+                .Where(alias => alias.Name == name && alias.LinkId == entity.AliasLinkId)
                 .ToListAsync();
             var defaultAlias = existingAliases.FirstOrDefault(alias => alias.IPAddress == null);
             var existingExactAlias =
@@ -577,7 +594,7 @@ namespace SharedLibraryCore.Services
                 return;
             }
 
-            if (existingExactAlias != null && entity.AliasLinkId == existingExactAlias.LinkId)
+            if (existingExactAlias != null)
             {
                 entity.CurrentAlias = existingExactAlias;
                 entity.CurrentAliasId = existingExactAlias.AliasId;
@@ -636,7 +653,8 @@ namespace SharedLibraryCore.Services
                 .Include(c => c.CurrentAlias)
                 .First(e => e.ClientId == temporalClient.ClientId);
 
-            if (_appConfig.EnableImplicitAccountLinking)
+            // an unknown address is no link: it is the same as that of everybody else without one
+            if (_appConfig.EnableImplicitAccountLinking && temporalClient.IPAddress is not null)
             {
                 await UpdateAlias(temporalClient.Name, temporalClient.IPAddress, entity, context);
             }

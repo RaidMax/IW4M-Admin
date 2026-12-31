@@ -1,0 +1,6 @@
+/* Scoped by the host to this plugin's own markup, so emitted unlayered. See Live Radar's for the details. */
+@import "tailwindcss/theme.css";
+@import "tailwindcss/utilities.css";
+
+@source "../Components/**/*.razor";
+@source "../Components/**/*.cs";

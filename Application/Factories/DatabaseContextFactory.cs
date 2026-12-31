@@ -40,6 +40,7 @@ namespace IW4MAdmin.Application.Factories
             }
             else
             {
+                // changes to loaded entities are not saved here, only what goes through Update() or ExecuteUpdate()
                 context.ChangeTracker.AutoDetectChangesEnabled = false;
                 context.ChangeTracker.LazyLoadingEnabled = false;
                 context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;

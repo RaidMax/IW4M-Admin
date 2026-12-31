@@ -17,6 +17,17 @@ namespace WebfrontCore.Core.Services;
 public interface IWebfrontDataService
 {
     Task<List<ServerInfo>> GetServersAsync(Reference.Game? game = null);
+
+    /// <summary>The servers as the server list shows them, where those of a network are one</summary>
+    Task<List<ServerInfo>> GetServerCardsAsync(Reference.Game? game = null);
+
+    /// <summary>The ids of <see cref="GetServersAsync"/>, to find out cheaply if any was added or removed</summary>
+    IReadOnlyList<string> GetServerIds(Reference.Game? game = null);
+
+    /// <summary>The ids of <see cref="GetServerCardsAsync"/>, to find out cheaply if any was added or removed</summary>
+    IReadOnlyList<string> GetServerCardIds(Reference.Game? game = null);
+
+    /// <param name="id">of a server, or of a network whose servers are monitored</param>
     Task<ServerInfo?> GetServer(string id);
     Task<IW4MAdminInfo> GetStatusAsync(Reference.Game? game = null);
     Task<NavigationInfo> GetNavigationDataAsync();
@@ -34,7 +45,7 @@ public interface IWebfrontDataService
     Task SaveConfigurationFileAsync(string fileName, string content);
     Task<Dictionary<Data.Models.Client.EFClient.Permission, IList<ClientInfo>>> GetPrivilegedClientsAsync();
     Task<TopStatsResponse> GetTopStatsAsync(TopStatsRequest request);
-    Task<AdvancedStatsInfo?> GetClientStatisticsAsync(int clientId, string? serverId = null);
+    Task<AdvancedStatsInfo?> GetClientStatisticsAsync(int clientId, string? serverId = null, string? performanceBucketCode = null);
     Task<IList<StatsInfoResult>> GetClientStatsAsync(int clientId);
     Task<IEnumerable<SharedLibraryCore.Alerts.Alert.AlertState>> GetAlertsAsync();
     Task DismissAlertAsync(Guid alertId);

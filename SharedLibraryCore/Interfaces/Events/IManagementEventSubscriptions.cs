@@ -66,6 +66,12 @@ public interface IManagementEventSubscriptions
     static event Func<ClientPermissionChangeEvent, CancellationToken, Task> ClientPermissionChanged;
 
     /// <summary>
+    /// Raised when a client changes their name while they are on a server
+    /// <value><see cref="ClientNameChangeEvent"/></value>
+    /// </summary>
+    static event Func<ClientNameChangeEvent, CancellationToken, Task> ClientNameChanged;
+
+    /// <summary>
     /// Raised when a client logs in to the webfront or ingame
     /// <value><see cref="LoginEvent"/></value>
     /// </summary>
@@ -83,6 +89,14 @@ public interface IManagementEventSubscriptions
     /// </summary>
     static event Func<ClientPersistentIdReceiveEvent, CancellationToken, Task> ClientPersistentIdReceived;
 
+    /// <summary>
+    /// Raised once when a player has been moved to another server of their network (see <see cref="IServerNetworks"/>).
+    /// It takes the place of the events for connecting and disconnecting, unless one of the servers is not monitored or
+    /// the move is not recognized in time.
+    /// <value><see cref="ClientMoveEvent"/></value>
+    /// </summary>
+    static event Func<ClientMoveEvent, CancellationToken, Task> ClientMoved;
+
     static Task InvokeEventAsync(CoreEvent coreEvent, CancellationToken token)
     {
         return coreEvent switch
@@ -93,12 +107,15 @@ public interface IManagementEventSubscriptions
                 clientStateDisposedEvent, token) ?? Task.CompletedTask,
             ClientStateAuthorizeEvent clientStateAuthorizeEvent => ClientStateAuthorized?.InvokeAsync(
                 clientStateAuthorizeEvent, token) ?? Task.CompletedTask,
+            ClientMoveEvent clientMoveEvent => ClientMoved?.InvokeAsync(clientMoveEvent, token) ?? Task.CompletedTask,
             ClientPenaltyRevokeEvent clientPenaltyRevokeEvent => ClientPenaltyRevoked?.InvokeAsync(
                 clientPenaltyRevokeEvent, token) ?? Task.CompletedTask,
             ClientPenaltyEvent clientPenaltyEvent =>
                 ClientPenaltyAdministered?.InvokeAsync(clientPenaltyEvent, token) ?? Task.CompletedTask,
             ClientPermissionChangeEvent clientPermissionChangeEvent => ClientPermissionChanged?.InvokeAsync(
                 clientPermissionChangeEvent, token) ?? Task.CompletedTask,
+            ClientNameChangeEvent clientNameChangeEvent => ClientNameChanged?.InvokeAsync(
+                clientNameChangeEvent, token) ?? Task.CompletedTask,
             ClientExecuteCommandEvent clientExecuteCommandEvent => ClientCommandExecuted?.InvokeAsync(
                 clientExecuteCommandEvent, token) ?? Task.CompletedTask,
             LogoutEvent logoutEvent => ClientLoggedOut?.InvokeAsync(logoutEvent, token) ?? Task.CompletedTask,
@@ -123,8 +140,10 @@ public interface IManagementEventSubscriptions
         ClientPenaltyRevoked = null;
         ClientCommandExecuted = null;
         ClientPermissionChanged = null;
+        ClientNameChanged = null;
         ClientLoggedIn = null;
         ClientLoggedOut = null;
         ClientPersistentIdReceived = null;
+        ClientMoved = null;
     }
 }

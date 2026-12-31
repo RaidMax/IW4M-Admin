@@ -22,16 +22,29 @@
             </h3>
 
             <!-- Desktop: 3. Map & Mode & 4. Player Count -->
-            <div class="hidden md:flex items-center shrink-0 space-x-3 text-xs font-medium text-subtle mr-4">
+            <div class="hidden md:flex items-center shrink-0 gap-x-3 text-xs font-medium text-subtle mr-4">
                 <!-- 3. Map & Mode -->
                 <div class="flex items-center space-x-1">
-                    <span class="text-foreground">@Model.Map</span>
-                    @if (!string.IsNullOrEmpty(Model.GameType) && Model.GameType.Length > 1)
+                    <span class="text-foreground">@(Model.StatusText ?? Model.Map)</span>
+                    @if (Model.StatusText is null && !string.IsNullOrEmpty(Model.GameType) && Model.GameType.Length > 1)
                     {
                         <span class="text-muted">&bull;</span>
                         <span class="text-subtle">@Model.GameType</span>
                     }
                 </div>
+
+                @* The round the host reads from the server by itself. A plugin that fills the slot can replace it. *@
+                <PluginRenderSlot Slot="RenderSlots.ServerCard"
+                                  Params="@(new ServerCardParams { Server = Model, Variant = ServerCardVariant.Desktop })">
+                    @if (Model.RoundNumber is not null)
+                    {
+                        <span class="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-surface text-xs border border-line shadow-sm"
+                              title="@($"Current round {Model.RoundNumber}")">
+                            <i class="ph-bold ph-skull text-warning text-[10px]"></i>
+                            <span class="font-mono font-bold text-foreground">@Model.RoundNumber</span>
+                        </span>
+                    }
+                </PluginRenderSlot>
 
                 <!-- 4. Player Count -->
                 <div
@@ -56,7 +69,7 @@
             <!-- 5. Actions (Always Visible, prevent propagation) -->
             <div class="flex items-center space-x-1 shrink-0 ml-auto md:ml-0" @onclick:stopPropagation>
                 <AuthorizeView Policy="@($"Permissions.{WebfrontEntity.ChatMessage}.{WebfrontPermission.Write}")">
-                    <button @onclick:preventDefault @onclick="() => OnChat.InvokeAsync(Model.Endpoint)"
+                    <button @onclick:preventDefault @onclick="() => OnChat.InvokeAsync(Model.Id)"
                             class="flex items-center justify-center w-6 h-6 rounded bg-surface text-muted hover:bg-surface-hover hover:text-foreground transition-colors">
                         <i class="ph-bold ph-chat-circle-text text-xs"></i>
                     </button>
@@ -68,11 +81,17 @@
                     <i class="ph-bold ph-list text-xs"></i>
                 </button>
 
-                <a href="@Model.ConnectProtocolUrl"
-                   class="flex items-center justify-center w-6 h-6 rounded bg-surface hover:bg-surface-hover text-primary transition-colors hidden md:flex"
-                   title="@(AppState.Loc("WEBFRONT_HOME_JOIN_DESC"))">
-                    <i class="ph-fill ph-play text-xs"></i>
-                </a>
+                @if (Model.ConnectProtocolUrl is not null)
+                {
+                    <a href="@Model.ConnectProtocolUrl"
+                       @onclick="HandlePlayClick"
+                       @onclick:preventDefault="true"
+                       class="server-play-link flex items-center justify-center w-6 h-6 rounded bg-surface hover:bg-surface-hover text-primary transition-colors hidden md:flex"
+                       title="@(AppState.Loc("WEBFRONT_HOME_JOIN_DESC"))">
+                        <i class="ph-fill ph-play text-xs play-icon"></i>
+                        <i class="ph-fill ph-clipboard-text text-xs play-copy-icon"></i>
+                    </a>
+                }
             </div>
 
             <!-- Mobile Expansion Chevron -->
@@ -83,18 +102,28 @@
 
         <!-- Mobile Details (Map, Mode, Player Count) -->
         <div
-            class="@(_showMobileDetails ? "flex" : "hidden") md:hidden flex-col space-y-2 pt-2 mt-2 border-t border-line text-xs font-medium text-subtle w-full animate-in fade-in slide-in-from-top-1">
+            class="@(_showMobileDetails ? "flex" : "hidden") md:hidden flex-col gap-y-2 pt-2 mt-2 border-t border-line text-xs font-medium text-subtle w-full animate-in fade-in slide-in-from-top-1">
             <div class="flex items-center justify-between">
                 <span>@AppState.Loc("WEBFRONT_SERVER_MAP")</span>
-                <span class="text-foreground">@Model.Map</span>
+                <span class="text-foreground">@(Model.StatusText ?? Model.Map)</span>
             </div>
-            @if (!string.IsNullOrEmpty(Model.GameType) && Model.GameType.Length > 1)
+            @if (Model.StatusText is null && !string.IsNullOrEmpty(Model.GameType) && Model.GameType.Length > 1)
             {
                 <div class="flex items-center justify-between">
                     <span>@AppState.Loc("WEBFRONT_SERVER_MODE")</span>
                     <span class="text-foreground">@Model.GameType</span>
                 </div>
             }
+            <PluginRenderSlot Slot="RenderSlots.ServerCard"
+                              Params="@(new ServerCardParams { Server = Model, Variant = ServerCardVariant.Mobile })">
+                @if (Model.RoundNumber is not null)
+                {
+                    <div class="flex items-center justify-between">
+                        <span>Round</span>
+                        <span class="text-foreground font-mono font-bold">@Model.RoundNumber</span>
+                    </div>
+                }
+            </PluginRenderSlot>
             <div class="flex items-center justify-between">
                 <span>@AppState.Loc("WEBFRONT_SERVER_PLAYERS")</span>
                 <span class="text-foreground">@Model.ClientCount / @(Model.MaxClients - Model.PrivateClientSlots)</span>
@@ -112,11 +141,13 @@
         </div>
     </div>
 
+    <PluginRenderSlot Slot="RenderSlots.ServerCardDetails" Params="@(new ServerCardParams { Server = Model, Players = PlayerFilter })"/>
+
     <!-- Body: Player List -->
     <div
         class="relative flex-1 flex @(Model.ClientCount == 0 ? "min-h-[60px] items-center" : "min-h-[120px]") bg-surface-alt">
         <div id="server_clientactivity_@Model.Id" class="w-full">
-            <ClientActivity Model="@Model"/>
+            <ClientActivity Model="@Model" Filter="PlayerFilter"/>
         </div>
     </div>
 

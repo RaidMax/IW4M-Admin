@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using static SharedLibraryCore.Server;
@@ -64,8 +65,16 @@ namespace SharedLibraryCore.Interfaces
         /// <param name="dvarName">name of DVAR to set</param>
         /// <param name="dvarValue">value to set DVAR to</param>
         /// <param name="token"></param>
+        /// <param name="onPacketSent">
+        ///     optional callback invoked when the SET_DVAR packet is written to the wire.
+        ///     See <see cref="IRConConnection.SendQueryAsync"/> for semantics.
+        /// </param>
         /// <returns></returns>
-        Task<bool> SetDvarAsync(IRConConnection connection, string dvarName, object dvarValue, CancellationToken token = default);
+        Task<bool> SetDvarAsync(IRConConnection connection, string dvarName, object dvarValue, CancellationToken token = default, Action<DateTime> onPacketSent = null);
+
+        /// <summary>The signature plugins compiled against earlier versions call.</summary>
+        Task<bool> SetDvarAsync(IRConConnection connection, string dvarName, object dvarValue, CancellationToken token) =>
+            SetDvarAsync(connection, dvarName, dvarValue, token, null);
 
         /// <summary>
         ///     executes a console command on the server
@@ -85,6 +94,29 @@ namespace SharedLibraryCore.Interfaces
         ///     <see cref="IStatusResponse" />
         /// </returns>
         Task<IStatusResponse> GetStatusAsync(IRConConnection connection, CancellationToken token = default);
+
+        /// <summary>
+        ///     retrieves the settings the game of a client sends to the server (e.g. rate, snaps, com_maxfps) with dumpuser
+        /// </summary>
+        /// <param name="connection">RCon connection to use</param>
+        /// <param name="clientNumber">slot number of the client</param>
+        /// <param name="clientName">name of the client without colors, as some games only find them by name</param>
+        /// <param name="token"></param>
+        /// <returns>keys and values, or null if the game does not support it</returns>
+        Task<IReadOnlyDictionary<string, string>> GetClientUserInfoAsync(IRConConnection connection,
+            int clientNumber, string clientName = null, CancellationToken token = default);
+
+        /// <summary>
+        ///     retrieves how a single client's game is set up: their userinfo without who they are and without
+        ///     anything secret
+        /// </summary>
+        /// <param name="connection">RCon connection to use</param>
+        /// <param name="clientNumber">slot number of the client to query</param>
+        /// <param name="clientName">cleaned (color-stripped) name of the client</param>
+        /// <param name="token"></param>
+        /// <returns>key/value pairs, or null when there are none or the response is about someone else</returns>
+        Task<IReadOnlyDictionary<string, string>> GetClientSettingsAsync(IRConConnection connection,
+            int clientNumber, string clientName, CancellationToken token = default);
 
         /// <summary>
         ///     retrieves the value of given dvar key if it exists in the override dict

@@ -18,6 +18,7 @@ public partial class TempMuteCommand : Command
         Name = "tempmute";
         Description = translationLookup["PLUGINS_MUTE_COMMANDS_TEMPMUTE_DESC"];
         Alias = "tm";
+        Category = CommandCategories.Punish;
         Permission = EFClient.Permission.Moderator;
         RequiresTarget = true;
         SupportedGames = Plugin.SupportedGames;

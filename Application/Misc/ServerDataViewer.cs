@@ -8,6 +8,7 @@ using Data.Models;
 using Data.Models.Client;
 using Data.Models.Client.Stats;
 using Data.Models.Server;
+using IW4MAdmin.Plugins.Stats.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
@@ -26,6 +27,7 @@ namespace IW4MAdmin.Application.Misc
         private readonly IDataValueCache<EFClient, (int, int)> _serverStatsCache;
         private readonly IDataValueCache<EFServerSnapshot, List<ClientHistoryInfo>> _clientHistoryCache;
         private readonly IDataValueCache<EFClientRankingHistory, int> _rankedClientsCache;
+        private readonly StatManager _statManager;
         private readonly IDataValueCache<EFServerSnapshot, List<DailyClientCount>> _dailyClientCountCache;
         private readonly ApplicationConfiguration _appConfig;
         private readonly TimeProvider _timeProvider;
@@ -33,11 +35,12 @@ namespace IW4MAdmin.Application.Misc
         private const int DailyPlaytimeDays = 30;
 
         private readonly TimeSpan? _cacheTimeSpan =
-            Utilities.IsDevelopment ? TimeSpan.FromSeconds(30) : (TimeSpan?) TimeSpan.FromMinutes(10);
+            Utilities.IsDevelopment ? TimeSpan.FromSeconds(30) : (TimeSpan?)TimeSpan.FromMinutes(10);
 
         public ServerDataViewer(ILogger<ServerDataViewer> logger, IDataValueCache<EFServerSnapshot, (int?, DateTime?)> snapshotCache,
             IDataValueCache<EFClient, (int, int)> serverStatsCache,
-            IDataValueCache<EFServerSnapshot, List<ClientHistoryInfo>> clientHistoryCache, IDataValueCache<EFClientRankingHistory, int> rankedClientsCache,
+            IDataValueCache<EFServerSnapshot, List<ClientHistoryInfo>> clientHistoryCache,
+            IDataValueCache<EFClientRankingHistory, int> rankedClientsCache, StatManager statManager,
             IDataValueCache<EFServerSnapshot, List<DailyClientCount>> dailyClientCountCache, ApplicationConfiguration appConfig,
             TimeProvider timeProvider)
         {
@@ -46,21 +49,23 @@ namespace IW4MAdmin.Application.Misc
             _serverStatsCache = serverStatsCache;
             _clientHistoryCache = clientHistoryCache;
             _rankedClientsCache = rankedClientsCache;
+            _statManager = statManager;
             _dailyClientCountCache = dailyClientCountCache;
             _appConfig = appConfig;
             _timeProvider = timeProvider;
         }
 
-        public async Task<(int?, DateTime?)> 
+        public async Task<(int?, DateTime?)>
             MaxConcurrentClientsAsync(long? serverId = null, Reference.Game? gameCode = null, TimeSpan? overPeriod = null,
-            CancellationToken token = default)
+                CancellationToken token = default)
         {
-            _snapshotCache.SetCacheItem(async (snapshots, ids, cancellationToken) =>
+            _snapshotCache.SetCacheItem(async (snapshots, idsList, cancellationToken) =>
             {
                 Reference.Game? game = null;
                 long? id = null;
 
-                if (ids.Any())
+                var ids = idsList.ToList();
+                if (ids.Count is not 0)
                 {
                     game = (Reference.Game?)ids.First();
                     id = (long?)ids.Last();
@@ -110,12 +115,11 @@ namespace IW4MAdmin.Application.Misc
                 _logger.LogDebug("Max concurrent clients since {Start} is {Clients}", oldestEntry, maxClients);
 
                 return (maxClients, maxClientsTime);
-            }, nameof(MaxConcurrentClientsAsync), new object[] { gameCode, serverId }, _cacheTimeSpan, true);
+            }, nameof(MaxConcurrentClientsAsync), [gameCode, serverId], _cacheTimeSpan, true);
 
             try
             {
-                return await _snapshotCache.GetCacheItem(nameof(MaxConcurrentClientsAsync),
-                    new object[] { gameCode, serverId }, token);
+                return await _snapshotCache.GetCacheItem(nameof(MaxConcurrentClientsAsync), [gameCode, serverId], token);
             }
             catch (Exception ex)
             {
@@ -124,22 +128,24 @@ namespace IW4MAdmin.Application.Misc
             }
         }
 
-        public async Task<(int, int)> ClientCountsAsync(TimeSpan? overPeriod = null, Reference.Game? gameCode = null, CancellationToken token = default)
+        public async Task<(int, int)> ClientCountsAsync(TimeSpan? overPeriod = null, Reference.Game? gameCode = null,
+            CancellationToken token = default)
         {
             _serverStatsCache.SetCacheItem(async (set, ids, cancellationToken) =>
             {
                 Reference.Game? game = null;
-                
+
                 if (ids.Any())
                 {
                     game = (Reference.Game?)ids.First();
                 }
-                
+
                 var count = await set.CountAsync(item => game == null || item.GameName == game,
                     cancellationToken);
                 var startOfPeriod =
                     DateTime.UtcNow.AddHours(-overPeriod?.TotalHours ?? -24);
-                var recentCount = await set.CountAsync(client => (game == null || client.GameName == game) && client.LastConnection >= startOfPeriod,
+                var recentCount = await set.CountAsync(
+                    client => (game == null || client.GameName == game) && client.LastConnection >= startOfPeriod,
                     cancellationToken);
 
                 return (count, recentCount);
@@ -181,7 +187,10 @@ namespace IW4MAdmin.Application.Misc
                 {
                     ServerId = byServer.Key,
                     ClientCounts = byServer.Select(snapshot => new ClientCountSnapshot
-                        { Time = snapshot.CapturedAt, ClientCount = snapshot.ClientCount, ConnectionInterrupted = snapshot.ConnectionInterrupted ?? false, Map = snapshot.MapName}).ToList()
+                    {
+                        Time = snapshot.CapturedAt, ClientCount = snapshot.ClientCount,
+                        ConnectionInterrupted = snapshot.ConnectionInterrupted ?? false, Map = snapshot.MapName
+                    }).ToList()
                 }).ToList();
             }, nameof(_clientHistoryCache), TimeSpan.MaxValue);
 
@@ -192,34 +201,38 @@ namespace IW4MAdmin.Application.Misc
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Could not retrieve data for {Name}", nameof(ClientHistoryAsync));
-                return Enumerable.Empty<ClientHistoryInfo>();
+                return [];
             }
         }
 
-        public async Task<int> RankedClientsCountAsync(long? serverId = null, CancellationToken token = default)
+        public async Task<int> RankedClientsCountAsync(long? serverId = null, string performanceBucketCode = null,
+            CancellationToken token = default)
         {
-            _rankedClientsCache.SetCacheItem((set, ids, cancellationToken) =>
+            _rankedClientsCache.SetCacheItem(async (set, idsList, cancellationToken) =>
             {
                 long? id = null;
-                
-                if (ids.Any())
+                string bucket = null;
+
+                var ids = idsList.ToList();
+                if (ids.Count is not 0)
                 {
                     id = (long?)ids.First();
                 }
 
-                var fifteenDaysAgo = Plugins.Stats.Extensions.FifteenDaysAgo();
-                return set
-                    .Where(rating => rating.Newest)
-                    .Where(rating => rating.ServerId == id)
-                    .Where(rating => rating.CreatedDateTime >= fifteenDaysAgo)
-                    .Where(rating => rating.Client.Level != EFClient.Permission.Banned)
-                    .Where(rating => rating.Ranking != null)
-                    .CountAsync(cancellationToken);
-            }, nameof(_rankedClientsCache), new object[] { serverId }, _cacheTimeSpan);
-            
+                if (ids.Count is 2)
+                {
+                    bucket = (string)ids.Last();
+                }
+
+                // GetTotalRankedPlayers resolves its own bucket config — no need to pre-fetch.
+                // The prior .ContinueWith(...).Result pattern blocked sync-over-async and
+                // orphaned the DbContext inside GetBucketConfig, leaking Npgsql connections.
+                return await _statManager.GetTotalRankedPlayers(id, bucket);
+            }, nameof(_rankedClientsCache), [serverId, performanceBucketCode], _cacheTimeSpan);
+
             try
             {
-                return await _rankedClientsCache.GetCacheItem(nameof(_rankedClientsCache), new object[] { serverId }, token);
+                return await _rankedClientsCache.GetCacheItem(nameof(_rankedClientsCache), [serverId, performanceBucketCode], token);
             }
             catch (Exception ex)
             {

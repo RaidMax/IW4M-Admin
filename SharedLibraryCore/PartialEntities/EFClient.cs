@@ -9,6 +9,7 @@ using Data.Models;
 using Microsoft.Extensions.Logging;
 using Serilog.Context;
 using SharedLibraryCore.Events.Management;
+using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Localization;
 
 namespace SharedLibraryCore.Database.Models
@@ -102,10 +103,24 @@ namespace SharedLibraryCore.Database.Models
 
         [NotMapped] public Server CurrentServer { get; set; }
 
+        /// <summary>If they passed all checks and everyone has heard of them. Stays through moves to other servers</summary>
+        [NotMapped] public bool IsAuthorized { get; private set; }
+
+        /// <summary>
+        /// Set on someone in a status reply whose own address the game does not know, and will not, so that they have
+        /// to be let in without
+        /// </summary>
+        [NotMapped] public bool IsAddressUnknown { get; set; }
+
+        /// <summary>If they were let in without an address. They can still get one later</summary>
+        [NotMapped] public bool HasJoinedWithoutAddress { get; private set; }
+
         [NotMapped] public int Score { get; set; }
 
+        /// <summary>Some games number their bots from -256 up, one for each slot. -1 is the world, not a bot.</summary>
         [NotMapped]
-        public bool IsBot => NetworkId == Name.GenerateGuidFromString() ||
+        public bool IsBot => NetworkId is >= -256 and < Utilities.WORLD_ID ||
+                             NetworkId == Name.GenerateGuidFromString() ||
                              IPAddressString == System.Net.IPAddress.Broadcast.ToString() ||
                              IPAddressString == "unknown";
 
@@ -623,7 +638,8 @@ namespace SharedLibraryCore.Database.Models
         {
             using (LogContext.PushProperty("Server", CurrentServer?.ToString()))
             {
-                TotalConnectionTime += ConnectionLength;
+                var sessionLength = ConnectionLength;
+                TotalConnectionTime += sessionLength;
                 LastConnection = DateTime.UtcNow;
 
                 Utilities.DefaultLogger.LogInformation("Client {client} is leaving the game", ToString());
@@ -633,23 +649,55 @@ namespace SharedLibraryCore.Database.Models
                     Source = CurrentServer,
                     Client = this
                 });
-                
-                try
-                {
-                    await CurrentServer.Manager.GetClientService().Update(this);
-                }
 
-                catch (Exception e)
-                {
-                    Utilities.DefaultLogger.LogError(e, "Could not update disconnected client {client}",
-                        ToString());
-                }
-
-                finally
-                {
-                    State = ClientState.Unknown;
-                }
+                await SaveSession(sessionLength);
             }
+        }
+
+        /// <summary>
+        /// Ends their time on this server, but not their visit: they are on another one now, as another client that
+        /// goes on with <see cref="ContinueFrom"/>
+        /// </summary>
+        public async Task OnMovedAway()
+        {
+            using (LogContext.PushProperty("Server", CurrentServer?.ToString()))
+            {
+                var sessionLength = ConnectionLength;
+                TotalConnectionTime += sessionLength;
+                LastConnection = DateTime.UtcNow;
+                State = ClientState.Unknown; // nothing may be made of them here any more, such as a late join
+                await SaveSession(sessionLength);
+            }
+        }
+
+        private async Task SaveSession(int sessionLength)
+        {
+            try
+            {
+                // before the update, which only ever raises the total to that of this session
+                await CurrentServer.Manager.GetClientService().AddConnectionTime(ClientId, sessionLength);
+                await CurrentServer.Manager.GetClientService().Update(this);
+            }
+
+            catch (Exception e)
+            {
+                Utilities.DefaultLogger.LogError(e, "Could not update disconnected client {client}",
+                    ToString());
+            }
+
+            finally
+            {
+                State = ClientState.Unknown;
+            }
+        }
+
+        /// <summary>Takes over what holds for the whole visit of someone who was moved here</summary>
+        public void ContinueFrom(EFClient previous)
+        {
+            IPAddress ??= previous.IPAddress;
+            Warnings = previous.Warnings;
+            HasJoinedWithoutAddress = previous.HasJoinedWithoutAddress;
+            IsAuthorized = previous.IsAuthorized;
         }
 
         public async Task OnJoin(int? ipAddress, bool enableImplicitLinking)
@@ -678,21 +726,7 @@ namespace SharedLibraryCore.Database.Models
 
                     else
                     {
-                        Utilities.DefaultLogger.LogDebug("Creating join event for {client}", ToString());
-                        var e = new GameEvent
-                        {
-                            Type = GameEvent.EventType.Join,
-                            Origin = this,
-                            Target = this,
-                            Owner = CurrentServer
-                        };
-
-                        CurrentServer.Manager.AddEvent(e);
-                        CurrentServer.Manager.QueueEvent(new ClientStateAuthorizeEvent
-                        {
-                            Source = CurrentServer,
-                            Client = this
-                        });
+                        AnnounceJoin();
                     }
                 }
 
@@ -703,6 +737,57 @@ namespace SharedLibraryCore.Database.Models
 
                 Utilities.DefaultLogger.LogDebug("OnJoin finished for {client}", ToString());
             }
+        }
+
+        /// <summary>
+        /// Lets someone in whose address is not known, going by their id alone. Bans of that id hold, and nothing is
+        /// saved in place of the address. If it turns up, <see cref="OnJoin"/> takes it as usual.
+        /// </summary>
+        public async Task OnJoinWithoutAddress(bool enableImplicitLinking)
+        {
+            using (LogContext.PushProperty("Server", CurrentServer?.ToString()))
+            {
+                Utilities.DefaultLogger.LogInformation("Client {Client} is joining the game without a known address", ToString());
+                GameName = (Reference.Game)CurrentServer.GameName;
+
+                await CurrentServer.Manager.GetClientService().UpdateAlias(this);
+                await CurrentServer.Manager.GetClientService().Update(this);
+
+                if (!await CanConnect(null, enableImplicitLinking))
+                {
+                    Utilities.DefaultLogger.LogInformation("Client {Client} is not allowed to join the server", ToString());
+                    return;
+                }
+
+                HasJoinedWithoutAddress = true;
+                AnnounceJoin();
+            }
+        }
+
+        private void AnnounceJoin()
+        {
+            // they were moved here, or were let in without an address before. Or they have moved on meanwhile
+            if (IsAuthorized || State == ClientState.Unknown)
+            {
+                return;
+            }
+
+            IsAuthorized = true;
+            Utilities.DefaultLogger.LogDebug("Creating join event for {client}", ToString());
+            var e = new GameEvent
+            {
+                Type = GameEvent.EventType.Join,
+                Origin = this,
+                Target = this,
+                Owner = CurrentServer
+            };
+
+            CurrentServer.Manager.AddEvent(e);
+            CurrentServer.Manager.QueueEvent(new ClientStateAuthorizeEvent
+            {
+                Source = CurrentServer,
+                Client = this
+            });
         }
 
         public async Task<bool> CanConnect(int? ipAddress, bool enableImplicitLinking)
@@ -785,7 +870,7 @@ namespace SharedLibraryCore.Database.Models
                 var recentBanPenalty =
                     recentIPPenalties.FirstOrDefault(penalty => penalty.Type == EFPenalty.PenaltyType.Ban);
 
-                if (recentBanPenalty is null || !IPAddress.HasValue)
+                if (recentBanPenalty is null)
                 {
                     Utilities.DefaultLogger.LogInformation(
                         "Setting {Client} level to user because they are banned but no direct penalties or recent penalty identifiers exist for them",
@@ -796,9 +881,13 @@ namespace SharedLibraryCore.Database.Models
                 }
 
                 Utilities.DefaultLogger.LogInformation("Updating penalty for {Client} because they recently used a banned IP", this);
-                await CurrentServer.Manager.GetPenaltyService()
-                    .CreatePenaltyIdentifier(recentBanPenalty.PenaltyId, NetworkId, IPAddress.Value);
-                        
+
+                if (IPAddress.HasValue)
+                {
+                    await CurrentServer.Manager.GetPenaltyService()
+                        .CreatePenaltyIdentifier(recentBanPenalty.PenaltyId, NetworkId, IPAddress.Value);
+                }
+
                 Utilities.DefaultLogger.LogInformation("Kicking {Client} because they are banned", ToString());
                 Kick(loc["WEBFRONT_PENALTY_LIST_BANNED_REASON"], autoKickClient, recentBanPenalty);
             }

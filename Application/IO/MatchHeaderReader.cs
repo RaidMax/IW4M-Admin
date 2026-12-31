@@ -1,5 +1,6 @@
 using System.Collections.Generic;
-using System.Threading.Tasks;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using SharedLibraryCore;
 using SharedLibraryCore.Events.Game;
 using SharedLibraryCore.Interfaces;
@@ -10,17 +11,16 @@ namespace IW4MAdmin.Application.IO;
 // Parsers are shared by multiple servers, so track match boundaries per log reader.
 internal sealed class MatchHeaderReader(IGameLogReader reader, ISet<string> roundBasedGameTypes) : IGameLogReader
 {
+    /// <summary>The same reader, unless the parser says that a game repeats its headers</summary>
+    public static IGameLogReader Wrap(IGameLogReader reader, IEventParser eventParser) =>
+        eventParser.Configuration.RoundBasedGameTypes is { Count: > 0 } modes ? new MatchHeaderReader(reader, modes) : reader;
+
     private (string Map, string Mode, long? StartTime)? _match;
     private long _lastTime;
 
-    public long Length => reader.Length;
-    public int UpdateInterval => reader.UpdateInterval;
-
-    public async Task<IEnumerable<GameEvent>> ReadEventsFromLog(long fileSizeDiff, long startPosition, Server server)
+    public async IAsyncEnumerable<GameEvent> ReadEventsAsync(Server server, [EnumeratorCancellation] CancellationToken token)
     {
-        var events = await reader.ReadEventsFromLog(fileSizeDiff, startPosition, server);
-        var result = new List<GameEvent>();
-        foreach (var gameEvent in events)
+        await foreach (var gameEvent in reader.ReadEventsAsync(server, token))
         {
             if (gameEvent is MatchEndEvent || gameEvent.GameTime < _lastTime)
             {
@@ -44,9 +44,7 @@ internal sealed class MatchHeaderReader(IGameLogReader reader, ISet<string> roun
                 _match = (map, mode, start.GameTime);
             }
 
-            result.Add(gameEvent);
+            yield return gameEvent;
         }
-
-        return result;
     }
 }

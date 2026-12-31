@@ -15,6 +15,7 @@ using EFClient = SharedLibraryCore.Database.Models.EFClient;
 using PenaltyInfo = SharedLibraryCore.Dtos.PenaltyInfo;
 using Data.Models.Client.Stats;
 using IW4MAdmin.Plugins.Stats.Helpers;
+using IW4MAdmin.Plugins.Stats.Web.Dtos;
 using Microsoft.EntityFrameworkCore;
 using SharedLibraryCore.Dtos.Meta.Responses;
 using SharedLibraryCore.Interfaces;
@@ -53,6 +54,7 @@ public class WebfrontDataService : IWebfrontDataService
     private readonly ILookup<Type, string> _pluginTypeNames;
     private readonly IAnnouncementService _announcementService;
     private readonly ITwoFactorAuthService _twoFactorService;
+    private readonly ICustomStatsRegistration _customStats;
 
     public WebfrontDataService(IManager manager,
         IServerDataViewer serverDataViewer,
@@ -77,8 +79,11 @@ public class WebfrontDataService : IWebfrontDataService
         IEnumerable<IPlugin> v1Plugins,
         IEnumerable<IPluginV2> v2Plugins,
         IAnnouncementService announcementService,
-        ITwoFactorAuthService twoFactorService)
+        ITwoFactorAuthService twoFactorService,
+        ICustomStatsRegistration customStats,
+        IServerNetworks? serverNetworks = null)
     {
+        _serverNetworks = serverNetworks;
         _manager = manager;
         _serverDataViewer = serverDataViewer;
         _banQueryHelper = banQueryHelper;
@@ -106,6 +111,7 @@ public class WebfrontDataService : IWebfrontDataService
             .ToLookup(selector => selector.Item1, selector => selector.Name);
         _announcementService = announcementService;
         _twoFactorService = twoFactorService;
+        _customStats = customStats;
     }
 
     public async Task<List<ServerInfo>> GetServersAsync(Reference.Game? game = null)
@@ -180,23 +186,58 @@ public class WebfrontDataService : IWebfrontDataService
                 ChatHistory = HasPermission(WebfrontEntity.ChatMessage, WebfrontPermission.Read) ? server.ChatHistory.ToList() : [],
                 Online = !server.Throttled,
                 IPAddress = server.ListenAddress,
-                ExternalIPAddress = server.ResolvedIpEndPoint.Address.IsInternal()
-                    ? _manager.ExternalIPAddress
-                    : server.ListenAddress,
-                ConnectProtocolUrl = server.EventParser.URLProtocolFormat.FormatExt(
-                    server.ResolvedIpEndPoint.Address.IsInternal()
-                        ? _manager.ExternalIPAddress
-                        : server.ListenAddress, server.ListenPort),
+                ExternalIPAddress = JoinIPAddress(server),
+                JoinPort = server.JoinPort,
+                ConnectProtocolUrl = JoinUrl(server),
+                IsZombieServer = server.IsZombieServer(),
+                RoundNumber = server.RoundNumber,
                 RconRoundTripMs = server.LatencyMetrics?.RconRoundTripMs,
-                GameLogPipelineMs = server.LatencyMetrics?.GameLogPipelineMs
+                GameLogIngestMs = server.LatencyMetrics?.GameLogIngestMs,
+                PerformanceBucket = server.PerformanceCode
             }).ToList();
+    }
+
+    private readonly IServerNetworks? _serverNetworks;
+
+    private IReadOnlyList<ServerNetwork> ServerNetworks => _serverNetworks?.GetAll() ?? [];
+
+    public async Task<List<ServerInfo>> GetServerCardsAsync(Reference.Game? game = null) =>
+        ServerNetworkMerge.Cards(await GetServersAsync(game), ServerNetworks, _appConfig.ServerDataCollectionInterval);
+
+    public IReadOnlyList<string> GetServerIds(Reference.Game? game = null) => _manager.GetServers()
+        .Where(server => game is null || server.GameName == (Server.Game?)game)
+        .Select(server => server.Id)
+        .ToList();
+
+    public IReadOnlyList<string> GetServerCardIds(Reference.Game? game = null) =>
+        ServerNetworkMerge.CardIds(GetServerIds(game), ServerNetworks);
+
+    private async Task<ServerInfo?> GetServerNetwork(string id)
+    {
+        if (ServerNetworks.FirstOrDefault(network => network.Id == id) is not { } network)
+        {
+            return null;
+        }
+
+        var members = new List<ServerInfo>();
+        foreach (var serverId in ServerNetworkMerge.MonitoredIds(network))
+        {
+            if (await GetServer(serverId) is { } member)
+            {
+                members.Add(member);
+            }
+        }
+
+        return members.Count == 0
+            ? null
+            : ServerNetworkMerge.Merge(network, members, _appConfig.ServerDataCollectionInterval);
     }
 
     public async Task<ServerInfo?> GetServer(string id)
     {
         var server = _manager.GetServers().FirstOrDefault(s => s.Id == id);
         if (server == null)
-            return null;
+            return await GetServerNetwork(id);
 
         // Get complete history (saved + live data)
         var clientHistory = await GetClientHistoryAsync(id);
@@ -249,14 +290,13 @@ public class WebfrontDataService : IWebfrontDataService
             ChatHistory = HasPermission(WebfrontEntity.ChatMessage, WebfrontPermission.Read) ? server.ChatHistory.ToList() : [],
             Online = !server.Throttled,
             IPAddress = server.ListenAddress,
-            ExternalIPAddress = server.ResolvedIpEndPoint.Address.IsInternal()
-                ? _manager.ExternalIPAddress
-                : server.ListenAddress,
-            ConnectProtocolUrl = server.EventParser.URLProtocolFormat.FormatExt(
-                server.ResolvedIpEndPoint.Address.IsInternal() ? _manager.ExternalIPAddress : server.ListenAddress,
-                server.ListenPort),
+            ExternalIPAddress = JoinIPAddress(server),
+            JoinPort = server.JoinPort,
+            ConnectProtocolUrl = JoinUrl(server),
+            IsZombieServer = server.IsZombieServer(),
+            RoundNumber = server.RoundNumber,
             RconRoundTripMs = server.LatencyMetrics?.RconRoundTripMs,
-            GameLogPipelineMs = server.LatencyMetrics?.GameLogPipelineMs
+            GameLogIngestMs = server.LatencyMetrics?.GameLogIngestMs
         };
     }
 
@@ -288,10 +328,15 @@ public class WebfrontDataService : IWebfrontDataService
 
     public async Task<NavigationInfo> GetNavigationDataAsync()
     {
-        // Get pages from Manager's page list (IDictionary<string, string> where key=name, value=location)
-        var rawPages = _manager.GetPageList().Pages;
-        var pages = rawPages
-            .Select(kvp => new Page { Name = kvp.Key, Location = kvp.Value })
+        // Get pages from Manager's page list (key=name, value=location), plus any per-page navbar icon
+        var pageList = _manager.GetPageList();
+        var pages = pageList.Pages
+            .Select(kvp => new Page
+            {
+                Name = kvp.Key,
+                Location = kvp.Value,
+                IconId = pageList.PageIcons.TryGetValue(kvp.Key, out var icon) ? icon : null
+            })
             .ToList();
 
         // Get all navigation interactions (Main, Admin, Social)
@@ -325,7 +370,7 @@ public class WebfrontDataService : IWebfrontDataService
             User = user,
             Authorized = authorized,
             Pages = pages
-                .Select(page => new Page { Name = page.Name, Location = page.Location }),
+                .Select(page => new Page { Name = page.Name, Location = page.Location, IconId = page.IconId }),
             Interactions = interactions
                 .Select(i => new NavigationInteractionInfo
                 {
@@ -470,11 +515,7 @@ public class WebfrontDataService : IWebfrontDataService
             TimeOnline = (DateTime.UtcNow - client.LastConnection).HumanizeForCurrentCulture(),
             LinkedAccounts = client.LinkedAccounts,
             MetaFilterType = metaFilterType,
-            ConnectProtocolUrl = ingameClient?.CurrentServer.EventParser.URLProtocolFormat.FormatExt(
-                ingameClient.CurrentServer.ResolvedIpEndPoint.Address.IsInternal()
-                    ? _manager.ExternalIPAddress
-                    : ingameClient.CurrentServer.ListenAddress,
-                ingameClient.CurrentServer.ListenPort),
+            ConnectProtocolUrl = ingameClient is null ? null : JoinUrl(ingameClient.CurrentServer),
             CurrentServerName = ingameClient?.CurrentServer?.Hostname,
             GeoLocationInfo = geoLocationInfo,
             NoteMeta = string.IsNullOrWhiteSpace(note?.Note) ? null : note,
@@ -682,7 +723,12 @@ public class WebfrontDataService : IWebfrontDataService
         var server = _manager.GetServers()
             .FirstOrDefault(s => s.Id == serverId);
         if (server is null)
-            return Task.FromResult<ScoreboardInfo?>(null);
+        {
+            var network = ServerNetworks.FirstOrDefault(network => network.Id == serverId);
+            var members = network is null ? [] : ServerNetworkMerge.MonitoredIds(network)
+                .Select(id => GetServerScoreboardAsync(id).Result).OfType<ScoreboardInfo>().ToList();
+            return Task.FromResult(members.Count > 0 ? ServerNetworkMerge.Merge(network!, members) : null);
+        }
 
         var canViewLevel = HasPermission(WebfrontEntity.ClientLevel, WebfrontPermission.Read);
 
@@ -886,7 +932,7 @@ public class WebfrontDataService : IWebfrontDataService
         if (targetClient == null)
             return _translationLookup["WEBFRONT_RESPONSE_CLIENT_NOT_FOUND"];
 
-        var server = _manager.GetServers().First();
+        var server = _manager.Servers.First();
         executor.CurrentServer = server;
 
         var unbanEvent = targetClient.Unban(reason, executor);
@@ -906,30 +952,57 @@ public class WebfrontDataService : IWebfrontDataService
         return msg;
     }
 
+    private bool IsKnownPerformanceBucket(string? code) => code is null || PerformanceBucketCodes.IsDefault(code)
+        || _manager.GetServers().Any(server => PerformanceBucketCodes.Normalize(server.PerformanceCode)
+                                               == PerformanceBucketCodes.Normalize(code));
+
     public async Task<TopStatsResponse> GetTopStatsAsync(TopStatsRequest request)
     {
+        // Anonymous callers pick the code and every distinct one is cached, so only real ones get through.
+        if (!IsKnownPerformanceBucket(request.PerformanceBucketCode))
+        {
+            return new TopStatsResponse { Players = [], TotalRankedClients = 0, NextOffset = request.Offset };
+        }
+
         var server = _manager.GetServers().FirstOrDefault(s => s.Id == request.ServerId) as IGameServer;
         var legacyId = server?.LegacyDatabaseId;
 
-        var stats = _statsConfig.EnableAdvancedMetrics
-            ? await _statManager.GetNewTopStats(request.Offset, request.Count, legacyId)
-            : await _statManager.GetTopStats(request.Offset, request.Count, legacyId);
+        List<TopStatsInfo> stats;
+        int rowsConsumed;
+        if (_statsConfig.EnableAdvancedMetrics)
+        {
+            (stats, rowsConsumed) = await _statManager.GetNewTopStats(
+                request.Offset, request.Count, legacyId, request.PerformanceBucketCode);
+        }
+        else
+        {
+            // Legacy path doesn't filter past the ranking query, so consumed == returned.
+            stats = await _statManager.GetTopStats(request.Offset, request.Count, legacyId);
+            rowsConsumed = stats.Count;
+        }
 
-        var totalRanked = await _serverDataViewer.RankedClientsCountAsync(legacyId);
+        var totalRanked = await _serverDataViewer.RankedClientsCountAsync(legacyId, request.PerformanceBucketCode);
 
         return new TopStatsResponse
         {
             Players = stats,
-            TotalRankedClients = totalRanked
+            TotalRankedClients = totalRanked,
+            NextOffset = request.Offset + rowsConsumed
         };
     }
 
-    public async Task<AdvancedStatsInfo?> GetClientStatisticsAsync(int clientId, string? serverId = null)
+    public async Task<AdvancedStatsInfo?> GetClientStatisticsAsync(int clientId, string? serverId = null, string? performanceBucketCode = null)
     {
+        if (!IsKnownPerformanceBucket(performanceBucketCode))
+        {
+            performanceBucketCode = null;
+        }
+
         var hitInfo = (await _advancedStatsHelper.QueryResource(new StatsInfoRequest
         {
             ClientId = clientId,
-            ServerEndpoint = serverId
+            ServerEndpoint = serverId,
+            PerformanceBucketCode = performanceBucketCode
         }))?.Results?.First();
 
         if (hitInfo is null)
@@ -945,7 +1018,22 @@ public class WebfrontDataService : IWebfrontDataService
         var server = _manager.GetServers().FirstOrDefault(s => s.Id == serverId);
         var matchedServerId = server?.LegacyDatabaseId;
 
-        hitInfo.TotalRankedClients = await _serverDataViewer.RankedClientsCountAsync(matchedServerId);
+        hitInfo.TotalRankedClients = await _serverDataViewer.RankedClientsCountAsync(matchedServerId,
+            hitInfo.PerformanceBucket);
+
+        // Invoke custom stats metrics (e.g. zombie stats) for advanced view
+        var customMeta = new Dictionary<int, List<Data.Models.EFMeta>>
+        {
+            { clientId, new List<Data.Models.EFMeta>() }
+        };
+
+        foreach (var customMetricFunc in _customStats.Metrics)
+        {
+            await customMetricFunc(customMeta, matchedServerId, hitInfo.PerformanceBucket, false);
+        }
+
+        hitInfo.CustomMetrics = customMeta[clientId];
+
         return hitInfo;
     }
 
@@ -956,17 +1044,42 @@ public class WebfrontDataService : IWebfrontDataService
         return result.Results.ToList();
     }
 
+    /// <summary>
+    /// The files an owner can edit, by the name shown to them: host settings by file name, a plugin's
+    /// as <c>folder/file</c>. Saving goes through the same list, so no other path can be written.
+    /// </summary>
+    private static Dictionary<string, string> EditableConfigurationFiles()
+    {
+        var files = Directory.GetFiles(Path.Join(Utilities.OperatingDirectory, "Configuration"), "*.json")
+            .ToDictionary(path => Path.GetFileName(path), path => path);
+
+        if (!Directory.Exists(Utilities.PluginsDirectory))
+        {
+            return files;
+        }
+
+        foreach (var folder in Directory.GetDirectories(Utilities.PluginsDirectory))
+        {
+            foreach (var path in Directory.GetFiles(folder, "*.json")
+                         .Where(path => !path.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase)
+                                        && !path.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase)))
+            {
+                files[$"{Path.GetFileName(folder)}/{Path.GetFileName(path)}"] = path;
+            }
+        }
+
+        return files;
+    }
+
     public async Task<IEnumerable<ConfigurationFileInfo>> GetConfigurationFilesAsync()
     {
         try
         {
-            var files = await Task.WhenAll(Directory
-                .GetFiles(Path.Join(Utilities.OperatingDirectory, "Configuration"))
-                .Where(file => file.EndsWith(".json", StringComparison.InvariantCultureIgnoreCase))
-                .Select(async fileName => new ConfigurationFileInfo
+            var files = await Task.WhenAll(EditableConfigurationFiles()
+                .Select(async file => new ConfigurationFileInfo
                 {
-                    FileName = fileName.Split(Path.DirectorySeparatorChar).Last(),
-                    FileContent = await File.ReadAllTextAsync(fileName)
+                    FileName = file.Key,
+                    FileContent = await File.ReadAllTextAsync(file.Value)
                 }));
             return files;
         }
@@ -997,10 +1110,7 @@ public class WebfrontDataService : IWebfrontDataService
             throw new ArgumentException($"File is not valid. {fileName}: {ex.Message}");
         }
 
-        var path = Path.Join(Utilities.OperatingDirectory, "Configuration",
-            fileName.Replace($"{Path.DirectorySeparatorChar}", ""));
-
-        if (!File.Exists(path))
+        if (!EditableConfigurationFiles().TryGetValue(fileName.Replace('\\', '/'), out var path))
         {
             throw new FileNotFoundException($"{fileName} does not exist");
         }
@@ -1159,7 +1269,15 @@ public class WebfrontDataService : IWebfrontDataService
                 Port = server.Port,
                 Rules = config.Rules
             };
-        }).ToList();
+        }).Concat(_manager.GetServers().Where(server => server.ServerConfig is not null && !_appConfig.Servers.Any(config =>
+            server.ListenAddress == config.IPAddress && server.ListenPort == config.Port)).Select(server =>
+            new ServerRulesInfo
+            {
+                ServerName = server.ServerName,
+                IPAddress = server.ListenAddress,
+                Port = server.Port,
+                Rules = server.ServerConfig.Rules ?? []
+            })).ToList();
 
         var about = new AboutInfo
         {
@@ -1600,6 +1718,16 @@ public class WebfrontDataService : IWebfrontDataService
     /// <summary>
     /// Combines saved client history with in-memory server history, avoiding duplicates.
     /// </summary>
+    private string JoinIPAddress(Server server) =>
+        server.JoinAddress?.Address ?? (server.ResolvedIpEndPoint.Address.IsInternal()
+            ? _manager.ExternalIPAddress
+            : server.ListenAddress);
+
+    /// <summary>Null if it is not known where players connect</summary>
+    private string? JoinUrl(Server server) => server.JoinPort is { } port
+        ? server.EventParser.URLProtocolFormat.FormatExt(JoinIPAddress(server), port)
+        : null;
+
     private static List<ClientCountSnapshot> GetCombinedClientHistory(
         List<ClientCountSnapshot>? savedHistory,
         List<ClientCountSnapshot>? liveHistory,

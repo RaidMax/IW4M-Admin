@@ -5,6 +5,7 @@ using SharedLibraryCore.Interfaces;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Data.Models;
 using IW4MAdmin.Plugins.Stats.Events;
 using Microsoft.Extensions.Logging;
@@ -208,7 +209,7 @@ namespace IW4MAdmin.Application.EventParsers
                 var gscEvent = new GameScriptEvent
                 {
                     ScriptData = logLine,
-                    GameTime = gameTime,
+                    GameTime = timeMatch.Success ? gameTime : null,
                     Source = GameEvent.EventSource.Log
                 };
                 return gscEvent;
@@ -317,6 +318,26 @@ namespace IW4MAdmin.Application.EventParsers
             };
         }
 
+        /// <summary>
+        /// Gives a client in the log the id that status gives them
+        /// </summary>
+        private long ParseNetworkId(string id, ref string name, long? fallback = null)
+        {
+            if (!id.IsBotGuid())
+            {
+                var networkId = id.ConvertGuidToLong(Configuration.GuidNumberStyle, fallback);
+
+                if (!Configuration.HasSlotNumberedBots || networkId is < -256 or >= Utilities.WORLD_ID)
+                {
+                    return networkId;
+                }
+
+                name = Regex.Replace(name ?? "", @"^\[[^\]]*\](?=.)", "");
+            }
+
+            return name.GenerateGuidFromString();
+        }
+
         private GameEvent ParseClientExitMatchEvent(string logLine, long gameTime)
         {
             var match = Configuration.Quit.PatternMatcher.Match(logLine);
@@ -329,14 +350,12 @@ namespace IW4MAdmin.Application.EventParsers
             var originIdString =
                 match.Values[Configuration.Quit.GroupMapping[ParserRegex.GroupType.OriginNetworkId]];
             var originName = match.Values[Configuration.Quit.GroupMapping[ParserRegex.GroupType.OriginName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
             var originClientNumber =
                 Convert.ToInt32(
                     match.Values[Configuration.Join.GroupMapping[ParserRegex.GroupType.OriginClientNumber]]);
 
-            var networkId = originIdString.IsBotGuid()
-                ? originName.GenerateGuidFromString()
-                : originIdString.ConvertGuidToLong(Configuration.GuidNumberStyle);
+            var networkId = ParseNetworkId(originIdString, ref originName);
 
             return new ClientExitMatchEvent
             {
@@ -376,7 +395,7 @@ namespace IW4MAdmin.Application.EventParsers
             var originIdString =
                 match.Values[Configuration.JoinTeam.GroupMapping[ParserRegex.GroupType.OriginNetworkId]];
             var originName = match.Values[Configuration.JoinTeam.GroupMapping[ParserRegex.GroupType.OriginName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
             var team = match.Values[Configuration.JoinTeam.GroupMapping[ParserRegex.GroupType.OriginTeam]];
             var clientSlotNumber =
                 Parse(match.Values[
@@ -387,9 +406,7 @@ namespace IW4MAdmin.Application.EventParsers
                 team = Configuration.TeamMapping[team].ToString();
             }
 
-            var networkId = originIdString.IsBotGuid()
-                ? originName.GenerateGuidFromString()
-                : originIdString.ConvertGuidToLong(Configuration.GuidNumberStyle);
+            var networkId = ParseNetworkId(originIdString, ref originName);
 
             return new ClientJoinTeamEvent
             {
@@ -429,14 +446,12 @@ namespace IW4MAdmin.Application.EventParsers
 
             var originIdString = match.Values[Configuration.Join.GroupMapping[ParserRegex.GroupType.OriginNetworkId]];
             var originName = match.Values[Configuration.Join.GroupMapping[ParserRegex.GroupType.OriginName]]
-                .TrimNewLine();
+                .TrimNewLine().TrimColorReset();
             var originClientNumber =
                 Convert.ToInt32(
                     match.Values[Configuration.Join.GroupMapping[ParserRegex.GroupType.OriginClientNumber]]);
 
-            var networkId = originIdString.IsBotGuid()
-                ? originName.GenerateGuidFromString()
-                : originIdString.ConvertGuidToLong(Configuration.GuidNumberStyle);
+            var networkId = ParseNetworkId(originIdString, ref originName);
 
             return new ClientEnterMatchEvent
             {
@@ -480,16 +495,12 @@ namespace IW4MAdmin.Application.EventParsers
             var targetIdString = match.Values[Configuration.Damage.GroupMapping[ParserRegex.GroupType.TargetNetworkId]];
 
             var originName = match.Values[Configuration.Damage.GroupMapping[ParserRegex.GroupType.OriginName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
             var targetName = match.Values[Configuration.Damage.GroupMapping[ParserRegex.GroupType.TargetName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
 
-            var originId = originIdString.IsBotGuid()
-                ? originName.GenerateGuidFromString()
-                : originIdString.ConvertGuidToLong(Configuration.GuidNumberStyle, Utilities.WORLD_ID);
-            var targetId = targetIdString.IsBotGuid()
-                ? targetName.GenerateGuidFromString()
-                : targetIdString.ConvertGuidToLong(Configuration.GuidNumberStyle, Utilities.WORLD_ID);
+            var originId = ParseNetworkId(originIdString, ref originName, Utilities.WORLD_ID);
+            var targetId = ParseNetworkId(targetIdString, ref targetName, Utilities.WORLD_ID);
 
             var originClientNumber =
                 Parse(match.Values[Configuration.Damage.GroupMapping[ParserRegex.GroupType.OriginClientNumber]]);
@@ -558,16 +569,12 @@ namespace IW4MAdmin.Application.EventParsers
             var targetIdString = match.Values[Configuration.Kill.GroupMapping[ParserRegex.GroupType.TargetNetworkId]];
 
             var originName = match.Values[Configuration.Kill.GroupMapping[ParserRegex.GroupType.OriginName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
             var targetName = match.Values[Configuration.Kill.GroupMapping[ParserRegex.GroupType.TargetName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
 
-            var originId = originIdString.IsBotGuid()
-                ? originName.GenerateGuidFromString()
-                : originIdString.ConvertGuidToLong(Configuration.GuidNumberStyle, Utilities.WORLD_ID);
-            var targetId = targetIdString.IsBotGuid()
-                ? targetName.GenerateGuidFromString()
-                : targetIdString.ConvertGuidToLong(Configuration.GuidNumberStyle, Utilities.WORLD_ID);
+            var originId = ParseNetworkId(originIdString, ref originName, Utilities.WORLD_ID);
+            var targetId = ParseNetworkId(targetIdString, ref targetName, Utilities.WORLD_ID);
 
             var originClientNumber =
                 Parse(match.Values[Configuration.Kill.GroupMapping[ParserRegex.GroupType.OriginClientNumber]]);
@@ -652,13 +659,11 @@ namespace IW4MAdmin.Application.EventParsers
             var originIdString =
                 matchResult.Values[Configuration.Say.GroupMapping[ParserRegex.GroupType.OriginNetworkId]];
             var originName = matchResult.Values[Configuration.Say.GroupMapping[ParserRegex.GroupType.OriginName]]
-                ?.TrimNewLine();
+                ?.TrimNewLine().TrimColorReset();
             var clientNumber =
                 Parse(matchResult.Values[Configuration.Say.GroupMapping[ParserRegex.GroupType.OriginClientNumber]]);
 
-            var originId = originIdString.IsBotGuid()
-                ? originName.GenerateGuidFromString()
-                : originIdString.ConvertGuidToLong(Configuration.GuidNumberStyle);
+            var originId = ParseNetworkId(originIdString, ref originName);
 
 
             if (message.StartsWith(_appConfig.CommandPrefix) || message.StartsWith(_appConfig.BroadcastCommandPrefix))

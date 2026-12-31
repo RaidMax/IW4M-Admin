@@ -1,7 +1,8 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using SharedLibraryCore.Helpers;
 
 namespace SharedLibraryCore.Events;
@@ -25,8 +26,17 @@ public static class EventExtensions
     {
         if (token == CancellationToken.None)
         {
-            // special case to allow tasks like request after delay to run longer
-            await handler(eventArgType, token);
+            try
+            {
+                // special case to allow tasks like request after delay to run longer
+                await handler(eventArgType, token);
+            }
+            catch (Exception ex)
+            {
+                Utilities.DefaultLogger?.LogError(ex, "Handler for event type {EventType} failed", typeof(TEventType).Name);
+            }
+
+            return;
         }
 
         using var timeoutToken = new CancellationTokenSource(Utilities.DefaultCommandTimeout);
@@ -43,9 +53,14 @@ public static class EventExtensions
             // and tell the user once instead of silently doing nothing
             PluginApiCompatibility.NotifyNewerApiRequired(handler.Method.DeclaringType?.Assembly);
         }
-        catch (Exception)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            // ignored
+            // shutting down
+        }
+        catch (Exception ex)
+        {
+            Utilities.DefaultLogger?.LogError(ex, "Handler for event type {EventType} failed. Timed out: {TimedOut}",
+                typeof(TEventType).Name, timeoutToken.IsCancellationRequested);
         }
     }
 }

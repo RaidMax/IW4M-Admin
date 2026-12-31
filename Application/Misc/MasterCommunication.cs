@@ -137,8 +137,13 @@ namespace IW4MAdmin.Application.Misc
                 Id = _appConfig.Id,
                 Uptime = (int)(DateTime.UtcNow - (_manager as ApplicationManager).StartTime).TotalSeconds,
                 Version = Program.Version,
-                Servers = _manager.GetServers().Select(s =>
-                            new ApiServer
+                // one behind a proxy is not listed until it is known where players connect
+                Servers = (from s in _manager.GetServers()
+                            let joinAddress = s.JoinAddress
+                            where joinAddress is not { Port: null }
+                            // nor one whose public address could not be found, as its own is not where they connect
+                            where joinAddress is not { Address: null } || !s.ResolvedIpEndPoint.Address.IsInternal() || _manager.ExternalIPAddress is not null
+                            select new ApiServer
                             {
                                 ClientNum = s.ClientNum,
                                 Game = s.GameName.ToString(),
@@ -149,9 +154,9 @@ namespace IW4MAdmin.Application.Misc
                                 MaxClientNum = s.MaxClients,
                                 Id = s.EndPoint,
                                 HasValidConnection = !s.Throttled && !s.IsErrorState,
-                                Port = (short)s.ListenPort,
-                                IPAddress = s.ListenAddress,
-                                ResolvedExternalIPAddress = s.ResolvedIpEndPoint.Address.IsInternal() ? _manager.ExternalIPAddress : null
+                                Port = (short)(joinAddress?.Port ?? s.ListenPort),
+                                IPAddress = joinAddress?.Address ?? s.ListenAddress,
+                                ResolvedExternalIPAddress = joinAddress?.Address is null && s.ResolvedIpEndPoint.Address.IsInternal() ? _manager.ExternalIPAddress : null
                             }).ToList(),
                 WebfrontUrl = _appConfig.WebfrontUrl
             };
@@ -171,7 +176,7 @@ namespace IW4MAdmin.Application.Misc
 
             if (response.StatusCode != System.Net.HttpStatusCode.OK)
             {
-                _logger.LogWarning("Non success response code from master is {StatusCode}, message is {Message}", response.StatusCode, response.Error?.Content);
+                _logger.LogWarning("Non success response code from master is {StatusCode}, message is {Message}", response.StatusCode, response.Error?.Message);
             }
         }
     }

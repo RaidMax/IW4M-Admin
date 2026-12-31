@@ -110,7 +110,8 @@ namespace SharedLibraryCore.Interfaces
         IInteractionRegistration InteractionRegistration { get; }
         
         /// <summary>
-        ///     Adds a new server to the manager at runtime
+        ///     Adds a new server to the manager at runtime. If it is not persisted, changes to the settings leave it alone,
+        ///     and it stays until <see cref="RemoveServerAsync" />
         /// </summary>
         /// <param name="config">The server configuration</param>
         /// <param name="persistConfig">Whether to persist the configuration to file</param>

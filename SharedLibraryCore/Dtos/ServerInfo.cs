@@ -13,6 +13,10 @@ namespace SharedLibraryCore.Dtos
         public int Port { get; set; }
         public string Map { get; set; }
         public string GameType { get; set; }
+
+        /// <summary>Shown in place of the map and gametype, on the card of a network where they say nothing</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string StatusText { get; set; }
         public int ClientCount { get; set; }
         public int MaxClients { get; set; }
         public int PrivateClientSlots { get; set; }
@@ -25,6 +29,12 @@ namespace SharedLibraryCore.Dtos
         public string ConnectProtocolUrl { get; set; }
         public string IPAddress { get; set; }
         public string ExternalIPAddress { get; set; }
+
+        /// <summary>
+        /// Port players connect to. Differs from <see cref="Port"/> for a server that is monitored at another one,
+        /// and is null if it is not known. There is no <see cref="ConnectProtocolUrl"/> then.
+        /// </summary>
+        public int? JoinPort { get; set; }
         public bool IsPasswordProtected { get; set; }
         public string? ResolvedExternalIPAddress { get; set; }
         public string Endpoint => $"{IPAddress}:{Port}";
@@ -50,7 +60,10 @@ namespace SharedLibraryCore.Dtos
             }
         }
         public Reference.Game Game { get; set; }
+        public bool IsZombieServer { get; set; }
+        public int? RoundNumber { get; set; }
         public double? RconRoundTripMs { get; set; }
-        public double? GameLogPipelineMs { get; set; }
+        public double? GameLogIngestMs { get; set; }
+        public string PerformanceBucket { get; set; }
     }
 }

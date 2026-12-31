@@ -46,7 +46,9 @@ namespace IW4MAdmin.Application
     {
         private readonly ConcurrentDictionary<string, Server> _servers;
         private readonly ConcurrentDictionary<string, CancellationTokenSource> _serverCancellationTokens;
-        public List<Server> Servers => _servers.Values.OrderByDescending(s => s.ClientNum).ToList();
+        // the placeholder goes last, so whatever acts through the first server gets a real one if there is one
+        public List<Server> Servers => _servers.Values.OrderBy(s => s is DummyServer)
+            .ThenByDescending(s => s.ClientNum).ToList();
         [Obsolete] public ObsoleteLogger Logger => _serviceProvider.GetRequiredService<ObsoleteLogger>();
         public bool IsRunning { get; private set; }
         public bool IsInitialized { get; private set; }
@@ -331,8 +333,14 @@ namespace IW4MAdmin.Application
                 }
             }
             
-            // run the final updates to clean up server
-            await server.ProcessUpdatesAsync(CancellationToken.None);
+            if (server is IW4MServer { ProxiedPlayers: var players })
+            {
+                await players.StopWaitingAsync();
+            }
+
+            // run the final updates to clean up server. When everything stops, that ends the visits of its players. A
+            // server that is removed has had that done
+            await server.ProcessUpdatesAsync(new CancellationToken(_isRunningTokenSource.IsCancellationRequested));
         }
 
         public async Task Init()
@@ -345,6 +353,7 @@ namespace IW4MAdmin.Application
             Console.WriteLine(_translationLookup["MANAGER_MIGRATION_START"]);
             await ContextSeed.Seed(_serviceProvider.GetRequiredService<IDatabaseContextFactory>(), _isRunningTokenSource.Token);
             await DatabaseHousekeeping.RemoveOldRatings(_serviceProvider.GetRequiredService<IDatabaseContextFactory>(), _isRunningTokenSource.Token);
+            await PluginDatabaseMigration.MigratePluginDatabases(_serviceProvider.GetServices<PluginDatabaseRegistration>(), _logger, _isRunningTokenSource.Token);
             _logger.LogInformation("Finished database migration sync");
             Console.WriteLine(_translationLookup["MANAGER_MIGRATION_END"]);
             #endregion
@@ -402,6 +411,11 @@ namespace IW4MAdmin.Application
             #region CONFIG
             // copy over default config if it doesn't exist
             // Only run setup wizard if this is a fresh config (no Id set), not when servers are intentionally empty
+            if (_appConfig.Servers is null && _serviceProvider.GetServices<IServerSource>().Any(source => source.HasServers))
+            {
+                _appConfig.Servers = [];
+            }
+
             var isFirstRun = string.IsNullOrEmpty(_appConfig.Id);
             if (isFirstRun && _appConfig.Servers is null)
             {
@@ -654,10 +668,42 @@ namespace IW4MAdmin.Application
             IsInitialized = true;
         }
 
+        /// <summary>Servers of different games often share a name, so the start-up list names the game too.</summary>
+        internal static string MonitoringName(Server server) => $"[{server.GameName}] {server.Hostname.StripColors()}";
+
         private async Task InitializeServers()
         {
+            var configurations = (_appConfig.Servers ?? []).ToList();
+            configurations.ForEach(configuration => configuration.IsInSettings = true);
+            var known = configurations.Select(server => server.Endpoint).ToHashSet();
+            var failedSources = 0;
+            var successServers = 0;
+            Exception lastException = null;
+
+            var sources = _serviceProvider.GetServices<IServerSource>().Where(source => source.HasServers)
+                .SelectMany(source => source.GetServersAsync(this, CancellationToken)).ToList();
+
+            foreach (var source in sources)
+            {
+                try
+                {
+                    configurations.AddRange((await source).Where(server => known.Add(server.Endpoint)));
+                }
+                catch (Exception ex) when (!_isRunningTokenSource.IsCancellationRequested)
+                {
+                    Console.WriteLine(ex.Message);
+                    _logger.LogError(ex, "Could not find out about servers that are not in the settings");
+
+                    if (!AllowOfflineServers)
+                    {
+                        failedSources++;
+                        lastException = ex as ServerException ?? new ServerException(ex.Message);
+                    }
+                }
+            }
+
             // Handle case where no servers are configured - create dummy server
-            if (_appConfig.Servers == null || _appConfig.Servers.Length == 0)
+            if (configurations is [] && lastException is null)
             {
                 var dummyServer = _serverInstanceFactory.CreateDummyServer(this) as DummyServer;
                 await dummyServer!.Initialize();
@@ -668,22 +714,20 @@ namespace IW4MAdmin.Application
                 return;
             }
 
-            var successServers = 0;
-            Exception lastException = null;
-
             async Task InitializeEachServer(ServerConfiguration configuration)
             {
+                IW4MServer serverInstance = null;
                 try
                 {
                     // todo: this might not always be an IW4MServer
-                    var serverInstance = _serverInstanceFactory.CreateServer(configuration, this) as IW4MServer;
+                    serverInstance = _serverInstanceFactory.CreateServer(configuration, this) as IW4MServer;
                     using (LogContext.PushProperty("Server", serverInstance!.ToString()))
                     {
                         _logger.LogInformation("Beginning server communication initialization");
                         await serverInstance.Initialize();
 
                         _servers[serverInstance.Id] = serverInstance;
-                        Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["MANAGER_MONITORING_TEXT"].FormatExt(serverInstance.Hostname.StripColors()));
+                        Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["MANAGER_MONITORING_TEXT"].FormatExt(MonitoringName(serverInstance)));
                         _logger.LogInformation("Finishing initialization and now monitoring [{Server}]", serverInstance.Hostname);
                     }
 
@@ -696,31 +740,157 @@ namespace IW4MAdmin.Application
                     successServers++;
                 }
 
-                catch (ServerException e)
+                catch (ServerException e) when (!AllowOfflineServers)
                 {
-                    Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["SERVER_ERROR_UNFIXABLE"].FormatExt($"[{configuration.IPAddress}:{configuration.Port}]"));
-                    using (LogContext.PushProperty("Server", $"{configuration.IPAddress}:{configuration.Port}"))
+                    Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["SERVER_ERROR_UNFIXABLE"].FormatExt($"[{configuration.Endpoint}]"));
+                    using (LogContext.PushProperty("Server", configuration.Endpoint))
                     {
                         _logger.LogError(e, "Unexpected exception occurred during initialization");
                     }
                     lastException = e;
                 }
+
+                // Any error, because an unreachable host can also surface as a socket, RCon or DNS one.
+                catch (Exception e) when (AllowOfflineServers && serverInstance is not null &&
+                                          !_isRunningTokenSource.IsCancellationRequested)
+                {
+                    var serverKey = configuration.Endpoint;
+                    _offlineServers[serverKey] = serverInstance;
+                    Console.WriteLine($"Server [{serverKey}] is offline. IW4MAdmin will start monitoring it when it comes online");
+                    _logger.LogWarning(e, "Server {ServerKey} is offline, waiting for it to come online", serverKey);
+                }
             }
 
-            await Task.WhenAll(_appConfig.Servers.Select(InitializeEachServer).ToArray());
+            await Task.WhenAll(configurations.Select(InitializeEachServer).ToArray());
+
+            if (AllowOfflineServers)
+            {
+                if (_servers.IsEmpty)
+                {
+                    // the webfront and console commands need a server to act through
+                    var placeholder = _serverInstanceFactory.CreateDummyServer(this) as DummyServer;
+                    await placeholder!.Initialize();
+                    _servers[placeholder.Id] = placeholder;
+                }
+
+                return;
+            }
 
             if (successServers == 0 && lastException != null)
             {
                 throw lastException;
             }
 
-            if (successServers != _appConfig.Servers.Length && !AppContext.TryGetSwitch("NoConfirmPrompt", out _))
+            if (successServers != configurations.Count + failedSources && !AppContext.TryGetSwitch("NoConfirmPrompt", out _))
             {
                 if (!Utilities.CurrentLocalization.LocalizationIndex["MANAGER_START_WITH_ERRORS"].PromptBool())
                 {
                     throw lastException;
                 }
             }
+        }
+
+        /// <summary>
+        /// Start without the servers that don't answer, and pick each one up when it does
+        /// </summary>
+        private static bool AllowOfflineServers =>
+            AppContext.TryGetSwitch("AllowOfflineServers", out var isAllowed) && isAllowed;
+
+        private static readonly TimeSpan OfflineServerRetryDelay = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// Configured servers that haven't answered since IW4MAdmin started. A server that goes offline later
+        /// stays in <see cref="_servers"/> and recovers by itself; these can't, because their game, map and
+        /// log are only learned from the server's first answers.
+        /// </summary>
+        private readonly ConcurrentDictionary<string, IW4MServer> _offlineServers = new();
+
+        /// <summary>Servers added before this would be polled twice</summary>
+        private readonly TaskCompletionSource _isPolling = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private async Task MonitorWhenOnline(string serverKey, IW4MServer server)
+        {
+            var lastError = string.Empty;
+
+            while (true)
+            {
+                try
+                {
+                    await Task.Delay(OfflineServerRetryDelay, CancellationToken);
+
+                    // taken out of the configuration
+                    if (!_offlineServers.ContainsKey(serverKey))
+                    {
+                        server.Dispose();
+                        return;
+                    }
+
+                    // The same instance every time: each one hooks events for as long as the process lives.
+                    using (LogContext.PushProperty("Server", serverKey))
+                    {
+                        await server.Initialize();
+                    }
+
+                    if (!_offlineServers.ContainsKey(serverKey))
+                    {
+                        server.Dispose();
+                        return;
+                    }
+
+                    StartMonitoring(server);
+                    _offlineServers.TryRemove(serverKey, out _);
+                    return;
+                }
+                catch (Exception) when (_isRunningTokenSource.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // the same reason every half a minute is only worth saying once
+                    var level = ex.Message == lastError ? LogLevel.Debug : LogLevel.Warning;
+                    lastError = ex.Message;
+                    _logger.Log(level, "Server {ServerKey} is still offline. {Reason}", serverKey, ex.Message);
+                }
+            }
+        }
+
+        /// <summary>Starts polling an initialized server. False when another operation already added it.</summary>
+        private bool StartMonitoring(IW4MServer server)
+        {
+            var serverTokenSource = new CancellationTokenSource();
+
+            if (!_servers.TryAdd(server.Id, server))
+            {
+                _logger.LogWarning("Server {ServerKey} was already added by another operation, disposing duplicate", server.Id);
+                serverTokenSource.Dispose();
+                server.Dispose();
+                return false;
+            }
+
+            // Create a cancellation token for this specific server
+            _serverCancellationTokens[server.Id] = serverTokenSource;
+
+            Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["MANAGER_MONITORING_TEXT"]
+                .FormatExt(MonitoringName(server)));
+            _logger.LogInformation("Finishing initialization and now monitoring [{Server}]", server.Hostname);
+
+            // Queue events for the new server
+            QueueEvent(new MonitorStartEvent
+            {
+                Server = server,
+                Source = this
+            });
+
+            QueueEvent(new ServerAddEvent
+            {
+                Server = server,
+                Source = this
+            });
+
+            // Start the update handler for this server
+            _ = Task.Run(() => ProcessUpdateHandler(server, _servers.Count - 1));
+            return true;
         }
 
         public async Task Start()
@@ -739,7 +909,15 @@ namespace IW4MAdmin.Application
             eventHandlerThread.Start();
             try
             {
-                await UpdateServerStates();
+                var updates = UpdateServerStates();
+                _isPolling.TrySetResult();
+
+                foreach (var (serverKey, server) in _offlineServers)
+                {
+                    _ = Task.Run(() => MonitorWhenOnline(serverKey, server));
+                }
+
+                await updates;
             }
             catch (OperationCanceledException)
             {
@@ -786,9 +964,40 @@ namespace IW4MAdmin.Application
             IsRunning = false;
         }
 
+        private readonly TaskCompletionSource _restartReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>
+        /// Waits for <see cref="Restart"/> to finish unloading plugins, which it does after the application's
+        /// own tasks have ended.
+        /// </summary>
+        internal async Task WaitForRestartAsync()
+        {
+            try
+            {
+                await _restartReady.Task.WaitAsync(Utilities.DefaultCommandTimeout + TimeSpan.FromSeconds(5));
+            }
+            catch (TimeoutException)
+            {
+                _logger.LogWarning("Plugins took too long to unload, restarting anyway");
+            }
+        }
+
         public async Task Restart()
         {
             IsRestartRequested = true;
+
+            try
+            {
+                await RestartCore();
+            }
+            finally
+            {
+                _restartReady.TrySetResult();
+            }
+        }
+
+        private async Task RestartCore()
+        {
             await Stop();
 
             using var subscriptionTimeoutToken = new CancellationTokenSource();
@@ -803,9 +1012,8 @@ namespace IW4MAdmin.Application
             // Token sources are deliberately NOT disposed/recreated here. Start() is still
             // awaiting UpdateServerStates on _isRunningTokenSource, and the event handler
             // thread is still reading _eventHandlerTokenSource.Token. Disposing either one
-            // races with the unwind in Start(). LaunchAsync constructs a fresh
-            // ApplicationManager via the DI container on its restart loop, so the current
-            // instance (and both CTSs) become garbage after this method returns.
+            // races with the unwind in Start(). The process is replaced after this method returns
+            // (see ProcessRestart), or LaunchAsync builds a fresh ApplicationManager if it can't be.
         }
 
         [Obsolete]
@@ -826,7 +1034,8 @@ namespace IW4MAdmin.Application
         }
 
         public EFClient FindActiveClient(EFClient client) => client.ClientNumber < 0 ?
-                GetActiveClients()
+                // someone who changes servers can still be on the one they left
+                GetActiveClients().OrderByDescending(c => c.ConnectionTime)
                     .FirstOrDefault(c => c.NetworkId == client.NetworkId && c.GameName == client.GameName) ?? client :
                 client;
 
@@ -913,12 +1122,19 @@ namespace IW4MAdmin.Application
         
         public async Task<Server> AddServerAsync(ServerConfiguration config, bool persistConfig = true, CancellationToken token = default)
         {
-            var serverKey = $"{config.IPAddress}:{config.Port}";
-            
+            var serverKey = config.Endpoint;
+            await _isPolling.Task.WaitAsync(token);
+
             // Check if server already exists
             if (_servers.ContainsKey(serverKey))
             {
                 _logger.LogWarning("Server {ServerKey} is already being monitored", serverKey);
+                return null;
+            }
+
+            if (_offlineServers.ContainsKey(serverKey))
+            {
+                _logger.LogInformation("Server {ServerKey} is offline and will be monitored when it comes online", serverKey);
                 return null;
             }
             
@@ -942,44 +1158,12 @@ namespace IW4MAdmin.Application
                     _logger.LogInformation("Beginning dynamic server initialization for {ServerKey}", serverKey);
                     await serverInstance.Initialize();
                     
-                    // Create a cancellation token for this specific server
-                    var serverTokenSource = new CancellationTokenSource();
-                    _serverCancellationTokens[serverInstance.Id] = serverTokenSource;
-                    
-                    // Add to server collection (TryAdd guards against duplicate from concurrent sync)
-                    if (!_servers.TryAdd(serverInstance.Id, serverInstance))
+                    if (!StartMonitoring(serverInstance))
                     {
-                        _logger.LogWarning("Server {ServerKey} was already added by another operation, disposing duplicate", serverKey);
-                        serverTokenSource.Dispose();
-                        _serverCancellationTokens.TryRemove(serverInstance.Id, out _);
-                        if (serverInstance is IDisposable disposable)
-                        {
-                            disposable.Dispose();
-                        }
                         return null;
                     }
-                    
-                    Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["MANAGER_MONITORING_TEXT"]
-                        .FormatExt(serverInstance.Hostname.StripColors()));
-                    _logger.LogInformation("Finishing initialization and now monitoring [{Server}]", serverInstance.Hostname);
                 }
-                
-                // Queue events for the new server
-                QueueEvent(new MonitorStartEvent
-                {
-                    Server = serverInstance,
-                    Source = this
-                });
-                
-                QueueEvent(new ServerAddEvent
-                {
-                    Server = serverInstance,
-                    Source = this
-                });
-                
-                // Start the update handler for this server
-                _ = Task.Run(() => ProcessUpdateHandler(serverInstance, _servers.Count - 1), token);
-                
+
                 // Persist configuration if requested
                 if (persistConfig)
                 {
@@ -1014,7 +1198,13 @@ namespace IW4MAdmin.Application
                 break;
             }
             
-            if (serverToRemove == null)
+            if (serverToRemove is null && _offlineServers.TryRemove(serverId, out _))
+            {
+                _logger.LogInformation("No longer waiting for server {ServerId} to come online", serverId);
+                return true;
+            }
+
+            if (serverToRemove is null)
             {
                 _logger.LogWarning("Server {ServerId} not found for removal", serverId);
                 return false;
@@ -1098,6 +1288,8 @@ namespace IW4MAdmin.Application
             var existingServers = _appConfig.Servers?.ToList() ?? [];
             existingServers.Add(config);
             _appConfig.Servers = existingServers.ToArray();
+
+            config.IsInSettings = true;
             await ConfigHandler.Set(_appConfig);
             _logger.LogInformation("Server configuration persisted to file");
         }
@@ -1110,7 +1302,7 @@ namespace IW4MAdmin.Application
             }
             
             var updatedServers = _appConfig.Servers
-                .Where(s => $"{s.IPAddress}:{s.Port}" != $"{server.ListenAddress}:{server.ListenPort}")
+                .Where(s => s.Endpoint != $"{server.ListenAddress}:{server.ListenPort}")
                 .ToArray();
             
             _appConfig.Servers = updatedServers;
@@ -1166,7 +1358,8 @@ namespace IW4MAdmin.Application
 
         /// <summary>
         /// Diffs running servers against the provided configuration and applies changes.
-        /// Servers present in config but not running are added; servers running but absent from config are removed.
+        /// Servers present in config but not running are added; servers that are no longer in the config are removed.
+        /// Running servers that never were in it stay.
         /// Safe to call with an unchanged config — produces a no-op when there is no diff.
         /// </summary>
         private async Task ReconcileServersWithConfigAsync(ApplicationConfiguration newConfig)
@@ -1180,15 +1373,31 @@ namespace IW4MAdmin.Application
 
             // Build configured server IDs
             var configuredServerIds = configuredServers
-                .Select(s => $"{s.IPAddress}:{s.Port}")
+                .Select(server => server.Endpoint)
                 .ToHashSet();
 
-            // Find servers to remove (in current but not in config)
-            var serversToRemove = currentServerIds.Except(configuredServerIds).ToList();
+            foreach (var (key, server) in _servers.Concat(_offlineServers.Select(offline =>
+                         KeyValuePair.Create(offline.Key, (Server)offline.Value))))
+            {
+                server.ServerConfig.IsInSettings |= configuredServerIds.Contains(key);
+            }
+
+            // Find servers to remove (in config before, but no longer). One that cannot be removed is tried again next time
+            var serversToRemove = _servers
+                .Where(server => server.Value.ServerConfig.IsInSettings && !configuredServerIds.Contains(server.Key))
+                .Select(server => server.Key).ToList();
+
+            // Stop waiting for offline servers that are no longer in config
+            foreach (var (serverKey, _) in _offlineServers.Where(server =>
+                         server.Value.ServerConfig.IsInSettings && !configuredServerIds.Contains(server.Key)))
+            {
+                _offlineServers.TryRemove(serverKey, out _);
+            }
 
             // Find servers to add (in config but not current)
             var serversToAdd = configuredServers
-                .Where(s => !currentServerIds.Contains($"{s.IPAddress}:{s.Port}"))
+                .Where(s => !currentServerIds.Contains(s.Endpoint) &&
+                            !_offlineServers.ContainsKey(s.Endpoint))
                 .ToList();
 
             // Remove servers that are no longer in config
@@ -1204,6 +1413,7 @@ namespace IW4MAdmin.Application
             {
                 _logger.LogInformation("Configuration sync: Adding server {IPAddress}:{Port}",
                     serverConfig.IPAddress, serverConfig.Port);
+                serverConfig.IsInSettings = true;
                 await AddServerAsync(serverConfig, persistConfig: false, CancellationToken.None);
             }
 

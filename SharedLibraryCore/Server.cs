@@ -15,6 +15,7 @@ using SharedLibraryCore.Dtos;
 using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
+using SharedLibraryCore.RCon;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
 
 namespace SharedLibraryCore
@@ -39,7 +40,10 @@ namespace SharedLibraryCore
             L4D2 = 12,
             H2M = 13,
             IW7 = 14,
-            S2 = 15
+            S2 = 15,
+            IW1 = 16,
+            UO = 17,
+            IW2 = 18
         }
 
         // only here for performance
@@ -47,6 +51,7 @@ namespace SharedLibraryCore
         protected readonly string CustomSayName;
         protected readonly DefaultSettings DefaultSettings;
         protected readonly ILogger ServerLogger;
+        private readonly IServerNetworks _networks;
         protected List<string> BroadcastMessages;
         protected int ConnectionErrors;
         protected string FSGame;
@@ -86,6 +91,10 @@ namespace SharedLibraryCore
             RConConnectionFactory = rconConnectionFactory;
             ServerLogger = logger;
             DefaultSettings = serviceProvider.GetRequiredService<DefaultSettings>();
+            _networks = serviceProvider.GetRequiredService<IServerNetworks>();
+            PerformanceCode = string.IsNullOrWhiteSpace(ServerConfig.PerformanceBucketCode)
+                ? "default"
+                : ServerConfig.PerformanceBucketCode.ToLowerInvariant();
             InitializeTokens();
             InitializeAutoMessages();
         }
@@ -131,6 +140,27 @@ namespace SharedLibraryCore
         public Map CurrentMap { get; set; }
         public Map Map => CurrentMap;
 
+        /// <summary>
+        /// Current round, for games that report it. Null when there is none
+        /// </summary>
+        public int? RoundNumber { get; set; }
+
+        /// <summary>
+        /// Where players connect, if that is not where the server is monitored: that of its network. Null means it is the same.
+        /// </summary>
+        public ServerJoinAddress JoinAddress => _networks.Find(this)?.JoinAddress;
+
+        /// <summary>
+        /// Address of the proxy that players come through, if there is one. Set by plugins. The game can list a player
+        /// with it, before it is told their own or for good, and it is never taken for theirs: a ban would hit everyone.
+        /// </summary>
+        public System.Net.IPAddress ProxyAddress { get; set; }
+
+        /// <summary>
+        /// Port players connect to, or null if it is not known
+        /// </summary>
+        public int? JoinPort => JoinAddress is { } address ? address.Port : ListenPort;
+
         public int ClientNum
         {
             get { return IsErrorState ? 0 : Clients.Count(p => p != null && (Utilities.IsDevelopment || !p.IsBot)); }
@@ -147,6 +177,21 @@ namespace SharedLibraryCore
         public bool CustomCallback { get; protected set; }
         public bool IsLegacyGameIntegrationEnabled => CustomCallback;
         public string WorkingDirectory { get; protected set; }
+        /// <summary>What to put before messages that are shown without a name</summary>
+        public string MessagePrefix => CustomSayEnabled ? $"{CustomSayName}: " : "";
+
+        /// <summary>How this server is asked and told things</summary>
+        public IGameServerConnection Connection
+        {
+            get => _connection ??= RemoteConnection is null ? null : new RConServerConnection(this, RemoteConnection);
+            protected set => _connection = value;
+        }
+
+        private IGameServerConnection _connection;
+
+        /// <summary>
+        /// For plugins that use RCON directly. Others should use <see cref="Connection"/>, as not every server has RCON
+        /// </summary>
         public IRConConnection RemoteConnection { get; protected set; }
         public IRConParser RconParser { get; set; }
         public ServerLatencyMetrics LatencyMetrics { get; set; }
@@ -168,6 +213,7 @@ namespace SharedLibraryCore
         public bool IsInitialized { get; set; }
         public int Port { get; protected set; }
         public int ListenPort => Port;
+        public string PerformanceCode { get; init; }
         public abstract Task Kick(string reason, EFClient target, EFClient origin, EFPenalty originalPenalty);
         public abstract Task<string[]> ExecuteCommandAsync(string command, CancellationToken token = default);
         public abstract Task SetDvarAsync(string name, object value, CancellationToken token = default);
@@ -250,17 +296,14 @@ namespace SharedLibraryCore
         /// <param name="sender">Client that initiated the broadcast</param>
         public GameEvent Broadcast(string message, EFClient sender = null)
         {
-            var hasRawSupport = RconParser.Configuration.CommandPrefixes.Say.Contains("raw");
-            var formattedMessage = string.Format(RconParser.Configuration.CommandPrefixes.Say ?? "",
-                $"{(CustomSayEnabled && hasRawSupport ? $"{CustomSayName}: " : "")}{message}");
-            
             ServerLogger.LogDebug("All-> {Message}",
                 message.FormatMessageForEngine(RconParser.Configuration).StripColors());
 
             var e = new GameEvent
             {
                 Type = GameEvent.EventType.Broadcast,
-                Data = formattedMessage,
+                Message = message,
+                Data = RConServerConnection.FormatSay(this, message),
                 Owner = this,
                 Origin = sender
             };
@@ -303,19 +346,10 @@ namespace SharedLibraryCore
         {
             if (!Utilities.IsDevelopment)
             {
-                var temporalClientId = targetClient.GetAdditionalProperty<string>("ConnectionClientId");
-                var parsedClientId = string.IsNullOrEmpty(temporalClientId) ? (int?)null : int.Parse(temporalClientId);
-                var clientNumber = parsedClientId ?? targetClient.ClientNumber;
-
-                var hasRawSupport = RconParser.Configuration.CommandPrefixes.Tell.Contains("raw");
-                var formattedMessage = string.Format(RconParser.Configuration.CommandPrefixes.Tell,
-                    clientNumber,
-                    $"{(CustomSayEnabled && hasRawSupport ? $"{CustomSayName}: " : "")}{message}");
-                
                 if (targetClient.ClientNumber > -1 && message.Length > 0 &&
                     targetClient.Level != Data.Models.Client.EFClient.Permission.Console)
                 {
-                    await this.ExecuteCommandAsync(formattedMessage);
+                    await Connection.TellAsync(targetClient, message, CancellationToken.None);
                 }
             }
             else
@@ -450,6 +484,7 @@ namespace SharedLibraryCore
         {
             EventProcessing?.Dispose();
             OnRemoteCommandResponse?.Dispose();
+            _connection?.Dispose();
             RemoteConnection?.Dispose();
         }
     }

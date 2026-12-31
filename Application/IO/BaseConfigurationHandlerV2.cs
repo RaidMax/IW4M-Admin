@@ -6,8 +6,10 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using IW4MAdmin.Application.Migration;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
+using SharedLibraryCore.Helpers;
 using SharedLibraryCore.Interfaces;
 
 namespace IW4MAdmin.Application.IO;
@@ -65,14 +67,14 @@ public class BaseConfigurationHandlerV2<TConfigurationType> : IConfigurationHand
             return defaultConfiguration;
         }
 
-        var cleanName = configurationName.Replace("\\", "").Replace("/", "");
+        Filename = ResolveConfigurationPath(configurationName);
+        WarnIfTypeNotOwnedByPlugin();
 
-        if (string.IsNullOrWhiteSpace(configurationName))
+        if (!PluginDirectoryResolver.IsHostAssembly(typeof(TConfigurationType).Assembly))
         {
-            return defaultConfiguration;
+            ConfigurationMigration.MovePluginConfiguration(configurationName, Filename, _logger);
         }
 
-        Filename = Path.Join(Utilities.OperatingDirectory, "Configuration", $"{cleanName}.json");
         TConfigurationType readConfiguration = null;
 
         try
@@ -96,6 +98,7 @@ public class BaseConfigurationHandlerV2<TConfigurationType> : IConfigurationHand
             if (defaultConfiguration is not null)
             {
                 await InternalSet(defaultConfiguration, false);
+                _watcher.Register(Filename, FileUpdated);
             }
         }
         catch (Exception ex)
@@ -219,5 +222,53 @@ public class BaseConfigurationHandlerV2<TConfigurationType> : IConfigurationHand
                 property.SetValue(_configurationInstance, property.GetValue(newConfiguration));
             }
         }
+    }
+
+    /// <summary>
+    /// Resolves the on-disk path for this configuration. Types defined in a host/framework assembly
+    /// keep the legacy flat <c>Configuration/</c> location; everything else (a plugin, in any load
+    /// format) routes to its own <c>Plugins/&lt;key&gt;/</c> folder. The configuration name may contain
+    /// forward-slash segments to nest the file in a subfolder; segments are sanitized and the result is
+    /// constrained to the resolved root.
+    /// </summary>
+    private static string ResolveConfigurationPath(string configurationName)
+    {
+        var assembly = typeof(TConfigurationType).Assembly;
+        var root = PluginDirectoryResolver.IsHostAssembly(assembly)
+            ? Path.Join(Utilities.OperatingDirectory, "Configuration")
+            : PluginDirectoryResolver.ResolveDirectory(assembly);
+
+        return PluginDirectoryResolver.CombineWithinRoot(root, configurationName, ".json");
+    }
+
+    // warns at most once per closed configuration type (this static is per generic instantiation)
+    private static bool _warnedNotOwnedByPlugin;
+
+    /// <summary>
+    /// Warns (but does not block) when this configuration type is defined outside any real plugin — e.g.
+    /// in a shared helper library referenced by several plugins. In that case the folder key is the shared
+    /// library, so multiple plugins would share one folder. Host/framework types and types that live in a
+    /// genuine plugin assembly never warn.
+    /// </summary>
+    private void WarnIfTypeNotOwnedByPlugin()
+    {
+        if (_warnedNotOwnedByPlugin)
+        {
+            return;
+        }
+
+        var assembly = typeof(TConfigurationType).Assembly;
+        if (PluginDirectoryResolver.IsHostAssembly(assembly) ||
+            PluginDirectoryResolver.LooksLikePluginAssembly(assembly))
+        {
+            return;
+        }
+
+        _warnedNotOwnedByPlugin = true;
+        _logger.LogWarning(
+            "Configuration type {Type} is defined in assembly {Assembly}, which does not contain a plugin. " +
+            "It will use the data folder Plugins/{Key}/, shared by any plugin that references this assembly. " +
+            "Define configuration types inside your own plugin to keep its data folder isolated.",
+            typeof(TConfigurationType).Name, assembly.GetName().Name, PluginDirectoryResolver.ResolveKey(assembly));
     }
 }

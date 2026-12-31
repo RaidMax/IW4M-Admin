@@ -14,30 +14,48 @@ namespace IW4MAdmin.Application.IO
     /// <summary>
     /// provides capability of reading log files over HTTP
     /// </summary>
-    class GameLogReaderHttp : IGameLogReader
+    class GameLogReaderHttp : PollingGameLogReader
     {
         private readonly IEventParser _eventParser;
         private readonly IGameLogServer _logServerApi;
         private readonly ILogger _logger;
         private readonly string _safeLogPath;
+        private readonly TimeProvider _timeProvider;
         private string lastKey = "next";
+        private DateTimeOffset? _unreachableSince;
 
-        public GameLogReaderHttp(Uri[] gameLogServerUris, IEventParser parser, ILogger<GameLogReaderHttp> logger)
+        /// <summary>A log server is back soon after a restart, so that is only worth mentioning if it is not</summary>
+        private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+        public GameLogReaderHttp(Uri[] gameLogServerUris, IEventParser parser, ILogger<GameLogReaderHttp> logger,
+            TimeProvider timeProvider) : base(logger)
         {
             _eventParser = parser;
             _logServerApi = RestService.For<IGameLogServer>(gameLogServerUris[0].ToString());
             _safeLogPath = gameLogServerUris[1].LocalPath.ToBase64UrlSafeString();
             _logger = logger;
+            _timeProvider = timeProvider;
         }
 
-        public long Length => -1;
+        protected override TimeSpan UpdateInterval => TimeSpan.FromMilliseconds(500);
 
-        public int UpdateInterval => 500;
-
-        public async Task<IEnumerable<GameEvent>> ReadEventsFromLog(long fileSizeDiff, long startPosition, Server server = null)
+        protected override async Task<IEnumerable<GameEvent>> ReadNewEventsAsync(Server server)
         {
             var events = new List<GameEvent>();
-            var response = await _logServerApi.Log(_safeLogPath, lastKey);
+            LogInfo response;
+
+            try
+            {
+                response = await _logServerApi.Log(_safeLogPath, lastKey);
+                _unreachableSince = null;
+            }
+            catch (ApiRequestException ex) when (
+                _timeProvider.GetUtcNow() - (_unreachableSince ??= _timeProvider.GetUtcNow()) < Patience)
+            {
+                _logger.LogDebug(ex, "Cannot reach the log server of {LogPath}", _safeLogPath);
+                return events;
+            }
+
             lastKey = response.NextKey;
 
             if (!response.Success && string.IsNullOrEmpty(lastKey))

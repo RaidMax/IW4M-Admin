@@ -37,7 +37,10 @@ namespace Integrations.Cod
         private readonly int _retryAttempts;
 
         private static readonly Server.Game[] RconDelayGames =
-            [Server.Game.IW3, Server.Game.T4, Server.Game.T5, Server.Game.T6, Server.Game.S2];
+        [
+            Server.Game.IW3, Server.Game.T4, Server.Game.T5, Server.Game.T6, Server.Game.S2, Server.Game.IW1,
+            Server.Game.UO, Server.Game.IW2
+        ];
 
         public CodRConConnection(IPEndPoint ipEndpoint, string password, ILogger<CodRConConnection> log,
             Encoding gameEncoding, int retryAttempts)
@@ -58,11 +61,11 @@ namespace Integrations.Cod
         }
 
         public async Task<string[]> SendQueryAsync(StaticHelpers.QueryType type, string parameters = "",
-            CancellationToken token = default)
+            CancellationToken token = default, Action<DateTime> onPacketSent = null)
         {
             try
             {
-                return await SendQueryAsyncInternal(type, parameters, token);
+                return await SendQueryAsyncInternal(type, parameters, token, onPacketSent);
             }
             catch (RConException ex) when (ex.IsOperationCancelled)
             {
@@ -97,7 +100,7 @@ namespace Integrations.Cod
         }
 
         private async Task<string[]> SendQueryAsyncInternal(StaticHelpers.QueryType type, string parameters = "",
-            CancellationToken token = default)
+            CancellationToken token = default, Action<DateTime> onPacketSent = null)
         {
             if (!ActiveQueries.ContainsKey(Endpoint))
             {
@@ -241,9 +244,17 @@ namespace Integrations.Cod
 
                     if (connectionState.ConnectionAttempts > 1)
                     {
+                        var retryLogLevel = connectionState.ConnectionAttempts switch
+                        {
+                            <= 4 => LogLevel.Debug,
+                            <= 7 => LogLevel.Information,
+                            <= 9 => LogLevel.Warning,
+                            _ => LogLevel.Error
+                        };
+
                         using (LogContext.PushProperty("Server", Endpoint.ToString()))
                         {
-                            _log.LogInformation(
+                            _log.Log(retryLogLevel,
                                 "Retrying RCon message ({ConnectionAttempts}/{AllowedConnectionFailures} attempts, {Timeout}ms timeout) with parameters {Payload}",
                                 connectionState.ConnectionAttempts, _retryAttempts,
                                 maxTimeout.TotalMilliseconds, parameters);
@@ -252,7 +263,7 @@ namespace Integrations.Cod
 
                     waitForResponse = waitForResponse && overrideTimeout.HasValue;
                     var rttStopwatch = Stopwatch.StartNew();
-                    response = await SendPayloadAsync(socket, payload, waitForResponse, chainedTokenSource.Token);
+                    response = await SendPayloadAsync(socket, payload, waitForResponse, chainedTokenSource.Token, onPacketSent);
                     rttStopwatch.Stop();
 
                     if ((response?.Length == 0 || response[0].Length == 0) && waitForResponse)
@@ -357,7 +368,7 @@ namespace Integrations.Cod
         }
 
         private async Task<byte[][]> SendPayloadAsync(Socket rconSocket, byte[] payload, bool waitForResponse,
-            CancellationToken token = default)
+            CancellationToken token = default, Action<DateTime> onPacketSent = null)
         {
             var connectionState = ActiveQueries[Endpoint];
 
@@ -381,6 +392,8 @@ namespace Integrations.Cod
                 rconSocket.Close();
                 throw new NetworkException("Could not send data to remote RCon socket", rconSocket);
             }
+
+            onPacketSent?.Invoke(DateTime.UtcNow);
 
             if (!waitForResponse)
             {
@@ -496,7 +509,7 @@ namespace Integrations.Cod
             // when there's no header it'll likely fail anyway so we'll keep the original order
             if (headerIndex == -1)
             {
-                return string.Join("", segmentStrings.Select(s => s.Replace(_config.CommandPrefixes.RConResponse, "")));
+                return string.Join("", segmentStrings.Select(s => StripResponseHeader(s)));
             }
 
             var reassembledSegments = new List<string>();
@@ -520,11 +533,11 @@ namespace Integrations.Cod
 
                     if (currentSegment.EndsWith("\n\n") && lastSegment == null)
                     {
-                        lastSegment = currentSegment.Replace(_config.CommandPrefixes.RConResponse, "");
+                        lastSegment = StripResponseHeader(currentSegment);
                     }
                     else
                     {
-                        middleSegments.Add(currentSegment.Replace(_config.CommandPrefixes.RConResponse, ""));
+                        middleSegments.Add(StripResponseHeader(currentSegment));
                     }
                 }
 
@@ -541,11 +554,17 @@ namespace Integrations.Cod
                 // other game (default) behavior
                 reassembledSegments.Add(segmentStrings[headerIndex]);
                 reassembledSegments.AddRange(segmentStrings.Where((_, i) => i != headerIndex)
-                    .Select(t => t.Replace(_config.CommandPrefixes.RConResponse, "")));
+                    .Select(t => StripResponseHeader(t)));
             }
 
             return string.Join("", reassembledSegments);
         }
+
+        /// <summary>
+        /// The header is a pattern, which for BOIII and TeknoMW3 is not the same as its text
+        /// </summary>
+        private string StripResponseHeader(string message) =>
+            Regex.Replace(message, _config.CommandPrefixes.RConResponse, "");
 
         /// <summary>
         /// Recombines multiple game messages into one
@@ -565,7 +584,7 @@ namespace Integrations.Cod
                 var message = _gameEncoding.GetString(payload[i]).TrimEnd('\n') + '\n';
                 if (i > 0)
                 {
-                    message = message.Replace(_config.CommandPrefixes.RConResponse, "");
+                    message = StripResponseHeader(message);
                 }
 
                 builder.Append(message);

@@ -16,7 +16,7 @@
                 <input type="text"
                        class="block w-full rounded-md bg-input-bg border border-input-border text-foreground placeholder-input-placeholder focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-all duration-200 sm:text-sm px-3 py-2 pr-16"
                        id="clientName"
-                       placeholder="Player name..."
+                       placeholder="@AppState.Loc("WEBFRONT_SEARCH_PLAYER_NAME_PLACEHOLDER")"
                        @bind="Model.ClientName"/>
                 <button type="button"
                         @onclick="() => Model.IsExactClientName = !Model.IsExactClientName"
@@ -70,7 +70,7 @@
                     <option value="">@AppState.Loc("WEBFRONT_FILTER_ANY")</option>
                     @foreach (EFClient.Permission permission in Enum.GetValues(typeof(EFClient.Permission)))
                     {
-                        <option value="@permission">@permission.ToString()</option>
+                        <option value="@permission">@permission.ToLocalizedLevelName()</option>
                     }
                 </select>
             </div>
@@ -85,7 +85,7 @@
                     <option value="">@AppState.Loc("WEBFRONT_FILTER_ANY")</option>
                     @foreach (Reference.Game game in Enum.GetValues(typeof(Reference.Game)))
                     {
-                        <option value="@game">@game.ToString()</option>
+                        <option value="@game">@AppState.Loc($"GAME_{game}")</option>
                     }
                 </select>
             </div>

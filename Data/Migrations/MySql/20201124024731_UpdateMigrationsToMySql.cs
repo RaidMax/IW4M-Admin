@@ -73,6 +73,7 @@ namespace Data.Migrations.MySql
 
             // 5. EFHitLocationCounts - uses EFClientStatisticsServerId column (required FK)
             migrationBuilder.DropForeignKey("FK_EFHitLocationCounts_EFClientStatistics_EFClientStatistics_Cli", "EFHitLocationCounts");
+            migrationBuilder.DropForeignKey("FK_EFHitLocationCounts_EFServers_EFClientStatistics_ServerId", "EFHitLocationCounts");
             migrationBuilder.DropIndex("IX_EFHitLocationCounts_EFClientStatisticsServerId", "EFHitLocationCounts");
 
             // 6. EFRating (nullable FK)

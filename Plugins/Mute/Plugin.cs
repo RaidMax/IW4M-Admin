@@ -37,6 +37,7 @@ public class Plugin : IPluginV2
         IManagementEventSubscriptions.Load += OnLoad;
         IManagementEventSubscriptions.Unload += OnUnload;
         IManagementEventSubscriptions.ClientStateInitialized += OnClientStateInitialized;
+        IManagementEventSubscriptions.ClientMoved += OnClientMoved;
 
         IGameServerEventSubscriptions.ClientDataUpdated += OnClientDataUpdated;
         IGameServerEventSubscriptions.MonitoringStarted += OnServerMonitoredStarted;
@@ -81,7 +82,7 @@ public class Plugin : IPluginV2
             var clientMuteMetaState =
                 (await _muteManager.GetCurrentMuteState(new EFClient { ClientId = targetClientId.Value }))
                 .MuteState;
-            var server = manager.GetServers().First();
+            var server = manager.Servers.First();
 
             return clientMuteMetaState is MuteState.Unmuted or MuteState.Unmuting
                 ? CreateMuteInteraction(targetClientId.Value, server, GetCommandName)
@@ -147,7 +148,14 @@ public class Plugin : IPluginV2
         }
     }
 
-    private async Task OnClientStateInitialized(ClientStateInitializeEvent state, CancellationToken token)
+    private Task OnClientStateInitialized(ClientStateInitializeEvent state, CancellationToken token) =>
+        ApplyMuteState(state);
+
+    /// <summary>The next server does not know yet that they are muted</summary>
+    private Task OnClientMoved(ClientMoveEvent moveEvent, CancellationToken token) =>
+        moveEvent.Move.PreviousClient is null ? Task.CompletedTask : ApplyMuteState(moveEvent);
+
+    private async Task ApplyMuteState(ClientStateEvent state)
     {
         if (!SupportedGames.Contains(state.Client.CurrentServer.GameName))
         {
@@ -257,7 +265,7 @@ public class Plugin : IPluginV2
             {
                 if (!targetId.HasValue)
                 {
-                    return "No target client id specified";
+                    return Utilities.CurrentLocalization.LocalizationIndex["PLUGINS_MUTE_ACTION_NO_TARGET_ID"];
                 }
 
                 var isTempMute = meta.ContainsKey(durationInput.Name) &&
@@ -328,7 +336,7 @@ public class Plugin : IPluginV2
             {
                 if (!targetId.HasValue)
                 {
-                    return "No target client id specified";
+                    return Utilities.CurrentLocalization.LocalizationIndex["PLUGINS_MUTE_ACTION_NO_TARGET_ID"];
                 }
 
                 var args = new List<string>();

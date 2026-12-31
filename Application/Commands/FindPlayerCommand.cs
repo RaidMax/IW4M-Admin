@@ -20,6 +20,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "find";
             Description = _translationLookup["COMMANDS_FIND_DESC"];
             Alias = "f";
+            Category = CommandCategories.Players;
             Permission = EFClient.Permission.Administrator;
             RequiresTarget = false;
             Arguments = new[]

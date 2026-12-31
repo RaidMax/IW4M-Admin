@@ -20,6 +20,7 @@ namespace IW4MAdmin.Plugins.Login.Commands
             Name = "login";
             Description = _translationLookup["PLUGINS_LOGIN_COMMANDS_LOGIN_DESC"];
             Alias = "li";
+            Category = CommandCategories.Info;
             Permission = EFClient.Permission.Trusted;
             RequiresTarget = false;
             Arguments = new CommandArgument[]
@@ -55,6 +56,7 @@ namespace IW4MAdmin.Plugins.Login.Commands
             if (success)
             {
                 _loginStates.AuthorizedClients[gameEvent.Origin.ClientId] = true;
+                gameEvent.Origin.SetAdditionalProperty(LoginStates.LoginKey, true);
             }
 
             _ = success ?

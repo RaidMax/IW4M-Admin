@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components;
 using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Dtos;
+using WebfrontCore.Components.Features.Servers.Components;
 using WebfrontCore.Core.Services;
 
 namespace WebfrontCore.Components.Features.Home.Pages;
@@ -15,16 +16,36 @@ public partial class Home
     [SupplyParameterFromQuery] public string? Game { get; set; }
 
     private IW4MAdminInfo? Model;
+    private ServerList? _serverList;
+
+    private Reference.Game? SelectedGame =>
+        !string.IsNullOrEmpty(Game) && Enum.TryParse<Reference.Game>(Game, out var game) ? game : null;
 
     protected override async Task OnParametersSetAsync()
     {
-        Reference.Game? gameEnum = null;
-        if (!string.IsNullOrEmpty(Game) && Enum.TryParse<Reference.Game>(Game, out var g))
+        Model = await DataService.GetStatusAsync(SelectedGame);
+    }
+
+    private async Task RefreshAsync()
+    {
+        var game = SelectedGame;
+        var status = await DataService.GetStatusAsync(game);
+
+        // another game was picked in the meantime
+        if (game != SelectedGame)
         {
-            gameEnum = g;
+            return;
         }
 
-        Model = await DataService.GetStatusAsync(gameEnum);
+        status.ActiveServerGames = status.ActiveServerGames
+            .InOrderOf(Model?.ActiveServerGames ?? [], activeGame => activeGame).ToArray();
+        Model = status;
+        StateHasChanged();
+
+        if (_serverList is not null)
+        {
+            await _serverList.RefreshAsync();
+        }
     }
 
     private string FormatTranslation(string translationKey, params object[] values)

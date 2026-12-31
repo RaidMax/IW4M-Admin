@@ -29,7 +29,7 @@ public partial class ClientActivitySparkline
     {
         try
         {
-            const int pageSize = 200;
+            const int pageSize = 100; // the most a request can return
             var now = TimeProvider.GetUtcNow().UtcDateTime;
             var thirtyDaysAgo = now.AddDays(-30);
             var allConnectionEvents = new List<ConnectionHistoryResponse>();

@@ -13,6 +13,7 @@ namespace SharedLibraryCore.Commands
             Name = "runas";
             Description = lookup["COMMANDS_RUN_AS_DESC"];
             Alias = "ra";
+            Category = CommandCategories.Manage;
             Permission = EFClient.Permission.Moderator;
             RequiresTarget = true;
             Arguments = new[]

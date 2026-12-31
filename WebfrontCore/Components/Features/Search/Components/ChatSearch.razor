@@ -16,12 +16,12 @@
                 <input type="text"
                        class="block w-full rounded-md bg-input-bg border border-input-border text-foreground placeholder-input-placeholder focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-all duration-200 sm:text-sm px-3 py-2 pr-16"
                        id="messageContains"
-                       placeholder="Search text..."
+                       placeholder="@AppState.Loc("WEBFRONT_SEARCH_MESSAGE_PLACEHOLDER")"
                        @bind="Model.MessageContains"/>
                 <button type="button"
                         @onclick="() => Model.IsExactMatch = !Model.IsExactMatch"
                         class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded text-xs font-medium transition-colors @(Model.IsExactMatch ? "bg-primary text-white" : "bg-surface-hover text-muted hover:text-foreground")">
-                    Exact
+                    @AppState.Loc("WEBFRONT_SEARCH_EXACT")
                 </button>
             </div>
         </div>
@@ -36,7 +36,7 @@
                     class="block w-full rounded-md bg-input-bg border border-input-border text-foreground focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-all duration-200 text-sm px-2 py-2"
                     id="serverId"
                     @bind="Model.ServerId">
-                    <option value="">Any</option>
+                    <option value="">@AppState.Loc("WEBFRONT_FILTER_ANY")</option>
                     @foreach (var server in Manager.GetServers())
                     {
                         <option value="@server.Id">@server.ServerName.StripColors()</option>
@@ -50,7 +50,7 @@
                 <input type="text"
                        class="block w-full rounded-md bg-input-bg border border-input-border text-foreground placeholder-input-placeholder focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-all duration-200 text-sm px-3 py-2"
                        id="clientId"
-                       placeholder="Any"
+                       placeholder="@AppState.Loc("WEBFRONT_FILTER_ANY")"
                        @bind="Model.ClientId"/>
             </div>
         </div>
@@ -79,7 +79,7 @@
 
         <!-- Options & Submit -->
         <div class="flex items-center justify-between pt-1">
-            <ToggleSwitch Id="oldestFirst" Label="Oldest first" Value="OldestFirst" ValueChanged="@(v => OldestFirst = v)" />
+            <ToggleSwitch Id="oldestFirst" Label="@AppState.Loc("WEBFRONT_SEARCH_OLDEST_FIRST")" Value="OldestFirst" ValueChanged="@(v => OldestFirst = v)" />
             <button type="submit"
                     class="flex items-center gap-2 py-2 px-4 rounded-md text-sm font-medium text-white bg-primary hover:bg-action-primary-hover focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all duration-200">
                 <i class="ph ph-magnifying-glass"></i>

@@ -1,0 +1,248 @@
+{
+  "about": [
+    "Which scripts each game's server needs and where they go, for tools that install them, such as Plutainer.",
+    "Places are from Plutonium's folder if they begin with storage/, and from the game's otherwise. {mod} is the mod that the server uses, or the one under mod.",
+    "files: place to source, from this folder. plulocity: more of them, only for servers behind a Plulocity proxy.",
+    "look: where the game may load a script from, and so where an older copy can be. yields: another file in this place is the owner's, and has to stay.",
+    "unmodded: used in place of files and look for a server that has no mod. set: what such a server has to be started with, and what the game has itself, which must be set again if the scripts go, as the game saves it.",
+    "former: names that these scripts had earlier, or that are only for some servers."
+  ],
+  "former": [
+    "_integration.gsc",
+    "_integration_t6_file_bus.gsc",
+    "_zm_stats-t4.gsc",
+    "_zm_stats_t5_helper.gsc",
+    "_zm_stats_t6_helper.gsc",
+    "_zm_stats_helper_t7.gsc"
+  ],
+  "games": {
+    "t4mp": {
+      "look": [
+        "storage/t4"
+      ],
+      "files": {
+        "storage/t4/raw/scripts/_integration_base.gsc": "GameInterface/Shared/_integration_base.gsc",
+        "storage/t4/raw/scripts/_integration_shared.gsc": "GameInterface/Shared/_integration_shared.gsc",
+        "storage/t4/raw/scripts/_integration_commands.gsc": "GameInterface/Shared/_integration_commands.gsc",
+        "storage/t4/raw/scripts/_integration_utility.gsh": "GameInterface/Shared/_integration_utility.gsh",
+        "storage/t4/raw/scripts/mp/_integration_t4.gsc": "GameInterface/T4/_integration_t4.gsc"
+      },
+      "plulocity": {
+        "storage/t4/raw/scripts/_integration_message_bus.gsc": "GameInterface/Shared/_integration_message_bus.gsc"
+      }
+    },
+    "t4sp": {
+      "look": [
+        "storage/t4"
+      ],
+      "files": {
+        "storage/t4/raw/scripts/_integration_base.gsc": "GameInterface/Shared/_integration_base.gsc",
+        "storage/t4/raw/scripts/_integration_shared.gsc": "GameInterface/Shared/_integration_shared.gsc",
+        "storage/t4/raw/scripts/_integration_commands.gsc": "GameInterface/Shared/_integration_commands.gsc",
+        "storage/t4/raw/scripts/_integration_commands_zm.gsc": "GameInterface/Shared/_integration_commands_zm.gsc",
+        "storage/t4/raw/scripts/_integration_utility.gsh": "GameInterface/Shared/_integration_utility.gsh",
+        "storage/t4/raw/scripts/sp/_integration_t4zm.gsc": "GameInterface/T4/_integration_t4zm.gsc",
+        "storage/t4/raw/scripts/sp/_zm_stats_t4.gsc": "ZombieStats/_zm_stats_t4.gsc"
+      },
+      "plulocity": {
+        "storage/t4/raw/scripts/_integration_message_bus.gsc": "GameInterface/Shared/_integration_message_bus.gsc"
+      }
+    },
+    "t5mp": {
+      "look": [
+        "storage/t5"
+      ],
+      "files": {
+        "storage/t5/scripts/_integration_base.gsc": "GameInterface/Shared/_integration_base.gsc",
+        "storage/t5/scripts/_integration_shared.gsc": "GameInterface/Shared/_integration_shared.gsc",
+        "storage/t5/scripts/_integration_commands.gsc": "GameInterface/Shared/_integration_commands.gsc",
+        "storage/t5/scripts/mp/_integration_t5.gsc": "GameInterface/T5/_integration_t5.gsc",
+        "storage/t5/scripts/_integration_utility.gsh": "GameInterface/Shared/_integration_utility.gsh"
+      },
+      "plulocity": {
+        "storage/t5/scripts/_integration_message_bus.gsc": "GameInterface/Shared/_integration_message_bus.gsc"
+      }
+    },
+    "t5sp": {
+      "look": [
+        "storage/t5"
+      ],
+      "files": {
+        "storage/t5/scripts/_integration_base.gsc": "GameInterface/Shared/_integration_base.gsc",
+        "storage/t5/scripts/_integration_shared.gsc": "GameInterface/Shared/_integration_shared.gsc",
+        "storage/t5/scripts/_integration_commands.gsc": "GameInterface/Shared/_integration_commands.gsc",
+        "storage/t5/scripts/_integration_commands_zm.gsc": "GameInterface/Shared/_integration_commands_zm.gsc",
+        "storage/t5/scripts/sp/zom/_integration_t5zm.gsc": "GameInterface/T5/_integration_t5zm.gsc",
+        "storage/t5/scripts/sp/zom/_zm_stats_t5.gsc": "ZombieStats/_zm_stats_t5.gsc",
+        "storage/t5/scripts/_integration_utility.gsh": "GameInterface/Shared/_integration_utility.gsh"
+      },
+      "plulocity": {
+        "storage/t5/scripts/_integration_message_bus.gsc": "GameInterface/Shared/_integration_message_bus.gsc"
+      }
+    },
+    "t6mp": {
+      "look": [
+        "storage/t6"
+      ],
+      "files": {
+        "storage/t6/scripts/_integration_base.gsc": "GameInterface/Shared/_integration_base.gsc",
+        "storage/t6/scripts/_integration_shared.gsc": "GameInterface/Shared/_integration_shared.gsc",
+        "storage/t6/scripts/_integration_commands.gsc": "GameInterface/Shared/_integration_commands.gsc",
+        "storage/t6/scripts/_integration_commands_zm.gsc": "GameInterface/Shared/_integration_commands_zm.gsc",
+        "storage/t6/scripts/_integration_t6.gsc": "GameInterface/T6/_integration_t6.gsc",
+        "storage/t6/scripts/mp/_integration_t6mp_helper.gsc": "GameInterface/T6/_integration_t6mp_helper.gsc",
+        "storage/t6/scripts/_integration_utility.gsh": "GameInterface/Shared/_integration_utility.gsh"
+      },
+      "plulocity": {
+        "storage/t6/scripts/_integration_message_bus.gsc": "GameInterface/Shared/_integration_message_bus.gsc"
+      }
+    },
+    "t6zm": {
+      "look": [
+        "storage/t6"
+      ],
+      "files": {
+        "storage/t6/scripts/_integration_base.gsc": "GameInterface/Shared/_integration_base.gsc",
+        "storage/t6/scripts/_integration_shared.gsc": "GameInterface/Shared/_integration_shared.gsc",
+        "storage/t6/scripts/_integration_commands.gsc": "GameInterface/Shared/_integration_commands.gsc",
+        "storage/t6/scripts/_integration_commands_zm.gsc": "GameInterface/Shared/_integration_commands_zm.gsc",
+        "storage/t6/scripts/_integration_t6.gsc": "GameInterface/T6/_integration_t6.gsc",
+        "storage/t6/scripts/zm/_integration_t6zm_helper.gsc": "GameInterface/T6/_integration_t6zm_helper.gsc",
+        "storage/t6/scripts/zm/_zm_stats_t6.gsc": "ZombieStats/_zm_stats_t6.gsc",
+        "storage/t6/scripts/_integration_utility.gsh": "GameInterface/Shared/_integration_utility.gsh"
+      },
+      "plulocity": {
+        "storage/t6/scripts/_integration_message_bus.gsc": "GameInterface/Shared/_integration_message_bus.gsc"
+      }
+    },
+    "iw5mp": {
+      "look": [
+        "storage/iw5"
+      ],
+      "files": {
+        "storage/iw5/scripts/_integration_base.gsc": "GameInterface/Shared/_integration_base.gsc",
+        "storage/iw5/scripts/_integration_shared.gsc": "GameInterface/Shared/_integration_shared.gsc",
+        "storage/iw5/scripts/_integration_commands.gsc": "GameInterface/Shared/_integration_commands.gsc",
+        "storage/iw5/scripts/_integration_utility.gsh": "GameInterface/Shared/_integration_utility.gsh",
+        "storage/iw5/scripts/_integration_iw5.gsc": "GameInterface/IW5/_integration_iw5.gsc"
+      },
+      "plulocity": {
+        "storage/iw5/scripts/_integration_message_bus.gsc": "GameInterface/Shared/_integration_message_bus.gsc"
+      }
+    },
+    "iw4x": {
+      "look": [
+        "userraw",
+        "mods"
+      ],
+      "files": {
+        "userraw/scripts/_integration_base.gsc": "GameInterface/Shared/_integration_base.gsc",
+        "userraw/scripts/_integration_shared.gsc": "GameInterface/Shared/_integration_shared.gsc",
+        "userraw/scripts/_integration_commands.gsc": "GameInterface/Shared/_integration_commands.gsc",
+        "userraw/scripts/_integration_iw4x.gsc": "GameInterface/IW4/_integration_iw4x.gsc"
+      },
+      "plulocity": {
+        "userraw/scripts/_integration_message_bus.gsc": "GameInterface/Shared/_integration_message_bus.gsc"
+      }
+    },
+    "boiii": {
+      "look": [
+        "boiii",
+        "custom_scripts"
+      ],
+      "files": {
+        "boiii/custom_scripts/mp/_integration_t7.gsc": "GameInterface/T7/_integration_t7.compiled.gsc",
+        "boiii/custom_scripts/mp/_integration_t7mp.gsc": "GameInterface/T7/_integration_t7mp.compiled.gsc",
+        "boiii/custom_scripts/zm/_integration_t7.gsc": "GameInterface/T7/_integration_t7.compiled.gsc",
+        "boiii/custom_scripts/zm/_integration_t7zm.gsc": "GameInterface/T7/_integration_t7zm.compiled.gsc",
+        "boiii/custom_scripts/zm/_zm_stats_t7.gsc": "ZombieStats/_zm_stats_t7.compiled.gsc"
+      },
+      "plulocity": {
+        "boiii/custom_scripts/mp/_integration_t7_message_bus.gsc": "GameInterface/T7/_integration_t7_message_bus.compiled.gsc",
+        "boiii/custom_scripts/zm/_integration_t7_message_bus.gsc": "GameInterface/T7/_integration_t7_message_bus.compiled.gsc"
+      }
+    },
+    "cod4x": {
+      "look": [
+        "main/scripts",
+        "mods"
+      ],
+      "files": {
+        "main/scripts/_integration_base.gsx": "GameInterface/Shared/_integration_base.gsc",
+        "main/scripts/_integration_shared.gsx": "GameInterface/Shared/_integration_shared.gsc",
+        "main/scripts/_integration_commands.gsx": "GameInterface/Shared/_integration_commands.gsc",
+        "main/scripts/_integration_iw3.gsx": "GameInterface/IW3/_integration_iw3.gsc",
+        "main/maps/mp/gametypes/_callbacksetup.gsx": "GameInterface/IW3/_callbacksetup.gsc"
+      },
+      "yields": [
+        "main/maps/mp/gametypes/_callbacksetup.gsx"
+      ]
+    },
+    "cod1": {
+      "mod": "mods/iw4madmin",
+      "look": [
+        "mods"
+      ],
+      "files": {
+        "{mod}/scripts/_integration_iw1.gsc": "GameInterface/IW1/_integration_iw1.gsc",
+        "{mod}/maps/mp/gametypes/_callbacksetup.gsc": "GameInterface/IW1/_callbacksetup.gsc"
+      },
+      "yields": [
+        "{mod}/maps/mp/gametypes/_callbacksetup.gsc"
+      ]
+    },
+    "coduo": {
+      "mod": "mods/iw4madmin",
+      "look": [
+        "mods"
+      ],
+      "files": {
+        "{mod}/scripts/_integration_iw1.gsc": "GameInterface/IW1/_integration_iw1.gsc",
+        "{mod}/maps/mp/gametypes/_callbacksetup.gsc": "GameInterface/IW1/_callbacksetup.gsc"
+      },
+      "yields": [
+        "{mod}/maps/mp/gametypes/_callbacksetup.gsc"
+      ]
+    },
+    "cod2": {
+      "look": [
+        "mods"
+      ],
+      "files": {
+        "{mod}/scripts/_integration_iw2.gsc": "GameInterface/IW2/_integration_iw2.gsc",
+        "{mod}/maps/mp/gametypes/_callbacksetup.gsc": "GameInterface/IW2/_callbacksetup.gsc"
+      },
+      "yields": [
+        "{mod}/maps/mp/gametypes/_callbacksetup.gsc"
+      ],
+      "unmodded": {
+        "look": [
+          "main/scripts"
+        ],
+        "files": {
+          "main/scripts/_integration_iw2.gsc": "GameInterface/IW2/_integration_iw2.gsc",
+          "main/maps/mp/gametypes/_iw4madmin_callbacks.gsc": "GameInterface/IW2/_callbacksetup.gsc"
+        },
+        "set": {
+          "fs_callbacks": [
+            "maps/mp/gametypes/_iw4madmin_callbacks",
+            "maps/mp/gametypes/_callbacksetup"
+          ]
+        }
+      }
+    },
+    "cod2x": {
+      "mod": "mods/iw4madmin",
+      "look": [
+        "mods"
+      ],
+      "files": {
+        "{mod}/scripts/_integration_iw2.gsc": "GameInterface/IW2/_integration_iw2.gsc",
+        "{mod}/maps/mp/gametypes/_callbacksetup.gsc": "GameInterface/IW2/_callbacksetup.gsc"
+      },
+      "yields": [
+        "{mod}/maps/mp/gametypes/_callbacksetup.gsc"
+      ]
+    }
+  }
+}

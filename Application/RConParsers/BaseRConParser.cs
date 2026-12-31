@@ -4,6 +4,7 @@ using SharedLibraryCore.Exceptions;
 using SharedLibraryCore.Interfaces;
 using SharedLibraryCore.RCon;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -45,7 +46,8 @@ namespace IW4MAdmin.Application.RConParsers
                 ServerNotRunningResponse = "Server is not running."
             };
 
-            Configuration.Status.Pattern = @"^ *([0-9]+) +-?([0-9]+) +((?:[A-Z]+|[0-9]+)) +((?:[a-z]|[0-9]){8,32}|(?:[a-z]|[0-9]){8,32}|bot[0-9]+|(?:[0-9]+)) *(.{0,32}) +([0-9]+) +(\d+\.\d+\.\d+.\d+\:-*\d{1,5}|0+.0+:-*\d{1,5}|loopback|unknown) +(-*[0-9]+) +([0-9]+) *$";
+            // the longest addresses fill their column, so a five digit or negative qport can follow without a space
+            Configuration.Status.Pattern = @"^ *([0-9]+) +-?([0-9]+) +((?:[A-Z]+|[0-9]+)) +((?:[a-z]|[0-9]){8,32}|(?:[a-z]|[0-9]){8,32}|bot[0-9]+|(?:[0-9]+)) *(.{0,32}) +([0-9]+) +(\d+\.\d+\.\d+.\d+\:-*\d{1,5}|0+.0+:-*\d{1,5}|loopback|unknown)(?: +|(?=-)|(?<=:-\d{5})(?=\d))(-*[0-9]+) +([0-9]+) *$";
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConClientNumber, 1);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConScore, 2);
             Configuration.Status.AddMapping(ParserRegex.GroupType.RConPing, 3);
@@ -184,6 +186,92 @@ namespace IW4MAdmin.Application.RConParsers
             };
         }
 
+        public virtual async Task<IReadOnlyDictionary<string, string>> GetClientUserInfoAsync(IRConConnection connection,
+            int clientNumber, string clientName = null, CancellationToken token = default)
+        {
+            if (string.IsNullOrWhiteSpace(Configuration.DumpuserCommandFormat))
+            {
+                return null;
+            }
+
+            if (Configuration.DumpuserCommandFormat.Contains("{1}") && string.IsNullOrWhiteSpace(clientName))
+            {
+                return null;
+            }
+
+            // could run another command
+            if (Configuration.DumpuserCommandFormat.Contains("{1}") && clientName.IndexOfAny([';', '"', '\n', '\r']) >= 0)
+            {
+                return null;
+            }
+
+            string[] response;
+            try
+            {
+                response = await ExecuteCommandAsync(connection,
+                    string.Format(Configuration.DumpuserCommandFormat, clientNumber, clientName), token);
+            }
+            catch
+            {
+                return null;
+            }
+
+            // "userinfo", a line of dashes, then a key and its value on each line
+            var pairs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var responseLine in response.SelectMany(line => line.Split('\n')))
+            {
+                var line = responseLine.TrimEnd('\0').Trim();
+                if (line.Length == 0 || line.StartsWith("--") ||
+                    line.StartsWith("userinfo", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (line.Contains("unknown command", StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+
+                var separatorIndex = line.IndexOfAny(new[] { ' ', '\t' });
+                if (separatorIndex <= 0)
+                {
+                    continue;
+                }
+
+                var key = line[..separatorIndex].Trim();
+                var value = line[separatorIndex..].Trim();
+                if (key.Length > 0)
+                {
+                    pairs[key] = value;
+                }
+            }
+
+            return pairs.Count > 0 ? pairs : null;
+        }
+
+        // who they are, and what others could use to pass for them
+        private static readonly string[] NotSettings = ["name", "ip", "qport"];
+        private static readonly string[] NotSettingsWith =
+            ["pass", "challenge", "ticket", "token", "auth", "secret", "session", "key", "guid", "xuid", "steam", "playerid", "addr"];
+
+        public virtual async Task<IReadOnlyDictionary<string, string>> GetClientSettingsAsync(IRConConnection connection,
+            int clientNumber, string clientName, CancellationToken token = default)
+        {
+            var userInfo = await GetClientUserInfoAsync(connection, clientNumber, clientName, token);
+
+            // some games look for a part of the name, and can find someone else
+            if (userInfo is null || (userInfo.TryGetValue("name", out var name) &&
+                                     !string.Equals(name.StripColors().Trim(), clientName?.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                return null;
+            }
+
+            var settings = userInfo.Where(pair => pair.Value.Length > 0 && !NotSettings.Contains(pair.Key, StringComparer.OrdinalIgnoreCase) &&
+                                                  !NotSettingsWith.Any(part => pair.Key.Contains(part, StringComparison.OrdinalIgnoreCase)))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+            return settings.Count > 0 ? settings : null;
+        }
+
         private T GetValueFromStatus<T>(IEnumerable<string> response, ParserRegex.GroupType groupType, ParserRegex parserRegex)
         {
             if (string.IsNullOrEmpty(parserRegex.Pattern))
@@ -218,13 +306,13 @@ namespace IW4MAdmin.Application.RConParsers
             return (T)Convert.ChangeType(value, typeof(T));
         }
 
-        public async Task<bool> SetDvarAsync(IRConConnection connection, string dvarName, object dvarValue, CancellationToken token = default)
+        public async Task<bool> SetDvarAsync(IRConConnection connection, string dvarName, object dvarValue, CancellationToken token = default, Action<DateTime> onPacketSent = null)
         {
             var dvarString = (dvarValue is string str)
                 ? $"{dvarName} \"{str}\""
                 : $"{dvarName} {dvarValue}";
 
-            return (await connection.SendQueryAsync(StaticHelpers.QueryType.SET_DVAR, dvarString, token)).Length > 0;
+            return (await connection.SendQueryAsync(StaticHelpers.QueryType.SET_DVAR, dvarString, token, onPacketSent)).Length > 0;
         }
 
         public void BeginSetDvar(IRConConnection connection, string dvarName, object dvarValue, AsyncCallback callback,
@@ -257,6 +345,7 @@ namespace IW4MAdmin.Application.RConParsers
             List<EFClient> StatusPlayers = new List<EFClient>();
 
             bool parsedHeader = false;
+            string[] columns = [];
             foreach (string statusLine in Status)
             {
                 string responseLine = statusLine.Trim();
@@ -264,6 +353,7 @@ namespace IW4MAdmin.Application.RConParsers
                 if (Configuration.StatusHeader.PatternMatcher.Match(responseLine).Success)
                 {
                     parsedHeader = true;
+                    columns = responseLine.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
                     continue;
                 }
 
@@ -294,24 +384,26 @@ namespace IW4MAdmin.Application.RConParsers
                     }
 
                     long networkId;
-                    var name = match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConName]].TrimNewLine();
+                    var name = match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConName]].TrimNewLine().TrimColorReset();
                     string networkIdString;
                     
                     var ip = match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConIpAddress]].Split(':')[0].ConvertToIP();
-
-                    if (match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConIpAddress]]
-                        .Contains(_botIpIndicator))
-                    {
-                        ip = System.Net.IPAddress.Broadcast.ToString().ConvertToIP();
-                    }
 
                     try
                     {
                         networkIdString = match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConNetworkId]];
 
-                        networkId = networkIdString.IsBotGuid() || (ip == null && ping is 999 or 0) ?
-                            name.GenerateGuidFromString() :
-                            networkIdString.ConvertGuidToLong(Configuration.GuidNumberStyle);
+                        // only the id says who is a bot: a player can be listed without an address or with a ping of 0 or 999 too
+                        var isBot = networkIdString.IsBotGuid();
+                        networkId = isBot
+                            ? name.GenerateGuidFromString()
+                            : networkIdString.ConvertGuidToLong(Configuration.GuidNumberStyle);
+
+                        if (isBot && match.Values[Configuration.Status.GroupMapping[ParserRegex.GroupType.RConIpAddress]]
+                                .Contains(_botIpIndicator))
+                        {
+                            ip = System.Net.IPAddress.Broadcast.ToString().ConvertToIP();
+                        }
                     }
 
                     catch (FormatException)
@@ -335,6 +427,11 @@ namespace IW4MAdmin.Application.RConParsers
 
                     client.SetAdditionalProperty("BotGuid", networkIdString);
 
+                    foreach (var (column, value) in GetUnmappedColumns(columns, match.Values))
+                    {
+                        client.SetAdditionalProperty(column, int.TryParse(value, out var number) ? number : value);
+                    }
+
                     if (Configuration.Status.GroupMapping.ContainsKey(ParserRegex.GroupType.AdditionalGroup))
                     {
                         var additionalGroupIndex =
@@ -348,6 +445,11 @@ namespace IW4MAdmin.Application.RConParsers
 
                     StatusPlayers.Add(client);
                 }
+
+                else if (parsedHeader && responseLine.Length > 0 && char.IsAsciiDigit(responseLine[0]))
+                {
+                    LogUnreadablePlayer(responseLine);
+                }
             }
 
             // this can happen if status is requested while map is rotating and we get a log dump back
@@ -357,6 +459,47 @@ namespace IW4MAdmin.Application.RConParsers
             }
 
             return StatusPlayers;
+        }
+
+        /// <summary>
+        /// The columns IW4MAdmin doesn't use itself, by the names in the header of the status response.
+        /// None if the pattern doesn't have a group for each column, as it isn't known then which is which
+        /// </summary>
+        private IEnumerable<(string Column, string Value)> GetUnmappedColumns(string[] columns, string[] values)
+        {
+            // the first value is the whole line
+            if (columns.Length != values.Length - 1)
+            {
+                yield break;
+            }
+
+            for (var index = 1; index < values.Length; index++)
+            {
+                if (values[index].Length > 0 && !Configuration.Status.GroupMapping.ContainsValue(index))
+                {
+                    yield return (columns[index - 1], values[index]);
+                }
+            }
+        }
+
+        // a player who can't be read is missing from the client list, so say so, but only once for each
+        private readonly ConcurrentDictionary<string, byte> _unreadablePlayers = new();
+
+        private void LogUnreadablePlayer(string statusLine)
+        {
+            var columns = statusLine.Split(' ', 5, StringSplitOptions.RemoveEmptyEntries);
+
+            // Only keeps the warning below from being logged. A line without a name was not matched either way, and is
+            // normal for someone who has just left. ZMBI is in the ping column
+            if (columns.Take(4).Contains("ZMBI"))
+            {
+                return;
+            }
+
+            if (_unreadablePlayers.Count < 100 && _unreadablePlayers.TryAdd(columns.ElementAtOrDefault(3) ?? statusLine, 0))
+            {
+                _logger.LogWarning("Could not read a player from the status reply: {StatusLine}", statusLine);
+            }
         }
 
         public string GetOverrideDvarName(string dvarName)

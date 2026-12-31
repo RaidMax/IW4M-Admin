@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Data.Models.Client;
 using SharedLibraryCore;
+using SharedLibraryCore.Commands;
 using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Interfaces;
 
@@ -19,6 +20,7 @@ namespace IW4MAdmin.Application.Commands
             Name = "admins";
             Description = _translationLookup["COMMANDS_ADMINS_DESC"];
             Alias = "a";
+            Category = CommandCategories.Info;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
         }

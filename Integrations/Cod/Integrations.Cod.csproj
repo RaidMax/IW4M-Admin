@@ -17,7 +17,7 @@
     </ItemGroup>
 
     <ItemGroup>
-      <PackageReference Include="protobuf-net" Version="3.4.40" />
+      <PackageReference Include="protobuf-net" Version="3.4.52" />
     </ItemGroup>
 
 </Project>

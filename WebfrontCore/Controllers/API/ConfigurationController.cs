@@ -42,14 +42,14 @@ namespace WebfrontCore.Controllers.API
         /// of the files returned by <c>GET /api/configuration/files</c>. A server restart may be
         /// required for some settings to take effect.
         /// </remarks>
-        /// <param name="fileName">Name of the configuration file to overwrite.</param>
+        /// <param name="fileName">Name of the configuration file to overwrite, as listed (a plugin's is <c>folder/file.json</c>).</param>
         /// <param name="content">Replacement file contents.</param>
         /// <response code="204">File saved.</response>
         /// <response code="400">File contents invalid (e.g. malformed JSON).</response>
         /// <response code="403">Caller is not the Owner.</response>
         /// <response code="404">Target file does not exist in the editable-files list.</response>
         /// <response code="500">Unexpected server error while writing.</response>
-        [HttpPost("files/{fileName}")]
+        [HttpPost("files/{**fileName}")]
         [ProducesResponseType(StatusCodes.Status204NoContent)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]

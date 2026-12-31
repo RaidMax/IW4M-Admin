@@ -1,4 +1,4 @@
-﻿using SharedLibraryCore;
+using SharedLibraryCore;
 using System.Linq;
 using System.Threading.Tasks;
 using Data.Abstractions;
@@ -23,6 +23,7 @@ namespace IW4MAdmin.Plugins.Stats.Commands
             Name = "stats";
             Description = translationLookup["PLUGINS_STATS_COMMANDS_VIEW_DESC"];
             Alias = "xlrstats";
+            Category = CommandCategories.Ranks;
             Permission = EFClient.Permission.User;
             RequiresTarget = false;
             Arguments = new []
@@ -33,7 +34,7 @@ namespace IW4MAdmin.Plugins.Stats.Commands
                     Required = false
                 }
             };
-            
+
             _contextFactory = contextFactory;
             _statManager = statManager;
         }

@@ -24,6 +24,7 @@ public class Plugin : IPluginV2
     private readonly ZombieEventParser _zombieEventParser;
     private readonly IDatabaseContextFactory _contextFactory;
     private readonly IZombieStatsEnhancer? _enhancer;
+    private readonly ICustomStatsRegistration _customStats;
     private readonly HashSet<long> _knownZombieServerIds = [];
 
     // Servers currently being processed via the session cache despite the live
@@ -41,11 +42,13 @@ public class Plugin : IPluginV2
     public string Version => Utilities.GetVersionAsString();
 
     public Plugin(ILogger<Plugin> logger, ZombieEventParser zombieEventParser,
-        IDatabaseContextFactory contextFactory, IServiceProvider serviceProvider)
+        IDatabaseContextFactory contextFactory, IServiceProvider serviceProvider,
+        ICustomStatsRegistration customStats)
     {
         _logger = logger;
         _zombieEventParser = zombieEventParser;
         _contextFactory = contextFactory;
+        _customStats = customStats;
         _enhancer = serviceProvider.GetService(typeof(IZombieStatsEnhancer)) as IZombieStatsEnhancer;
 
         IManagementEventSubscriptions.Load += OnLoad;
@@ -438,17 +441,17 @@ public class Plugin : IPluginV2
         if (_enhancer is not null)
         {
             await _enhancer.Initialize();
-            manager.CustomStatsMetrics.Add(_enhancer.GetTopStatsMetrics);
+            _customStats.Metrics.Add(_enhancer.GetTopStatsMetrics);
             // Per-player Advanced Stats metric injection retired — the dedicated career
             // page owns those numbers now; the stats page shows the premium plugin's slim
             // summary card (client-advanced-stats slot) instead.
-            manager.CustomTopStatsTransformers.Add(_enhancer.TransformTopStats);
+            _customStats.TopStatsTransformers.Add(_enhancer.TransformTopStats);
             // The /stats/zombies nav page is registered by the ZombieStatsPremium plugin, which now
             // owns the zombie web pages (shipped as a web bundle).
         }
         else
         {
-            manager.CustomStatsMetrics.Add(GetPremiumUpsellMetrics);
+            _customStats.Metrics.Add(GetPremiumUpsellMetrics);
         }
     }
 

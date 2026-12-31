@@ -29,7 +29,8 @@ internal static class ZombieLifecycleChecks
         var plugin = new IW4MAdmin.Plugins.ZombieStats.Plugin(
             NullLogger<IW4MAdmin.Plugins.ZombieStats.Plugin>.Instance,
             new IW4MAdmin.Plugins.ZombieStats.Events.ZombieEventParser(
-                NullLogger<IW4MAdmin.Plugins.ZombieStats.Events.ZombieEventParser>.Instance), null!, services);
+                NullLogger<IW4MAdmin.Plugins.ZombieStats.Events.ZombieEventParser>.Instance), null!, services,
+            new IW4MAdmin.Application.Misc.CustomStatsRegistration());
         await (Task)plugin.GetType().GetMethod("OnClientDisposed", BindingFlags.NonPublic | BindingFlags.Instance)!
             .Invoke(plugin, [new ClientStateDisposeEvent { Source = original, Client = client }, CancellationToken.None])!;
         Check.Equal(301L, ((CapturingEnhancer)(object)enhancer).DisposedServer,

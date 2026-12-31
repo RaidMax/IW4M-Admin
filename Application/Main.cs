@@ -842,6 +842,7 @@ namespace IW4MAdmin.Application
                 .AddTransient<IScriptPluginTimerHelper, ScriptPluginTimerHelper>()
 #pragma warning restore CS0618
                 .AddSingleton<IInteractionRegistration, InteractionRegistration>()
+                .AddSingleton<ICustomStatsRegistration, CustomStatsRegistration>()
                 .AddSingleton<IRemoteCommandService, RemoteCommandService>()
                 .AddSingleton(new ConfigurationWatcher())
                 .AddSingleton(typeof(IConfigurationHandlerV2<>), typeof(BaseConfigurationHandlerV2<>))

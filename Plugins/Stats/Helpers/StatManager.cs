@@ -35,7 +35,8 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
         IDatabaseContextFactory contextFactory,
         StatsConfiguration statsConfig,
         IServerDistributionCalculator serverDistributionCalculator,
-        ILookupCache<EFServer> serverCache)
+        ILookupCache<EFServer> serverCache,
+        ICustomStatsRegistration customStats)
     {
         private const int MAX_CACHED_HITS = 100;
         private readonly ConcurrentDictionary<long, ServerStats> _servers = new();
@@ -395,9 +396,9 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
             // premium override of Kills/Deaths/KDR (e.g. zombies bucket sourcing
             // from EFZombieClientStatAggregates instead of bridged EFClientStatistics)
             // flows into the displayed metric values without us having to re-sync.
-            // Single source of truth: the typed DTO fields. CustomStatsMetrics still
+            // Single source of truth: the typed DTO fields. Custom metrics still
             // runs after the metric loop and can append additional rows.
-            foreach (var transformer in Plugin.ServerManager.CustomTopStatsTransformers)
+            foreach (var transformer in customStats.TopStatsTransformers)
             {
                 await transformer(finished.Cast<ITopStatsMutable>().ToList(), serverId, bucketConfig.Code);
             }
@@ -438,7 +439,7 @@ namespace IW4MAdmin.Plugins.Stats.Helpers
                 });
             }
 
-            foreach (var customMetricFunc in Plugin.ServerManager.CustomStatsMetrics)
+            foreach (var customMetricFunc in customStats.Metrics)
             {
                 await customMetricFunc(finished.ToDictionary(kvp => kvp.ClientId, kvp => kvp.Metrics), serverId,
                     bucketConfig.Code, true);

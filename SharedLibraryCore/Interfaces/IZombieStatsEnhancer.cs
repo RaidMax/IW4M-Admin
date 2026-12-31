@@ -84,7 +84,7 @@ public interface IZombieStatsEnhancer
     /// <summary>
     /// Replaces typed Kills/Deaths/KDR fields on top-stats DTOs with zombie-domain
     /// values from the zombie aggregate store. Invoked via
-    /// <see cref="IManager.CustomTopStatsTransformers"/> on the zombies bucket
+    /// <see cref="ICustomStatsRegistration.TopStatsTransformers"/> on the zombies bucket
     /// only — base values (bridged MP-style stats) stay in place for other buckets.
     /// </summary>
     Task TransformTopStats(IList<ITopStatsMutable> stats, long? serverId,

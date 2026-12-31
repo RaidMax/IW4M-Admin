@@ -100,6 +100,11 @@ namespace IW4MAdmin.Application
                 AppContext.SetSwitch("NoConfirmPrompt", true);
             }
 
+            if (Utilities.IsEnvironmentFlagSet("IW4MADMIN_ALLOW_OFFLINE_SERVERS"))
+            {
+                AppContext.SetSwitch("AllowOfflineServers", true);
+            }
+
             Environment.SetEnvironmentVariable("MaxConcurrentRequests",
                 (maxConcurrentRequests * Environment.ProcessorCount).ToString());
             Environment.SetEnvironmentVariable("RequestQueueLimit", requestQueueLimit.ToString());

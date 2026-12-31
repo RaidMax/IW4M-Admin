@@ -755,11 +755,10 @@ namespace IW4MAdmin.Application
         }
 
         /// <summary>
-        /// Opt-in through the <c>IW4MADMIN_ALLOW_OFFLINE_SERVERS</c> environment variable: start without the
-        /// servers that don't answer, and pick each one up when it does.
+        /// Start without the servers that don't answer, and pick each one up when it does
         /// </summary>
-        private static bool AllowOfflineServers { get; } =
-            Utilities.IsEnvironmentFlagSet("IW4MADMIN_ALLOW_OFFLINE_SERVERS");
+        private static bool AllowOfflineServers =>
+            AppContext.TryGetSwitch("AllowOfflineServers", out var isAllowed) && isAllowed;
 
         private static readonly TimeSpan OfflineServerRetryDelay = TimeSpan.FromSeconds(30);
 

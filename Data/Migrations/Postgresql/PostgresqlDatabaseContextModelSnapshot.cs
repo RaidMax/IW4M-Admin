@@ -1658,14 +1658,6 @@ namespace Data.Migrations.Postgresql
                     b.Property<double>("AverageSoloFactor")
                         .HasColumnType("double precision");
 
-                    b.Property<int>("DedupeClientId")
-                        .HasColumnType("integer");
-
-                    b.Property<long>("DedupeServerId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint")
-                        .HasDefaultValue(-1L);
-
                     b.Property<double>("HeadshotPercentage")
                         .HasColumnType("double precision");
 
@@ -1697,10 +1689,6 @@ namespace Data.Migrations.Postgresql
                         .HasColumnType("integer");
 
                     b.HasIndex("ServerId");
-
-                    b.HasIndex("DedupeClientId", "DedupeServerId")
-                        .IsUnique()
-                        .HasDatabaseName("IX_EFZombieClientStatAggregates_DedupeKey");
 
                     b.ToTable("EFZombieClientStatAggregates", (string)null);
                 });

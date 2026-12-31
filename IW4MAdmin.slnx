@@ -52,6 +52,7 @@
     <File Path="Plugins/ScriptPlugins/ParserCoD4x.cs" />
     <File Path="Plugins/ScriptPlugins/ParserCSGO.cs" />
     <File Path="Plugins/ScriptPlugins/ParserCSGOSM.cs" />
+    <File Path="Plugins/ScriptPlugins/ParserEzzBOIII.cs" />
     <File Path="Plugins/ScriptPlugins/ParserH1MOD.cs" />
     <File Path="Plugins/ScriptPlugins/ParserH2MMOD.cs" />
     <File Path="Plugins/ScriptPlugins/ParserIW4x.cs" />

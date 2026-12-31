@@ -23,6 +23,7 @@ namespace IW4MAdmin.Application.EventParsers
         public ParserRegex Action { get; set; }
         public ParserRegex Time { get; set; }
         public ParserRegex MapChange { get; set; }
+        public ISet<string> RoundBasedGameTypes { get; } = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
         public ParserRegex MapEnd { get; set; }
         public NumberStyles GuidNumberStyle { get; set; } = NumberStyles.HexNumber;
 

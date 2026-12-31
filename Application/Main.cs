@@ -657,6 +657,7 @@ namespace IW4MAdmin.Application
                 .AddSingleton(typeof(ILookupCache<>), typeof(LookupCache<>))
                 .AddSingleton(typeof(IDataValueCache<,>), typeof(DataValueCache<,>))
                 .AddSingleton<IServerDataViewer, ServerDataViewer>()
+                .AddSingleton(TimeProvider.System)
                 .AddSingleton<IServerDataCollector, ServerDataCollector>()
                 .AddTransient<IServerStateChecker, ServerStateChecker>()
                 .AddSingleton<IGeoLocationService>(serviceProvider =>

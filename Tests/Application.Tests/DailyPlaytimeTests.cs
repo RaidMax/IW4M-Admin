@@ -21,11 +21,13 @@ namespace Application.Tests;
 public sealed class DailyPlaytimeTests : IAsyncLifetime
 {
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
-    private readonly DateTime _today = DateTime.UtcNow.Date;
+    private readonly DateTime _today = new(2026, 3, 1);
+    private readonly TimeProvider _time = Substitute.For<TimeProvider>();
     private Factory _factory = null!;
 
     public async Task InitializeAsync()
     {
+        _time.GetUtcNow().Returns(new DateTimeOffset(_today, TimeSpan.Zero).AddHours(20));
         await _connection.OpenAsync();
         _factory = new Factory(new DbContextOptionsBuilder().UseSqlite(_connection).Options);
         await using var context = _factory.CreateContext();
@@ -88,7 +90,7 @@ public sealed class DailyPlaytimeTests : IAsyncLifetime
         Substitute.For<IDataValueCache<EFClientRankingHistory, int>>(),
         new DataValueCache<EFServerSnapshot, List<ServerDataViewer.DailyClientCount>>(
             NullLogger<DataValueCache<EFServerSnapshot, List<ServerDataViewer.DailyClientCount>>>.Instance, _factory),
-        new ApplicationConfiguration());
+        new ApplicationConfiguration(), _time);
 
     private sealed class Factory(DbContextOptions options) : IDatabaseContextFactory
     {

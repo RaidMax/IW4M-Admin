@@ -28,6 +28,7 @@ namespace IW4MAdmin.Application.Misc
         private readonly IDataValueCache<EFClientRankingHistory, int> _rankedClientsCache;
         private readonly IDataValueCache<EFServerSnapshot, List<DailyClientCount>> _dailyClientCountCache;
         private readonly ApplicationConfiguration _appConfig;
+        private readonly TimeProvider _timeProvider;
 
         private const int DailyPlaytimeDays = 30;
 
@@ -37,7 +38,8 @@ namespace IW4MAdmin.Application.Misc
         public ServerDataViewer(ILogger<ServerDataViewer> logger, IDataValueCache<EFServerSnapshot, (int?, DateTime?)> snapshotCache,
             IDataValueCache<EFClient, (int, int)> serverStatsCache,
             IDataValueCache<EFServerSnapshot, List<ClientHistoryInfo>> clientHistoryCache, IDataValueCache<EFClientRankingHistory, int> rankedClientsCache,
-            IDataValueCache<EFServerSnapshot, List<DailyClientCount>> dailyClientCountCache, ApplicationConfiguration appConfig)
+            IDataValueCache<EFServerSnapshot, List<DailyClientCount>> dailyClientCountCache, ApplicationConfiguration appConfig,
+            TimeProvider timeProvider)
         {
             _logger = logger;
             _snapshotCache = snapshotCache;
@@ -46,6 +48,7 @@ namespace IW4MAdmin.Application.Misc
             _rankedClientsCache = rankedClientsCache;
             _dailyClientCountCache = dailyClientCountCache;
             _appConfig = appConfig;
+            _timeProvider = timeProvider;
         }
 
         public async Task<(int?, DateTime?)> 
@@ -230,7 +233,7 @@ namespace IW4MAdmin.Application.Misc
             // every game is read at once, so that a page for another one doesn't need another query
             _dailyClientCountCache.SetCacheItem(async (snapshots, cancellationToken) =>
             {
-                var oldestDay = DateTime.UtcNow.Date.AddDays(1 - DailyPlaytimeDays);
+                var oldestDay = _timeProvider.GetUtcNow().UtcDateTime.Date.AddDays(1 - DailyPlaytimeDays);
 
                 return await snapshots
                     .Where(snapshot => snapshot.CapturedAt >= oldestDay)
@@ -255,7 +258,7 @@ namespace IW4MAdmin.Application.Misc
             var clientsByDay = (counts ?? [])
                 .Where(count => gameCode is null || count.Game == gameCode)
                 .ToLookup(count => count.Day, count => count.Clients);
-            var today = DateTime.UtcNow.Date;
+            var today = _timeProvider.GetUtcNow().UtcDateTime.Date;
 
             return Enumerable.Range(1 - DailyPlaytimeDays, DailyPlaytimeDays)
                 .Select(day => period * clientsByDay[today.AddDays(day)].Sum())

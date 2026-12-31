@@ -9,6 +9,7 @@ public partial class ClientActivitySparkline
 {
     [Inject] public required IWebfrontDataService DataService { get; set; }
     [Inject] public required ILogger<ClientActivitySparkline> Logger { get; set; }
+    [Inject] public required TimeProvider TimeProvider { get; set; }
 
     [Parameter] public int ClientId { get; set; }
 
@@ -29,7 +30,8 @@ public partial class ClientActivitySparkline
         try
         {
             const int pageSize = 200;
-            var thirtyDaysAgo = DateTime.UtcNow.AddDays(-30);
+            var now = TimeProvider.GetUtcNow().UtcDateTime;
+            var thirtyDaysAgo = now.AddDays(-30);
             var allConnectionEvents = new List<ConnectionHistoryResponse>();
             var offset = 0;
             var hasMoreData = true;
@@ -68,7 +70,7 @@ public partial class ClientActivitySparkline
             // Calculate playtime per day by pairing Connect/Disconnect events PER SERVER
             var dailyPlaytime = CalculateDailyPlaytime(allConnectionEvents);
 
-            var oldestDay = DateTime.UtcNow.Date.AddDays(-29);
+            var oldestDay = now.Date.AddDays(-29);
             _dailyPlaytime = Enumerable.Range(0, 30)
                 .Select(day => TimeSpan.FromMinutes(dailyPlaytime.GetValueOrDefault(oldestDay.AddDays(day))))
                 .ToList();

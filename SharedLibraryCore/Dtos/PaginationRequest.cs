@@ -8,12 +8,16 @@
         /// <summary>
         ///     how many items to skip
         /// </summary>
-        public int Offset { get; set; }
+        public int Offset
+        {
+            get;
+            set => field = Math.Max(value, 0);
+        }
 
         public int Count
         {
             get;
-            set => field = Math.Min(value, 100);
+            set => field = Math.Clamp(value, 1, 100);
         } = 50;
 
         /// <summary>

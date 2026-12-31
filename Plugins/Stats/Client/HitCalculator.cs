@@ -20,7 +20,6 @@ using SharedLibraryCore.Events.Game;
 using SharedLibraryCore.Events.Game.GameScript;
 
 using SharedLibraryCore.Events.Management;
-using SharedLibraryCore.Helpers;
 using Stats.Client.Abstractions;
 using Stats.Client.Game;
 using Stats.Config;
@@ -463,7 +462,6 @@ public class HitCalculator : IClientStatisticCalculator
                 hit.Weapon = null;
                 hit.WeaponAttachmentCombo = null;
                 hit.MeansOfDeath = null;
-                hit.PerformanceBucket = null;
                 hit.Client = null;
             }
 
@@ -493,7 +491,7 @@ public class HitCalculator : IClientStatisticCalculator
         }
     }
 
-    private Task<EFClientHitStatistic> GetOrAddClientHit(int clientId, long? serverId = null, string performanceBucketCode = null,
+    private Task<EFClientHitStatistic> GetOrAddClientHit(int clientId, long? serverId = null,
         int? hitLocationId = null, int? weaponId = null, int? attachmentComboId = null,
         int? meansOfDeathId = null)
     {
@@ -503,17 +501,12 @@ public class HitCalculator : IClientStatisticCalculator
             throw new InvalidOperationException($"No hit state found for client {clientId}");
         }
 
-        // codes are stored in lower case
-        var normalizedBucket = performanceBucketCode is null
-            ? null
-            : PerformanceBucketCodes.Normalize(performanceBucketCode);
-
         var hitStat = state.Hits
             .FirstOrDefault(hit => hit.HitLocationId == hitLocationId
                                    && hit.WeaponId == weaponId
                                    && hit.WeaponAttachmentComboId == attachmentComboId
                                    && hit.MeansOfDeathId == meansOfDeathId
-                                   && (normalizedBucket is not null && normalizedBucket == hit.PerformanceBucket?.Code || (normalizedBucket is null && hit.ServerId == serverId)));
+                                   && hit.ServerId == serverId);
 
         if (hitStat != null)
         {

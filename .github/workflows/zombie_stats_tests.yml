@@ -10,16 +10,6 @@ on:
       - 'Plugins/ZombieStats/**'
       - 'Tests/**'
       - '.github/workflows/zombie_stats_tests.yml'
-  push:
-    branches: [feature/zombie-stats]
-    paths:
-      - 'Application/**'
-      - 'Data/**'
-      - 'SharedLibraryCore/**'
-      - 'Plugins/Stats/**'
-      - 'Plugins/ZombieStats/**'
-      - 'Tests/**'
-      - '.github/workflows/zombie_stats_tests.yml'
   workflow_dispatch:
 
 permissions:

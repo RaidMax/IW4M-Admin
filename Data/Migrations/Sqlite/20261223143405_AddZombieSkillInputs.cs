@@ -44,12 +44,6 @@ namespace Data.Migrations.Sqlite
                 type: "INTEGER",
                 nullable: true);
 
-            migrationBuilder.AddColumn<int>(
-                name: "PerformanceBucketId",
-                table: "EFClientHitStatistics",
-                type: "INTEGER",
-                nullable: true);
-
             migrationBuilder.CreateTable(
                 name: "EFClientStatTags",
                 columns: table => new
@@ -379,11 +373,6 @@ namespace Data.Migrations.Sqlite
                 column: "PerformanceBucketId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_EFClientHitStatistics_PerformanceBucketId",
-                table: "EFClientHitStatistics",
-                column: "PerformanceBucketId");
-
-            migrationBuilder.CreateIndex(
                 name: "IX_EFClientStatTagValues_ClientId",
                 table: "EFClientStatTagValues",
                 column: "ClientId");
@@ -450,13 +439,6 @@ namespace Data.Migrations.Sqlite
                 columns: new[] { "ServerId", "GameMatchId", "MatchEndDate" });
 
             migrationBuilder.AddForeignKey(
-                name: "FK_EFClientHitStatistics_EFPerformanceBuckets_PerformanceBucketId",
-                table: "EFClientHitStatistics",
-                column: "PerformanceBucketId",
-                principalTable: "EFPerformanceBuckets",
-                principalColumn: "PerformanceBucketId");
-
-            migrationBuilder.AddForeignKey(
                 name: "FK_EFClientRankingHistory_EFPerformanceBuckets_PerformanceBucketId",
                 table: "EFClientRankingHistory",
                 column: "PerformanceBucketId",
@@ -474,10 +456,6 @@ namespace Data.Migrations.Sqlite
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropForeignKey(
-                name: "FK_EFClientHitStatistics_EFPerformanceBuckets_PerformanceBucketId",
-                table: "EFClientHitStatistics");
-
             migrationBuilder.DropForeignKey(
                 name: "FK_EFClientRankingHistory_EFPerformanceBuckets_PerformanceBucketId",
                 table: "EFClientRankingHistory");
@@ -527,10 +505,6 @@ namespace Data.Migrations.Sqlite
                 name: "IX_EFClientRankingHistory_PerformanceBucketId",
                 table: "EFClientRankingHistory");
 
-            migrationBuilder.DropIndex(
-                name: "IX_EFClientHitStatistics_PerformanceBucketId",
-                table: "EFClientHitStatistics");
-
             migrationBuilder.DropColumn(
                 name: "PerformanceBucketId",
                 table: "EFServers");
@@ -538,10 +512,6 @@ namespace Data.Migrations.Sqlite
             migrationBuilder.DropColumn(
                 name: "PerformanceBucketId",
                 table: "EFClientRankingHistory");
-
-            migrationBuilder.DropColumn(
-                name: "PerformanceBucketId",
-                table: "EFClientHitStatistics");
         }
     }
 }

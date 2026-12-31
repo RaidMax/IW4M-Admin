@@ -410,9 +410,6 @@ namespace Data.Migrations.MySql
                     b.Property<int?>("MeansOfDeathId")
                         .HasColumnType("int");
 
-                    b.Property<int?>("PerformanceBucketId")
-                        .HasColumnType("int");
-
                     b.Property<int>("ReceivedHitCount")
                         .HasColumnType("int");
 
@@ -442,8 +439,6 @@ namespace Data.Migrations.MySql
                     b.HasIndex("HitLocationId");
 
                     b.HasIndex("MeansOfDeathId");
-
-                    b.HasIndex("PerformanceBucketId");
 
                     b.HasIndex("ServerId");
 
@@ -1955,10 +1950,6 @@ namespace Data.Migrations.MySql
                         .WithMany()
                         .HasForeignKey("MeansOfDeathId");
 
-                    b.HasOne("Data.Models.Client.Stats.EFPerformanceBucket", "PerformanceBucket")
-                        .WithMany()
-                        .HasForeignKey("PerformanceBucketId");
-
                     b.HasOne("Data.Models.Server.EFServer", "Server")
                         .WithMany()
                         .HasForeignKey("ServerId");
@@ -1976,8 +1967,6 @@ namespace Data.Migrations.MySql
                     b.Navigation("HitLocation");
 
                     b.Navigation("MeansOfDeath");
-
-                    b.Navigation("PerformanceBucket");
 
                     b.Navigation("Server");
 

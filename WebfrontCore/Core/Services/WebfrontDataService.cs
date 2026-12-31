@@ -192,7 +192,7 @@ public class WebfrontDataService : IWebfrontDataService
                         ? _manager.ExternalIPAddress
                         : server.ListenAddress, server.ListenPort),
                 IsZombieServer = server.IsZombieServer(),
-                ZombieRoundNumber = server.ZombieRoundNumber,
+                RoundNumber = server.RoundNumber,
                 RconRoundTripMs = server.LatencyMetrics?.RconRoundTripMs,
                 GameLogIngestMs = server.LatencyMetrics?.GameLogIngestMs,
                 PerformanceBucket = server.PerformanceCode
@@ -263,7 +263,7 @@ public class WebfrontDataService : IWebfrontDataService
                 server.ResolvedIpEndPoint.Address.IsInternal() ? _manager.ExternalIPAddress : server.ListenAddress,
                 server.ListenPort),
             IsZombieServer = server.IsZombieServer(),
-            ZombieRoundNumber = server.ZombieRoundNumber,
+            RoundNumber = server.RoundNumber,
             RconRoundTripMs = server.LatencyMetrics?.RconRoundTripMs,
             GameLogIngestMs = server.LatencyMetrics?.GameLogIngestMs
         };

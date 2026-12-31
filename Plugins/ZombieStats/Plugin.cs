@@ -260,15 +260,15 @@ public class Plugin : IPluginV2
         parsedScriptEvent.Owner = scriptEvent.Owner;
 
         // Track current round number on the server for webfront display
-        scriptEvent.Owner.ZombieRoundNumber = parsedScriptEvent switch
+        scriptEvent.Owner.RoundNumber = parsedScriptEvent switch
         {
             PlayerRoundDataGameEvent roundData => roundData.CurrentRound,
             RoundEndEvent roundEnd => roundEnd.RoundNumber,
             // Fills the gap until the first round ends, and after IW4MAdmin restarts mid-match.
-            ZombiesRemainingGameEvent { RoundNumber: > 0 } horde when scriptEvent.Owner.ZombieRoundNumber is null
+            ZombiesRemainingGameEvent { RoundNumber: > 0 } horde when scriptEvent.Owner.RoundNumber is null
                                                                      && scriptEvent.Owner.GetClientsAsList().Count > 0
                 => horde.RoundNumber,
-            _ => scriptEvent.Owner.ZombieRoundNumber
+            _ => scriptEvent.Owner.RoundNumber
         };
 
         // Lets the Stats plugin save every round. T7 never reports a match end, so without this a
@@ -360,7 +360,7 @@ public class Plugin : IPluginV2
             return;
         }
 
-        matchEvent.Owner.ZombieRoundNumber = null;
+        matchEvent.Owner.RoundNumber = null;
 
         if (_enhancer is not null)
         {
@@ -381,10 +381,10 @@ public class Plugin : IPluginV2
         // Reset round display BEFORE the ConnectedClients guard. On T7x the
         // game log doesn't emit ExitLevel/ShutdownGame between matches, so
         // OnMatchEnded never fires; this is the only opportunity to clear
-        // the stale ZombieRoundNumber from the previous match. The J event
+        // the stale RoundNumber from the previous match. The J event
         // also fires same-second as InitGame so ConnectedClients is racey
         // here — clearing before the guard makes the reset deterministic.
-        matchEvent.Owner.ZombieRoundNumber = null;
+        matchEvent.Owner.RoundNumber = null;
 
         if (!matchEvent.Server.ConnectedClients.Any())
         {

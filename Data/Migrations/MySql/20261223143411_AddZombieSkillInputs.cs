@@ -283,9 +283,7 @@ namespace Data.Migrations.MySql
                     RatedMatches = table.Column<double>(type: "double", nullable: true),
                     RatedStanding = table.Column<double>(type: "double", nullable: false),
                     RatedFails = table.Column<int>(type: "int", nullable: false),
-                    RatedFailsExpected = table.Column<double>(type: "double", nullable: false),
-                    DedupeClientId = table.Column<int>(type: "int", nullable: false),
-                    DedupeServerId = table.Column<long>(type: "bigint", nullable: false, defaultValue: -1L)
+                    RatedFailsExpected = table.Column<double>(type: "double", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -406,12 +404,6 @@ namespace Data.Migrations.MySql
                 name: "IX_EFClientStatTagValues_StatTagId",
                 table: "EFClientStatTagValues",
                 column: "StatTagId");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_EFZombieClientStatAggregates_DedupeKey",
-                table: "EFZombieClientStatAggregates",
-                columns: new[] { "DedupeClientId", "DedupeServerId" },
-                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_EFZombieClientStatAggregates_ServerId",

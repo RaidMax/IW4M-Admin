@@ -36,36 +36,6 @@ public sealed class DatabaseTests : IAsyncLifetime
         _clientId = client.ClientId;
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData(1L)]
-    public async Task Aggregate_dedupe_rejects_duplicate_lifetime_and_per_server_rows(long? serverId)
-    {
-        await using var context = _factory.CreateContext();
-        context.ZombieClientStatAggregates.Add(new ZombieAggregateClientStat { ClientId = _clientId, ServerId = serverId });
-        await context.SaveChangesAsync();
-        context.ZombieClientStatAggregates.Add(new ZombieAggregateClientStat { ClientId = _clientId, ServerId = serverId });
-        var error = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
-        Assert.Equal(19, Assert.IsType<SqliteException>(error.InnerException).SqliteErrorCode);
-    }
-
-    [Fact]
-    public async Task Lifetime_and_separate_server_aggregates_can_coexist_and_dedupe_updates_with_the_row()
-    {
-        await using var context = _factory.CreateContext();
-        var lifetime = new ZombieAggregateClientStat { ClientId = _clientId };
-        var perServer = new ZombieAggregateClientStat { ClientId = _clientId, ServerId = 1 };
-        context.ZombieClientStatAggregates.AddRange(lifetime, perServer);
-        await context.SaveChangesAsync();
-        perServer.ServerId = 2;
-        await context.SaveChangesAsync();
-        context.ZombieClientStatAggregates.Add(new ZombieAggregateClientStat { ClientId = _clientId, ServerId = 1 });
-        await context.SaveChangesAsync();
-        Assert.Equal(3, await context.ZombieClientStatAggregates.CountAsync());
-        Assert.Equal(-1L, context.Entry(lifetime).Property<long>(DatabaseContext.ZombieAggregateDedupeServerIdColumn).CurrentValue);
-        Assert.Equal(2L, context.Entry(perServer).Property<long>(DatabaseContext.ZombieAggregateDedupeServerIdColumn).CurrentValue);
-    }
-
     [Fact]
     public async Task Update_from_before_zombie_statistics_joins_doubled_maps_and_keeps_their_snapshots()
     {

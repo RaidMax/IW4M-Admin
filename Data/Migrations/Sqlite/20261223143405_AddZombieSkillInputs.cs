@@ -265,9 +265,7 @@ namespace Data.Migrations.Sqlite
                     RatedMatches = table.Column<double>(type: "REAL", nullable: true),
                     RatedStanding = table.Column<double>(type: "REAL", nullable: false),
                     RatedFails = table.Column<int>(type: "INTEGER", nullable: false),
-                    RatedFailsExpected = table.Column<double>(type: "REAL", nullable: false),
-                    DedupeClientId = table.Column<int>(type: "INTEGER", nullable: false),
-                    DedupeServerId = table.Column<long>(type: "INTEGER", nullable: false, defaultValue: -1L)
+                    RatedFailsExpected = table.Column<double>(type: "REAL", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -381,12 +379,6 @@ namespace Data.Migrations.Sqlite
                 name: "IX_EFClientStatTagValues_StatTagId",
                 table: "EFClientStatTagValues",
                 column: "StatTagId");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_EFZombieClientStatAggregates_DedupeKey",
-                table: "EFZombieClientStatAggregates",
-                columns: new[] { "DedupeClientId", "DedupeServerId" },
-                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_EFZombieClientStatAggregates_ServerId",

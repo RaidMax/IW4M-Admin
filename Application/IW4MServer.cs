@@ -1005,27 +1005,6 @@ namespace IW4MAdmin
             }
         }
 
-        private string _reportedAddress;
-
-        /// <summary>
-        /// Servers used to be stored under the address they report (net_ip) instead of the configured one.
-        /// Null if this one doesn't report any, or if another server could be the one stored there
-        /// </summary>
-        private string GetPreviousEndPoint()
-        {
-            if (!IPAddress.TryParse(_reportedAddress, out var address) || address.Equals(IPAddress.Any))
-            {
-                return null;
-            }
-
-            var endPoint = $"{_reportedAddress}:{ListenPort}";
-            var isConfigured = _appConfig.Servers?.Any(server => server.Endpoint == endPoint) ?? false;
-            var isShared = Manager.GetServers().OfType<IW4MServer>().Any(server => server.Id != Id &&
-                $"{server._reportedAddress}:{server.ListenPort}" == endPoint);
-
-            return isConfigured || isShared ? null : endPoint;
-        }
-
         /// <summary>
         /// Statistics belong to the address a server is monitored at, so a server that is monitored at another one
         /// starts without any. That is not always meant.
@@ -1049,16 +1028,6 @@ namespace IW4MAdmin
             var gameServer = await _serverCache
                 .FirstAsync(server => server.EndPoint == Id);
 
-            var previousEndPoint = gameServer is null ? GetPreviousEndPoint() : null;
-
-            if (previousEndPoint is not null)
-            {
-                gameServer = await _serverCache.FirstAsync(server => server.EndPoint == previousEndPoint &&
-                    (server.GameName is null || server.GameName == GameCode));
-            }
-
-            var isMoved = gameServer is not null && gameServer.EndPoint != Id;
-
             if (gameServer == null)
             {
                 await LogSimilarServer();
@@ -1079,14 +1048,6 @@ namespace IW4MAdmin
                 .CreateContext(enableTracking: false);
 
             context.Servers.Attach(gameServer);
-
-            if (isMoved)
-            {
-                ServerLogger.LogInformation("Server {Id} was stored as {PreviousEndPoint}, keeping its entry and history",
-                    Id, previousEndPoint);
-                gameServer.EndPoint = Id;
-                context.Entry(gameServer).Property(property => property.EndPoint).IsModified = true;
-            }
 
             // we want to set the gamename up if it's never been set, or it changed
             if (!gameServer.GameName.HasValue || gameServer.GameName.Value != GameCode)
@@ -1731,7 +1692,6 @@ namespace IW4MAdmin
             var game = await this.GetMappedDvarValueOrDefaultAsync<string>("fs_game", infoResponse: infoResponse, token: Manager.CancellationToken);
             var logfile = await this.GetMappedDvarValueOrDefaultAsync<string>("g_log", token: Manager.CancellationToken);
             var logsync = await this.GetMappedDvarValueOrDefaultAsync<int>("g_logsync", token: Manager.CancellationToken);
-            var ip = await this.GetMappedDvarValueOrDefaultAsync<string>("net_ip", token: Manager.CancellationToken);
             var gamePassword = await this.GetMappedDvarValueOrDefaultAsync("g_password", overrideDefault: "", token: Manager.CancellationToken);
             var privateClients = await this.GetMappedDvarValueOrDefaultAsync("sv_privateClients", overrideDefault: 0,
                 token: Manager.CancellationToken);
@@ -1782,7 +1742,6 @@ namespace IW4MAdmin
             FSGame = game.Value;
             Gametype = gametype;
             IP = ServerConfig.IPAddress;
-            _reportedAddress = ip.Value;
             GamePassword = gamePassword.Value;
             PrivateClientSlots = privateClients.Value;
             

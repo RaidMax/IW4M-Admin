@@ -67,17 +67,8 @@ namespace Stats.Helpers
             var iqHitStats = context.Set<EFClientHitStatistic>()
                 .Where(stat => stat.ClientId == query.ClientId);
 
-            // Default-bucket queries must include rows whose server FK is still
-            // NULL — communities upgrading to the bucket-aware build start with
-            // every server unbacked-filled (PerformanceBucketCode null in
-            // IW4MAdminSettings means the implicit default pool), and we cannot
-            // require an O(N rows) backfill of EFClientHitStatistics on first
-            // start. Without the OR-NULL clause the per-client hit-stats page
-            // would return zero rows for the default bucket on a fresh upgrade.
+            // servers without a bucket belong to the default one
             var hitStatsBucketIsDefault = PerformanceBucketCodes.IsDefault(bucketConfig.Code);
-            // DB stores Code lower-cased (the writer in IW4MServer normalises on insert)
-            // — defence-in-depth normalise here so a capitalised bucket code from the
-            // request can't silently filter to zero rows.
             var normalizedHitStatsBucket = bucketConfig.Code;
             iqHitStats = categoryScope
                 ? iqHitStats.Where(stat => stat.ServerId != null &&

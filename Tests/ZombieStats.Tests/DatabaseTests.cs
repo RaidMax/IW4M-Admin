@@ -126,6 +126,27 @@ public sealed class DatabaseTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_bucket_that_could_not_be_saved_is_tried_again()
+    {
+        await using var context = _factory.CreateContext();
+        (await context.Servers.SingleAsync(server => server.ServerId == 1)).EndPoint = "127.0.0.1:28960";
+        await context.SaveChangesAsync();
+        var servers = new Data.Helpers.LookupCache<EFServer>(NullLogger<Data.Helpers.LookupCache<EFServer>>.Instance, _factory);
+        await servers.InitializeAsync();
+        var stats = new IW4MAdmin.Plugins.Stats.Helpers.StatManager(NullLogger<IW4MAdmin.Plugins.Stats.Helpers.StatManager>.Instance,
+            _factory, new Stats.Config.StatsConfiguration(), null!, servers, null!);
+        var server = Check.Server(new EFServer { ServerId = 1, Port = 28960, PerformanceBucket = new() { Code = "zombies" } });
+        Task<int?> Saved() => context.Servers.Where(row => row.ServerId == 1).Select(row => row.PerformanceBucketId).SingleAsync();
+
+        await context.Database.ExecuteSqlRawAsync("CREATE TRIGGER locked BEFORE UPDATE ON EFServers BEGIN SELECT RAISE(ABORT, 'locked'); END;");
+        await stats.EnsureServerAdded(server, CancellationToken.None);
+        Assert.Null(await Saved());
+        await context.Database.ExecuteSqlRawAsync("DROP TRIGGER locked;");
+        await stats.EnsureServerAdded(server, CancellationToken.None);
+        Assert.NotNull(await Saved());
+    }
+
+    [Fact]
     public async Task Date_time_offsets_roundtrip_and_sql_ordering_follow_chronological_instants()
     {
         await using var context = _factory.CreateContext();

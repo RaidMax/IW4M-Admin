@@ -244,7 +244,8 @@ namespace IW4MAdmin.Application.Migration
         }
 
         /// <summary>
-        /// keeps the whitelist and the enabled state of VPNDetection.js for the .cs version
+        /// keeps the whitelist and the enabled state of VPNDetection.js for the .cs version, wherever that comes from.
+        /// as long as the .js one is there, it still uses them itself
         /// </summary>
         public static void ImportVpnDetectionSettings(ILogger logger)
         {
@@ -253,7 +254,7 @@ namespace IW4MAdmin.Application.Migration
 
             if (!File.Exists(scriptSettingsPath) || File.Exists(targetPath) ||
                 File.Exists(Path.Join(Utilities.OperatingDirectory, "Configuration", "VPNDetectionSettings.json")) ||
-                !File.Exists(Path.Join(Utilities.PluginsDirectory, "VPNDetection.cs")))
+                File.Exists(Path.Join(Utilities.PluginsDirectory, "VPNDetection.js")))
             {
                 return;
             }

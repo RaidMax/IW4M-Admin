@@ -3,7 +3,11 @@ using SharedLibraryCore.Plugins;
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using ILogger = Microsoft.Extensions.Logging.ILogger;
 
 namespace IW4MAdmin.Application.Migration
 {
@@ -177,6 +181,74 @@ namespace IW4MAdmin.Application.Migration
                 {
                     // best effort — file may be locked or owned by another user
                 }
+            }
+        }
+
+        /// <summary>
+        /// moves the configuration of a plugin from Configuration/ to the plugin's own folder.
+        /// which file belongs to which plugin is only known once the plugin asks for it
+        /// </summary>
+        public static void MovePluginConfiguration(string configurationName, string targetPath, ILogger logger)
+        {
+            var flatName = configurationName.Replace("\\", string.Empty).Replace("/", string.Empty);
+            var legacyPath = Path.Join(Utilities.OperatingDirectory, "Configuration", $"{flatName}.json");
+
+            if (File.Exists(targetPath) || !File.Exists(legacyPath))
+            {
+                return;
+            }
+
+            try
+            {
+                File.Move(legacyPath, targetPath);
+                logger.LogInformation("Migrated plugin configuration {Name} from {OldPath} to {NewPath}", flatName,
+                    legacyPath, targetPath);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not migrate legacy configuration {Name} to {NewPath}", flatName, targetPath);
+            }
+        }
+
+        /// <summary>
+        /// keeps the whitelist and the enabled state of VPNDetection.js for the .cs version
+        /// </summary>
+        public static void ImportVpnDetectionSettings(ILogger logger)
+        {
+            var scriptSettingsPath = Path.Join(Utilities.OperatingDirectory, "Configuration", "ScriptPluginSettings.json");
+            var targetPath = Path.Join(Utilities.PluginsDirectory, "VPNDetection", "VPNDetectionSettings.json");
+
+            if (!File.Exists(scriptSettingsPath) || File.Exists(targetPath) ||
+                File.Exists(Path.Join(Utilities.OperatingDirectory, "Configuration", "VPNDetectionSettings.json")) ||
+                !File.Exists(Path.Join(Utilities.PluginsDirectory, "VPNDetection.cs")))
+            {
+                return;
+            }
+
+            try
+            {
+                if (JsonNode.Parse(File.ReadAllText(scriptSettingsPath))?["VPN Detection Plugin"] is not JsonObject settings)
+                {
+                    return;
+                }
+
+                // some versions saved the ids as text
+                var exceptionIds = (settings["vpnExceptionIds"] as JsonArray ?? [])
+                    .Select(id => int.TryParse(id?.ToString(), out var clientId) ? clientId : 0)
+                    .Where(clientId => clientId > 0)
+                    .Distinct()
+                    .ToList();
+                var enabled = settings["enabled"]?.GetValueKind() is not JsonValueKind.False;
+
+                Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+                File.WriteAllText(targetPath, JsonSerializer.Serialize(new { Enabled = enabled, VpnExceptionIds = exceptionIds },
+                    new JsonSerializerOptions { WriteIndented = true }));
+                logger.LogInformation("Imported VPN detection settings from {Path}. Enabled={Enabled}, Whitelisted={Count}",
+                    scriptSettingsPath, enabled, exceptionIds.Count);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not import VPN detection settings from {Path}", scriptSettingsPath);
             }
         }
 

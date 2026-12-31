@@ -331,6 +331,7 @@ namespace IW4MAdmin.Application
                 ConfigurationMigration.RemoveObsoletePlugins20210322();
                 ConfigurationMigration.MigrateJsToCsPlugins();
                 ConfigurationMigration.MigrateDllToBundlePlugins();
+                ConfigurationMigration.ImportVpnDetectionSettings(logger);
 
                 logger.LogDebug("Configuring services...");
 

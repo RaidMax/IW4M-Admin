@@ -18,16 +18,7 @@ using Stats.Helpers;
 namespace Stats.Client
 {
     /// <summary>
-    /// Computes log-normal distribution parameters and Z-scores for player performance,
-    /// scoped per server and per performance bucket. During initialization, it builds two caches:
-    /// <list type="bullet">
-    ///   <item><b>Distribution cache</b> — fits a log-normal (mean/sigma) to each server's and
-    ///     each bucket's player performance values (⅓ Elo + ⅔ Skill). Refreshed hourly (1 min in dev).</item>
-    ///   <item><b>Max Z-score cache</b> — tracks the highest playtime-weighted average Z-score per bucket,
-    ///     used to normalize raw Z-scores into a 0–1 performance rating. Refreshed every 30 min.</item>
-    /// </list>
-    /// These caches are keyed by serverId (for per-server lookups) and by bucket code
-    /// (for cross-server aggregate rankings within a bucket).
+    /// Works out how performance is distributed on each server and in each performance bucket, to rate players against it
     /// </summary>
     public class ServerDistributionCalculator(
         IDatabaseContextFactory contextFactory,
@@ -116,23 +107,8 @@ namespace Stats.Client
             // distribution cache populated first so each maxZScore seed sees fresh data.
             await distributionCache.GetCacheItem(DistributionCacheKey, CancellationToken.None);
 
-            // Per-bucket max-z seed.
-            //
-            // Replaces the previous implementation, which read EFClientStatistics.ZScore
-            // (per-server fits) and took the max of playtime-weighted averages across
-            // a bucket. That model conflated per-server distributions: a single
-            // low-population server with a degenerate sigma fit produced per-row
-            // z-scores in the hundreds, and the aggregation pulled that outlier into
-            // the bucket-wide max. The poisoned max became the rating denominator
-            // (Rating = (z+3) / (max+z+3) * 1000), compressing every other player's
-            // rating in the bucket to single-digit percent.
-            //
-            // The new model derives max-z from the bucket-fitted log-normal in
-            // distributionCache: take the playtime-weighted Performance per qualifying
-            // client across the bucket, find the maximum, transform to z once. This
-            // gives a max in the same z-space the aggregate writer produces, with no
-            // dependence on the per-server ZScore column. A pathological per-server
-            // fit can no longer leak into bucket math.
+            // the highest z-score of a bucket comes from the distribution of the whole bucket. The scores stored for
+            // each server are on different scales, and a server with few players can have extreme ones
             foreach (var performanceBucket in appConfig.Servers
                          .Select(s => PerformanceBucketCodes.Normalize(s.PerformanceBucketCode))
                          .Distinct())

@@ -33,13 +33,7 @@ namespace IW4MAdmin.Application.Misc
                 }
                 finally
                 {
-                    // Assembly.Load copies the image into the runtime's own memory, so the
-                    // decrypted plaintext PE in this buffer is no longer needed once it returns.
-                    // Zero it so a verbatim, file-format copy of the assembly doesn't linger in the
-                    // managed heap until GC, where a trivial scan-for-"MZ" memory dump would find it
-                    // and carve out a directly-runnable DLL. This does not prevent a determined
-                    // in-memory dump (the CLR still holds a runnable copy to execute against) — it
-                    // only removes the easiest, tooling-agnostic grab.
+                    // it is loaded from a copy, so don't leave the decrypted assembly in memory
                     CryptographicOperations.ZeroMemory(assemblyBytes);
                 }
             }

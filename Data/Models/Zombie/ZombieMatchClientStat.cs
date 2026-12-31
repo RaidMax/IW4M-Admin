@@ -8,13 +8,8 @@ public class ZombieMatchClientStat : ZombieClientStat
     public int? LastRoundReached { get; set; }
 
     /// <summary>
-    /// True when the row was created by carryover (auto-enrollment of an already-Connected
-    /// client at match-create) but the client hasn't yet emitted any per-client event.
-    /// Tentative rows are NOT persisted to DB and do NOT bump lifetime TotalMatchesPlayed.
-    /// First per-client event in <c>RunCalculation</c> calls <c>PromoteTentativeIfNeeded</c>
-    /// to clear the flag, persist the row, and bump lifetime stats. Clients who untrack
-    /// while still tentative are dropped entirely (no DB row, no lifetime pollution).
-    /// Defends against the carryover-of-leavers phantom pattern (see match 524).
+    /// Someone who was already connected when the match began, but has not done anything in it yet.
+    /// Not saved or counted as a match until they do
     /// </summary>
     [NotMapped] public bool IsTentative { get; set; }
 

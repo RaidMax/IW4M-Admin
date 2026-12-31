@@ -104,13 +104,8 @@ namespace IW4MAdmin.Application.Migration
         }
 
         /// <summary>
-        /// disables loose plugin .dll files that have been superseded by a .zip bundle shipping the same
-        /// entry assembly. Mirrors <see cref="MigrateJsToCsPlugins"/>: when a plugin moves to its bundle
-        /// form (e.g. LiveRadar), an older loose dll left in Plugins/ from a prior install would double-load
-        /// against the in-memory bundle assembly (duplicate identity / conflicting types). Renaming it to
-        /// .dll.disabled lets the bundle win. The match is driven by the bundle manifest's entryAssembly,
-        /// not the file names, so it stays correct even if the .zip and .dll stems differ. Best-effort:
-        /// bundles whose manifest can't be read, and locked dlls, are skipped.
+        /// disables loose plugin .dll files that a .zip bundle replaces, as both would be loaded otherwise.
+        /// the manifest of the bundle says which .dll that is
         /// </summary>
         public static void MigrateDllToBundlePlugins()
         {

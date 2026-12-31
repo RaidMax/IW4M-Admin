@@ -183,20 +183,12 @@ public class ZombieEventParser(ILogger<ZombieEventParser> logger)
         };
     }
 
-    // GSE;ZW;<kind>;<args...> — unified prefix for "world-scoped" zombie events that
-    // don't have a single owning player. Mirrors the ZP pattern (which is the same
-    // idea for player-scoped events). The kind discriminator lets us add new world
-    // events without consuming another top-level prefix per event type. Round
-    // number is included on each kind that needs correlation against the live
-    // round (defends against the log-tail race where ZW arrives just before/after
-    // the matching RC and could otherwise mis-attribute).
-    //
-    // Current kinds:
-    //   ZW;round_special;<round>;<type>                   — special-round designation
-    //   ZW;zombies;<round>;<remaining>;<alive>            — periodic spawn-state snapshot
-    //   ZW;power;<state>;<source>;[player block]          — power-state change
-    //   ZW;easter_egg;step;<key>                          — EE step waypoint
-    //   ZW;easter_egg;complete;<map>                      — EE canonical completion
+    // GSE;ZW;<kind>;<args...> are events of the world, without a player they belong to:
+    //   ZW;round_special;<round>;<type>
+    //   ZW;zombies;<round>;<remaining>;<alive>
+    //   ZW;power;<state>;<source>;[player block]
+    //   ZW;easter_egg;step;<key>
+    //   ZW;easter_egg;complete;<map>
     private static GameEventV2 ParseWorldEvent(GameScriptEvent scriptEvent, string[] data)
     {
         var kind = data.Length > 0 ? data[0] : string.Empty;
@@ -211,14 +203,7 @@ public class ZombieEventParser(ILogger<ZombieEventParser> logger)
         };
     }
 
-    // ZW;easter_egg;<step|complete>;<value>
-    //   step    — args[1] is the canonical step key (e.g. t4_vr_radio_1)
-    //   complete — args[1] is the map name (matches level.script)
-    // Folded into ZW from the legacy EE prefix; the discriminator-prefix ("step" /
-    // "complete") removes the previous "first-arg-could-be-anything" ambiguity.
-    // Both fields are mandatory: an unknown subkind or a missing value throws into the
-    // central catch (logged + dropped) like every other unknown discriminator, instead of
-    // being recorded as a match-level completion.
+    // both the kind and its value have to be there, or the line is logged and dropped
     private static GameEventV2 ParseEasterEgg(string[] args)
     {
         var subKind = args.Length > 0 ? args[0] : string.Empty;

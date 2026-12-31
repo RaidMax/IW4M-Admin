@@ -69,34 +69,13 @@ public class Plugin : IPluginV2
         serviceCollection.AddSingleton<ZombieEventParser>();
     }
 
-    /// <summary>
-    /// Decides whether zombie processing should run for <paramref name="server"/>,
-    /// tolerating a transient non-zombie gametype reported by the RCon status poll.
-    /// </summary>
-    /// <remarks>
-    /// The live <see cref="Utilities.IsZombieServer(IGameServer)"/> check reads
-    /// <c>server.Gametype</c>, refreshed from the status poll. A single poll returning a
-    /// non-zombie (but non-empty) gametype would otherwise silently sever ALL zombie
-    /// processing for the rest of the match — the round-progression freeze observed
-    /// 2026-06-20, where a T5 Moon match stopped advancing at round 10 while the game ran
-    /// to 25 and nothing was logged. Once a server has been confirmed zombie this session
-    /// (until it loads a multiplayer map) keep processing its events even if a later poll
-    /// disagrees, and warn once with the offending gametype so the cause is visible.
-    /// </remarks>
-    // Last time a premium call outlived the host's handler timeout; throttles that warning.
+    // the warning about a call that takes too long is only given once a minute
     private long _lastEnhancerTimeoutWarnTicks;
 
     /// <summary>
-    /// Awaits a premium call, but stops waiting when the host's handler timeout fires.
+    /// Stops waiting for a call when the handler runs out of time, because a long rebuild would otherwise hold up the
+    /// events of every server. The call itself still finishes. False if it was not waited for
     /// </summary>
-    /// <remarks>
-    /// Premium serialises its state behind one gate, and maintenance such as a rebuild holds that
-    /// gate. The host only frees an event slot when its handler returns, and the timeout token it
-    /// passes in is not seen by that gate, so a handler stuck behind maintenance kept its slot.
-    /// Twenty-five of them stalled event processing on every server. Giving up the wait frees the
-    /// slot; the call itself keeps running and finishes once the gate is free, so nothing is dropped.
-    /// Returns false when the wait was abandoned, so the caller skips its follow-up flush.
-    /// </remarks>
     private async Task<bool> AwaitEnhancer(Task call, string operation, CancellationToken token)
     {
         try
@@ -124,6 +103,10 @@ public class Plugin : IPluginV2
         }
     }
 
+    /// <summary>
+    /// Status can report a wrong gametype once in a while, so a server that ran zombies counts as one until it loads a
+    /// multiplayer map
+    /// </summary>
     private bool ShouldProcessZombieEvent(IGameServer? server)
     {
         if (server is null)

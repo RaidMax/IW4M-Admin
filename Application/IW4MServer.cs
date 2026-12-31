@@ -902,12 +902,11 @@ namespace IW4MAdmin
             }
         }
 
-        /// <summary>The address the server says it has (<c>net_ip</c>), which can differ from the configured one.</summary>
         private string _reportedAddress;
 
         /// <summary>
-        /// Where older versions stored this server: under the address it reports instead of the one in the
-        /// configuration. Null when that says nothing, or another server could be the one stored there.
+        /// Servers used to be stored under the address they report (net_ip) instead of the configured one.
+        /// Null if this one doesn't report any, or if another server could be the one stored there
         /// </summary>
         private string GetPreviousEndPoint()
         {

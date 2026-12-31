@@ -68,9 +68,7 @@ namespace Data.Context
         #endregion
 
         /// <summary>
-        /// Shadow-column names backing the zombie aggregate dedupe key. Shadow (not CLR)
-        /// properties so callers can't drift them out of sync with ClientId/ServerId —
-        /// they're stamped on every save instead.
+        /// Columns that keep a client from having two aggregates for the same server, set whenever one is saved
         /// </summary>
         public const string ZombieAggregateDedupeClientIdColumn = "DedupeClientId";
         public const string ZombieAggregateDedupeServerIdColumn = "DedupeServerId";
@@ -107,13 +105,6 @@ namespace Data.Context
         {
         }
 
-        // NOTE on write intent: this context may be created with change detection disabled (the
-        // read-optimised path — see DatabaseContextFactory). On such an instance, mutating a loaded
-        // entity's properties and calling SaveChanges persists NOTHING — the change is never
-        // detected, and no error is raised. To write reliably regardless of how the context was
-        // built, mark the intent explicitly: DbSet.Update()/UpdateRange() or ExecuteUpdate(). Both
-        // set entity/row state directly and do not depend on automatic change detection. The stamping
-        // helpers below likewise only observe entities whose state was set explicitly or detected.
         public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess,
             CancellationToken cancellationToken = default)
         {
@@ -250,14 +241,8 @@ namespace Data.Context
             modelBuilder.Entity<ZombieAggregateClientStat>(ent =>
             {
                 ent.ToTable($"EF{nameof(ZombieClientStatAggregates)}");
-                // One aggregate row per (client, server) — server NULL meaning "lifetime".
-                // TPT puts ClientId on the base table and ServerId on this child table, so
-                // the natural UNIQUE(ClientId, ServerId) can't be expressed as a single
-                // index. Instead both halves are denormalized into shadow columns on this
-                // table, stamped automatically in SaveChanges (see
-                // StampZombieAggregateDedupeKeys). ServerId NULL maps to -1 because every
-                // supported provider treats NULLs as distinct in unique indexes, which
-                // would let duplicate lifetime rows through.
+                // one row for each client and server, with no server for all of them together. ClientId is in the base table
+                // and nulls count as distinct, so a unique index needs both in columns of this table
                 ent.Property<int>(ZombieAggregateDedupeClientIdColumn);
                 ent.Property<long>(ZombieAggregateDedupeServerIdColumn).HasDefaultValue(-1L);
                 ent.HasIndex(ZombieAggregateDedupeClientIdColumn, ZombieAggregateDedupeServerIdColumn)

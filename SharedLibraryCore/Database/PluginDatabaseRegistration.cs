@@ -4,12 +4,7 @@ using Microsoft.EntityFrameworkCore;
 namespace SharedLibraryCore.Database;
 
 /// <summary>
-/// A declarative record of a plugin database registered via <c>AddDatabase&lt;TContext&gt;</c>. It carries
-/// only data — the context type name, the backing file path, and a non-generic accessor that constructs
-/// the plugin's <see cref="DbContext"/>. The host resolves every <see cref="PluginDatabaseRegistration"/>
-/// at startup and owns the "how" (apply migrations, set WAL) — before plugins receive the management
-/// <c>Load</c> event — so a plugin's schema is ready before its first query. Each database is set up
-/// independently so one failure disables only that database.
+/// A plugin database that was registered with <c>AddDatabase</c>. It is migrated before plugins are loaded
 /// </summary>
 public sealed class PluginDatabaseRegistration
 {

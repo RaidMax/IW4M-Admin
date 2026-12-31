@@ -1380,13 +1380,8 @@ namespace SharedLibraryCore
         }
 
         /// <summary>
-        /// Registers a plugin-owned SQLite database. The file lands in the plugin's own data folder
-        /// (<c>Plugins/&lt;plugin&gt;/&lt;name&gt;.db</c>, derived from <typeparamref name="TContext"/>'s
-        /// assembly); <paramref name="name"/> defaults to the context type name and may contain
-        /// forward-slash subfolders. Injects an isolated <see cref="IDbContextFactory{TContext}"/> and
-        /// records a <see cref="PluginDatabaseRegistration"/> (pure data — path plus a context accessor)
-        /// that the host applies at startup (before the plugin's <c>Load</c>); the host owns the migrate
-        /// and WAL setup. A plugin may register more than one database.
+        /// Registers a SQLite database in the plugin's own folder, which is migrated before the plugin is loaded.
+        /// <paramref name="name"/> is the type name by default and can have subfolders
         /// </summary>
         public static IServiceCollection AddDatabase<TContext>(this IServiceCollection serviceCollection,
             string name = null) where TContext : DbContext

@@ -32,9 +32,7 @@ public class ParserBOIII : IParserDefinition
         // Fall back to white instead.
         rcon.ColorCodeMapping["Grey"] = rcon.ColorCodeMapping["White"];
 
-        // T7x fills the "Map:" line in status; Ezz BOIII leaves it blank and only its lowercase
-        // "map: <name>" line carries the map, so match either case or rotations go unnoticed.
-        // \S+ rather than .+: status lines aren't trimmed, so a blank "Map: " line must not match.
+        // T7x has the map in "Map:". On Ezz BOIII that line is empty, which \S skips, and "map:" has it
         rcon.MapStatus.Pattern = @"^[Mm]ap: *(\S+)";
         rcon.CommandPrefixes.RConGetInfo = null; // disables this, because it's useless on T7/BOIII
         rcon.ServerNotRunningResponse =
@@ -71,11 +69,7 @@ public class ParserBOIII : IParserDefinition
 
         eventParser.Configuration.Say.Pattern = @"^(chat|chatteam);(?:[0-9]+);([a-f0-9]+);([0-9]+);(.+);(.*)$";
 
-        // T7x writes "0" as the GUID on its J;/Q; lines (e.g. "J;0;2;mohammed") while chat lines and
-        // rcon status carry the real xuid. A "0" GUID makes the log connect build a name-hashed identity,
-        // so ~1s later status sees a different NetworkId in the slot and the player leaves and rejoins.
-        // Only accept J;/Q; lines with a real xuid (or a bot id); otherwise status polling owns
-        // connect/disconnect, so each join happens once, under the real identity.
+        // T7x logs joins and quits with 0 as the guid, which would be someone else than the player in status
         eventParser.Configuration.Join.Pattern = @"^(J);([A-Fa-f0-9]{2,32}|bot[0-9]+);([0-9]+);(.*)$";
         eventParser.Configuration.Quit.Pattern = @"^(Q);([A-Fa-f0-9]{2,32}|bot[0-9]+);([0-9]+);(.*)$";
 

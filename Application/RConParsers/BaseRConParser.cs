@@ -197,15 +197,12 @@ namespace IW4MAdmin.Application.RConParsers
                 return null;
             }
 
-            // name-based titles ({1} in the format) can't be queried without a name
             if (Configuration.DumpuserCommandFormat.Contains("{1}") && string.IsNullOrWhiteSpace(clientName))
             {
                 return null;
             }
 
-            // The name is spliced into a console command unquoted. A name carrying a command
-            // separator or quote could append a second command on engines that tokenise them,
-            // so such names are not queried by name.
+            // could run another command
             if (Configuration.DumpuserCommandFormat.Contains("{1}") && clientName.IndexOfAny([';', '"', '\n', '\r']) >= 0)
             {
                 return null;
@@ -222,10 +219,7 @@ namespace IW4MAdmin.Application.RConParsers
                 return null;
             }
 
-            // expected shape (quake-derived "dumpuser"):
-            //   userinfo
-            //   --------
-            //   <key> <value>
+            // "userinfo", a line of dashes, then a key and its value on each line
             var pairs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var responseLine in response.SelectMany(line => line.Split('\n')))
             {

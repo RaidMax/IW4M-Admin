@@ -1,17 +1,8 @@
 namespace Data.Models.Zombie;
 
 /// <summary>
-/// Special-round classifications surfaced from GSC <c>GSE;ZW;round_special;&lt;round&gt;;&lt;type&gt;</c>
-/// emissions. A non-null value on <see cref="ZombieRoundClientStat.SpecialType"/>
-/// indicates the round replaced the regular zombie spawn pool — the static
-/// Seconds-Per-Horde formula doesn't apply, and the Round Breakdown UI badges
-/// the row.
-///
-/// Values are stable wire identifiers (do not renumber) — the parser maps GSC
-/// string tokens to these via <c>ZombieSpecialRoundTypeExtensions.FromGsc</c>.
-/// Mid-round mini-bosses (panzer/brutus/mechz/ghost/sloth) are deliberately
-/// NOT listed — those add a small fixed enemy count alongside regular zombies
-/// and SPH stays approximately correct.
+/// Rounds in which something else replaces the regular zombies, so seconds per horde says nothing about them.
+/// Bosses that come along with regular zombies don't count. The values are stored, so don't renumber them
 /// </summary>
 public enum ZombieSpecialRoundType
 {

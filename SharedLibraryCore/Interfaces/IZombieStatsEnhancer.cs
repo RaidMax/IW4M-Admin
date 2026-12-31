@@ -20,13 +20,8 @@ public interface IZombieStatsEnhancer
     Task Initialize();
 
     /// <summary>
-    /// Process a parsed zombie game event (kills, deaths, downs, revives,
-    /// perks, powerups, round data, stat updates, etc.).
+    /// Process a parsed zombie game event
     /// </summary>
-    /// <remarks>
-    /// Asynchronous so an implementation that serialises its state can wait without
-    /// blocking a host event-dispatch thread.
-    /// </remarks>
     Task ProcessEventAsync(GameEventV2 parsedEvent);
 
     /// <summary>
@@ -42,13 +37,8 @@ public interface IZombieStatsEnhancer
     Task OnClientDisposed(EFClient client, IGameServer server);
 
     /// <summary>
-    /// Reconciles the live match roster against the server's currently-connected clients,
-    /// late-tracking any connected player the edge-triggered <see cref="OnClientAuthorized"/>
-    /// path missed (e.g. gametype dvar stale at auth, null server at auth, or a player
-    /// already connected when the server rotated into a zombie gametype). Makes match
-    /// membership self-correct against the same authoritative source the server card uses,
-    /// so the live modal can't drift and stat capture isn't silently lost. Idempotent and
-    /// cheap for already-tracked clients — safe to call on every client-data poll.
+    /// Adds connected clients the match does not have yet, as <see cref="OnClientAuthorized"/> can come before the
+    /// server is known to run zombies. Called each time the clients are polled
     /// </summary>
     Task ReconcileConnectedClients(IGameServer server);
 

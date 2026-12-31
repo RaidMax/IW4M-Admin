@@ -3,41 +3,9 @@ using System.Text;
 namespace SharedLibraryCore.Plugins;
 
 /// <summary>
-/// Rewrites a plugin's stylesheet so its rules only take effect inside that plugin's own rendered
-/// DOM subtree — the element the host marks with <c>data-iw4m-plugin="{id}"</c> — using the native
-/// CSS <c>@scope</c> at-rule.
-///
-/// <para>
-/// Why this exists: the host's webfront and a plugin are two independent CSS builds sharing one
-/// global class namespace. If a plugin's utilities are placed in a cascade layer <i>below</i> the
-/// host's (so they can't disturb the host chrome), they also can't override the host's own base
-/// utilities for the plugin's pages — e.g. a plugin's <c>sm:flex-row</c> can never beat the host's
-/// <c>flex-col</c>. Placed <i>above</i>, they fix the plugin's layout but the plugin's bare
-/// <c>hidden</c>/<c>flex</c> clobber the host's responsive chrome (the sidebar collapses). Cascade
-/// layers alone cannot satisfy both; only scoping can. Wrapping the plugin's CSS in
-/// <c>@scope ([data-iw4m-plugin="{id}"])</c> gives it full power within its own subtree and zero
-/// reach outside it, so a plugin may freely use any class — even ones the host uses — regardless of
-/// CSS provider.
-/// </para>
-///
-/// <para>
-/// The scope carries a lower boundary — <c>to ([data-iw4m-host])</c> — so host-owned chrome
-/// rendered <i>inside</i> plugin content (e.g. WebCommon's <c>SideContextMenu</c>, which stamps the
-/// attribute on its roots) is a hole the plugin's CSS cannot reach. Without it, the plugin's
-/// unlayered scoped utilities (e.g. <c>.hidden</c>) beat the host's layered responsive variants
-/// (e.g. <c>.xl:block</c>) on that chrome and silently collapse it. Scoping-limit elements and
-/// their descendants are excluded from the scope. Host components that <i>contain</i> plugin
-/// content (e.g. <c>PluginPageShell</c>) cannot use this — excluding them would orphan the plugin
-/// content inside — so they use host-namespaced <c>wc-*</c> classes instead of shared utilities.
-/// </para>
-///
-/// <para>
-/// At-rules that are illegal or pointless nested inside <c>@scope</c> are hoisted back to the top
-/// level: <c>@import</c>/<c>@charset</c>/<c>@namespace</c> (must lead the sheet), <c>@property</c>
-/// (custom-property registrations are document-global), <c>@keyframes</c> and <c>@font-face</c>
-/// (global by name). <c>:root</c>/<c>:host</c> token definitions are also kept global so a plugin's
-/// design tokens resolve even if the host doesn't define them. Everything else is scoped.
-/// </para>
+/// Limits the stylesheet of a plugin to its own content (<c>data-iw4m-plugin</c>) with <c>@scope</c>, except for
+/// components of the webfront in it (<c>data-iw4m-host</c>). Both use the same class names, and with cascade
+/// layers one always overrides the other. Rules that can't be scoped, like <c>@keyframes</c> and <c>:root</c>, stay global
 /// </summary>
 public static class PluginCssScoper
 {

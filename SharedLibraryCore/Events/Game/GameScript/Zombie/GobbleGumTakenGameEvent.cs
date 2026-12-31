@@ -3,15 +3,8 @@ using Data.Models.Client;
 namespace SharedLibraryCore.Events.Game.GameScript.Zombie;
 
 /// <summary>
-/// Fired when a player grabs a T7 Gobble Gum from a BGB machine (the "take"
-/// branch of the machine flow). Wire shape:
-/// <c>GSE;ZP;{player};gum;take;{bgbName};{cost}</c>.
+/// A player took a gobble gum from a machine. <c>GSE;ZP;{player};gum;take;{bgbName};{cost}</c>
 /// </summary>
-/// <remarks>
-/// "Leave" (player walks away without grabbing) has no engine notify, so it is
-/// not surfaced. Activated-gum consumption is a separate event —
-/// <see cref="GobbleGumActivatedGameEvent"/>.
-/// </remarks>
 public class GobbleGumTakenGameEvent : ClientGameEvent
 {
     public EFClient Buyer => Origin;

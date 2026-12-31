@@ -1,45 +1,20 @@
+using Data.Models;
 using Microsoft.AspNetCore.Components;
 using WebfrontCore.Core.Services;
 
 namespace WebfrontCore.Components.Features.Home.Components;
 
-public partial class ServerActivitySparkline : ComponentBase
+/// <summary>
+/// How long everybody played on the servers of a game, or on all servers
+/// </summary>
+public partial class ServerActivitySparkline
 {
     [Inject] public required IWebfrontDataService DataService { get; set; }
-    [Inject] public required AppState AppState { get; set; }
-    [Inject] public required ILogger<ServerActivitySparkline> Logger { get; set; }
 
-    [Parameter] public Data.Models.Reference.Game? Game { get; set; }
+    [Parameter] public Reference.Game? Game { get; set; }
 
-    private IReadOnlyList<double> _activityData = new List<double>(new double[30]);
-    private TimeSpan _totalPlaytime;
-    private Data.Models.Reference.Game? _previousGame;
-    private bool _initialized;
+    private IReadOnlyList<TimeSpan> _dailyPlaytime = [];
 
-    protected override async Task OnParametersSetAsync()
-    {
-        if (!_initialized || _previousGame != Game)
-        {
-            _initialized = true;
-            _previousGame = Game;
-            await LoadActivityDataAsync();
-        }
-    }
-
-    private async Task LoadActivityDataAsync()
-    {
-        try
-        {
-            var result = await DataService.GetServerActivitySparklineAsync(Game, CancellationToken.None);
-
-            _activityData = result.DailyPlayTimeMinutes;
-            _totalPlaytime = TimeSpan.FromMinutes(result.TotalPlaytimeMinutes);
-        }
-        catch (Exception ex)
-        {
-            Logger.LogError(ex, "Error loading server activity sparkline data");
-            _activityData = new List<double>(new double[30]);
-            _totalPlaytime = TimeSpan.Zero;
-        }
-    }
+    protected override async Task OnParametersSetAsync() =>
+        _dailyPlaytime = await DataService.GetDailyPlaytimeAsync(Game);
 }

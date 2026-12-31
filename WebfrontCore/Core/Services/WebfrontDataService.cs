@@ -1227,6 +1227,9 @@ public class WebfrontDataService : IWebfrontDataService
         return commands;
     }
 
+    public Task<IReadOnlyList<TimeSpan>> GetDailyPlaytimeAsync(Reference.Game? game = null) =>
+        _serverDataViewer.DailyPlaytimeAsync(game);
+
     public async Task<InteractionResponse?> GetInteractionAsync(string interactionName,
         string? query = null)
     {
@@ -1457,11 +1460,6 @@ public class WebfrontDataService : IWebfrontDataService
             _appConfig.MaxClientHistoryTime);
 
         return clientCountSnapshots;
-    }
-
-    public async Task<ServerActivitySparklineResult> GetServerActivitySparklineAsync(Reference.Game? game = null, CancellationToken token = default)
-    {
-        return await _serverDataViewer.GetServerActivityAsync(game, 30, token);
     }
 
     public async Task<InteractionResponse?> GetInteractionAsync(string interactionName,

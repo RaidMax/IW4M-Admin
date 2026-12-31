@@ -14,18 +14,17 @@ using SharedLibraryCore;
 using SharedLibraryCore.Configuration;
 using ILogger = Serilog.ILogger;
 
-namespace IW4MAdmin.Application.Extensions;
-
-public static class StartupExtensions
+namespace IW4MAdmin.Application.Extensions
 {
-    private static ILogger _defaultLogger;
-    private static readonly LoggingLevelSwitch LevelSwitch = new();
-    private static readonly LoggingLevelSwitch MicrosoftLevelSwitch = new();
-    private static readonly LoggingLevelSwitch SystemLevelSwitch = new();
-
-    extension(IServiceCollection services)
+    public static class StartupExtensions
     {
-        public IServiceCollection AddBaseLogger(ApplicationConfiguration appConfig)
+        private static ILogger _defaultLogger;
+        private static readonly LoggingLevelSwitch LevelSwitch = new();
+        private static readonly LoggingLevelSwitch MicrosoftLevelSwitch = new();
+        private static readonly LoggingLevelSwitch SystemLevelSwitch = new();
+
+        public static IServiceCollection AddBaseLogger(this IServiceCollection services,
+            ApplicationConfiguration appConfig)
         {
             if (_defaultLogger == null)
             {
@@ -49,8 +48,8 @@ public static class StartupExtensions
                     loggerConfig = loggerConfig.WriteTo.Console(
                             outputTemplate:
                             "[{Timestamp:HH:mm:ss} {Server} {Level:u3}] {Message:lj}{NewLine}{Exception}")
-                        .MinimumLevel.Override("Microsoft", LogEventLevel.Information)
-                        .MinimumLevel.Debug();
+                            .MinimumLevel.Override("Microsoft", LogEventLevel.Information)
+                            .MinimumLevel.Debug();
                 }
 
                 _defaultLogger = loggerConfig.CreateLogger();
@@ -71,7 +70,8 @@ public static class StartupExtensions
             return services;
         }
 
-        public IServiceCollection AddDatabaseContextOptions(ApplicationConfiguration appConfig)
+        public static IServiceCollection AddDatabaseContextOptions(this IServiceCollection services,
+            ApplicationConfiguration appConfig)
         {
             var activeProvider = appConfig.DatabaseProvider?.ToLower();
 

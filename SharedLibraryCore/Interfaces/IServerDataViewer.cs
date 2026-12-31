@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -50,12 +50,11 @@ namespace SharedLibraryCore.Interfaces
         Task<int> RankedClientsCountAsync(long? serverId = null, CancellationToken token = default);
 
         /// <summary>
-        ///     Retrieves aggregated daily playtime for the server activity sparkline (last N days), by game.
+        ///     Retrieves how long everybody played together on each of the last 30 days (UTC), the oldest first and today last
         /// </summary>
-        /// <param name="gameCode">Optional game to filter by</param>
-        /// <param name="days">Number of days (default 30)</param>
+        /// <param name="gameCode"><see cref="Reference.Game"/>, or null for all games</param>
         /// <param name="token">CancellationToken</param>
-        /// <returns>Daily playtime minutes and total for the period</returns>
-        Task<ServerActivitySparklineResult> GetServerActivityAsync(Reference.Game? gameCode = null, int days = 30, CancellationToken token = default);
+        /// <returns></returns>
+        Task<IReadOnlyList<TimeSpan>> DailyPlaytimeAsync(Reference.Game? gameCode = null, CancellationToken token = default);
     }
 }

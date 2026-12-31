@@ -706,8 +706,8 @@ namespace IW4MAdmin.Application
 
                 catch (ServerException e) when (!AllowOfflineServers)
                 {
-                    Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["SERVER_ERROR_UNFIXABLE"].FormatExt($"[{configuration.IPAddress}:{configuration.Port}]"));
-                    using (LogContext.PushProperty("Server", $"{configuration.IPAddress}:{configuration.Port}"))
+                    Console.WriteLine(Utilities.CurrentLocalization.LocalizationIndex["SERVER_ERROR_UNFIXABLE"].FormatExt($"[{configuration.Endpoint}]"));
+                    using (LogContext.PushProperty("Server", configuration.Endpoint))
                     {
                         _logger.LogError(e, "Unexpected exception occurred during initialization");
                     }
@@ -718,7 +718,7 @@ namespace IW4MAdmin.Application
                 catch (Exception e) when (AllowOfflineServers && serverInstance is not null &&
                                           !_isRunningTokenSource.IsCancellationRequested)
                 {
-                    var serverKey = $"{configuration.IPAddress}:{configuration.Port}";
+                    var serverKey = configuration.Endpoint;
                     _offlineServers[serverKey] = serverInstance;
                     Console.WriteLine($"Server [{serverKey}] is offline. IW4MAdmin will start monitoring it when it comes online");
                     _logger.LogWarning(e, "Server {ServerKey} is offline, waiting for it to come online", serverKey);
@@ -1082,7 +1082,7 @@ namespace IW4MAdmin.Application
         
         public async Task<Server> AddServerAsync(ServerConfiguration config, bool persistConfig = true, CancellationToken token = default)
         {
-            var serverKey = $"{config.IPAddress}:{config.Port}";
+            var serverKey = config.Endpoint;
             
             // Check if server already exists
             if (_servers.ContainsKey(serverKey))
@@ -1253,7 +1253,7 @@ namespace IW4MAdmin.Application
             }
             
             var updatedServers = _appConfig.Servers
-                .Where(s => $"{s.IPAddress}:{s.Port}" != $"{server.ListenAddress}:{server.ListenPort}")
+                .Where(s => s.Endpoint != $"{server.ListenAddress}:{server.ListenPort}")
                 .ToArray();
             
             _appConfig.Servers = updatedServers;
@@ -1323,7 +1323,7 @@ namespace IW4MAdmin.Application
 
             // Build configured server IDs
             var configuredServerIds = configuredServers
-                .Select(s => $"{s.IPAddress}:{s.Port}")
+                .Select(server => server.Endpoint)
                 .ToHashSet();
 
             // Find servers to remove (in current but not in config)
@@ -1337,8 +1337,8 @@ namespace IW4MAdmin.Application
 
             // Find servers to add (in config but not current)
             var serversToAdd = configuredServers
-                .Where(s => !currentServerIds.Contains($"{s.IPAddress}:{s.Port}") &&
-                            !_offlineServers.ContainsKey($"{s.IPAddress}:{s.Port}"))
+                .Where(s => !currentServerIds.Contains(s.Endpoint) &&
+                            !_offlineServers.ContainsKey(s.Endpoint))
                 .ToList();
 
             // Remove servers that are no longer in config

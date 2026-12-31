@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 using SharedLibraryCore.Configuration.Attributes;
 using SharedLibraryCore.Configuration.Extensions;
 using SharedLibraryCore.Interfaces;
@@ -48,6 +49,12 @@ namespace SharedLibraryCore.Configuration
         [ConfigurationOptional]
         public string CustomHostname { get; set; }
         public string PerformanceBucketCode { get; set; }
+
+        /// <summary>
+        /// What tells one configured server from another
+        /// </summary>
+        [JsonIgnore]
+        public string Endpoint => $"{IPAddress}:{Port}";
 
         public IBaseConfiguration Generate()
         {

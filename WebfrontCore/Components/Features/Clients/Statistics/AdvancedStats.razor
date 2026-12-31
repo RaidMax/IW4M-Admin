@@ -150,32 +150,12 @@
                     @RenderStatCard(AppState.Loc("WEBFRONT_ADV_STATS_TOTAL_ACTIVE_TIME"), Stats.ActiveTime?.HumanizeForCurrentCulture())
                 </div>
 
-                @{
-                    var metricGroups = Stats.CustomMetrics
-                        .GroupBy(m => string.IsNullOrEmpty(m.Extra) ? "General" : m.Extra)
-                        .OrderBy(g => g.Key switch
-                        {
-                            "Zombie Combat" => 0,
-                            "Zombie Economy" => 1,
-                            "Zombie Progress" => 2,
-                            "Zombie Averages" => 3,
-                            _ => 99
-                        })
-                        .ToList();
-                }
-
-                @foreach (var group in metricGroups)
+                @foreach (var group in Stats.CustomMetrics.GroupBy(metric => metric.Extra ?? string.Empty))
                 {
                     <div class="space-y-3">
                         <div class="flex items-center gap-2">
-                            <i class="ph @(group.Key switch {
-                                "Zombie Combat" => "ph-crosshair",
-                                "Zombie Economy" => "ph-coins",
-                                "Zombie Progress" => "ph-trophy",
-                                "Zombie Averages" => "ph-chart-line",
-                                _ => "ph-squares-four"
-                            }) text-primary text-sm"></i>
-                            <h4 class="text-xs font-bold uppercase tracking-widest text-muted">@group.Key</h4>
+                            <i class="ph ph-squares-four text-primary text-sm"></i>
+                            <h4 class="text-xs font-bold uppercase tracking-widest text-muted">@(group.Key.Length > 0 ? group.Key : AppState.Loc("WEBFRONT_ADV_STATS_GENERAL"))</h4>
                         </div>
                         <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
                             @foreach (var metric in group)
@@ -186,15 +166,13 @@
                     </div>
                 }
 
-                @* Zombie match history is provided by the ZombieStatsPremium plugin via a render slot,
-                   so the host carries no zombie reference. Renders nothing without the plugin. *@
                 <PluginRenderSlot Slot="RenderSlots.ClientAdvancedStats"
                                   Params="@(new ClientAdvancedStatsParams { ClientId = ClientId, ServerId = serverId })"/>
 
                 <!-- Bottom Section: Models & Tables -->
                 <div class="flex items-center gap-3">
                     <i class="ph ph-chart-bar text-lg text-primary"></i>
-                    <h4 class="text-lg font-bold text-foreground">Combat Breakdown</h4>
+                    <h4 class="text-lg font-bold text-foreground">@AppState.Loc("WEBFRONT_ADV_STATS_COMBAT_BREAKDOWN")</h4>
                 </div>
                 <div class="grid grid-cols-1 2xl:grid-cols-2 gap-8">
                     <!-- Hit Locations -->

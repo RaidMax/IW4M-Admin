@@ -15,6 +15,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SharedLibraryCore.Configuration;
 
+// plugins are built against the published SharedLibraryCore, whose version can be above the one here. IW4MAdmin does the same
+AppDomain.CurrentDomain.AssemblyResolve += (_, missing) => AppDomain.CurrentDomain.GetAssemblies()
+    .FirstOrDefault(assembly => assembly.GetName().Name == new AssemblyName(missing.Name).Name);
+
 if (args is ["--package", var packageDirectory])
 {
     await PackagedCompilerChecks.Run(packageDirectory);

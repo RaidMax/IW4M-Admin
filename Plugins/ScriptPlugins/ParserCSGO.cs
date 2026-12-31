@@ -1,4 +1,4 @@
-#:package RaidMax.IW4MAdmin.SharedLibraryCore@2026.1.6.1
+#:package RaidMax.IW4MAdmin.SharedLibraryCore@2026.12.31.1-preview
 
 using SharedLibraryCore;
 using SharedLibraryCore.Database.Models;

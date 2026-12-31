@@ -16,8 +16,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\..\SharedLibraryCore\SharedLibraryCore.csproj" PrivateAssets="All" Private="false" />
-        <ProjectReference Include="..\..\Data\Data.csproj" PrivateAssets="All" Private="false" />
+        <PackageReference Include="RaidMax.IW4MAdmin.SharedLibraryCore" Version="2026.12.31.1-preview" PrivateAssets="All" />
     </ItemGroup>
 
 </Project>

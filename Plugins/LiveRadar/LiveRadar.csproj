@@ -17,22 +17,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <!-- host-provided at runtime: not copied to output (Private=false) and excluded from the .zip by the
-             bundle targets (by filename). same pattern the other in-repo plugins use. -->
-        <ProjectReference Include="..\..\Data\Data.csproj" PrivateAssets="All">
-            <Private>false</Private>
-        </ProjectReference>
-        <ProjectReference Include="..\..\SharedLibraryCore\SharedLibraryCore.csproj" PrivateAssets="All">
-            <Private>false</Private>
-        </ProjectReference>
-        <ProjectReference Include="..\..\WebCommon\WebCommon.csproj" PrivateAssets="All">
-            <Private>false</Private>
-        </ProjectReference>
+        <PackageReference Include="RaidMax.IW4MAdmin.SharedLibraryCore" Version="2026.12.31.1-preview" PrivateAssets="All" />
     </ItemGroup>
-
-    <!-- TEMPORARY: until the SharedLibraryCore package ships the bundle targets, import them from the local
-         checkout. Once published, a package reference is enough — delete this line. -->
-    <Import Project="..\..\SharedLibraryCore\Packaging\RaidMax.IW4MAdmin.SharedLibraryCore.targets"
-            Condition="Exists('..\..\SharedLibraryCore\Packaging\RaidMax.IW4MAdmin.SharedLibraryCore.targets')"/>
 
 </Project>

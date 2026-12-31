@@ -84,7 +84,7 @@ namespace IW4MAdmin.Application
             {
                 var libraryName = eventArgs.Name.Split(",").First();
 
-                var overrides = new[] { nameof(SharedLibraryCore), nameof(Stats) };
+                var overrides = new[] { nameof(SharedLibraryCore), nameof(Stats), nameof(WebCommon) };
                 if (!overrides.Contains(libraryName))
                 {
                     return AppDomain.CurrentDomain.GetAssemblies()

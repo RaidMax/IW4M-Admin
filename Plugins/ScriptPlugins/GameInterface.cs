@@ -1,4 +1,4 @@
-#:package RaidMax.IW4MAdmin.SharedLibraryCore@2026.3.22.1-preview
+#:package RaidMax.IW4MAdmin.SharedLibraryCore@2026.12.31.1-preview
 
 using System;
 using System.Collections.Concurrent;

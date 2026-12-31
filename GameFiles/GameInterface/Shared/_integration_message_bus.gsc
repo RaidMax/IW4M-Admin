@@ -1,11 +1,6 @@
 /*********************************************************************************
- * This script is optional. It is for servers behind a Plulocity proxy, whose    *
- * agent provides plulocity_send and plulocity_receive. A server without the     *
- * agent cannot load it, so do not put it on any other.                          *
- *                                                                               *
- * It has the game interface exchange messages with IW4MAdmin as they come,      *
- * instead of dvars that are asked for several times a second. Nothing has to    *
- * be set for it: put it in the same folder as _integration_base.gsc.            *
+ * Optional: messages instead of dvars. Only for servers behind a Plulocity      *
+ * proxy, as others cannot load it. Goes beside _integration_base.gsc.           *
  *********************************************************************************/
 
 Init()

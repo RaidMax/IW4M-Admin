@@ -1789,11 +1789,8 @@ function shared_GenerateJoinTeamString( isSpectator )
 
 /*********************************************************************************
  * The commands that work the same way in every game. What differs is in         *
- * level.overrideMethods, or replaced by the game's own script, which also adds  *
- * the commands that only that game has.                                         *
- *                                                                               *
- * Every command gets the event, with event.origin as who used it, and its data. *
- * self is that player, or the target if it was added to run as the target.      *
+ * level.overrideMethods. self is who used the command (event.origin), or the    *
+ * target if it was added to run as the target.                                  *
  *********************************************************************************/
 
 function commands_Init()
@@ -2654,12 +2651,8 @@ function commands_EndRoundImpl( event, data )
 }
 
 /*********************************************************************************
- * The commands that only zombies has, for World at War, Black Ops and Black     *
- * Ops II. It does nothing in multiplayer.                                       *
- *                                                                               *
- * The maps do not all come with the same scripts, so a game's own script puts   *
- * the functions it found into level.integrationZombies. A command without its   *
- * function tells that it is not available.                                      *
+ * The commands for zombies in World at War, Black Ops and Black Ops II. A game's*
+ * own script puts the functions it found into level.integrationZombies.         *
  *********************************************************************************/
 
 function zombies_Init()

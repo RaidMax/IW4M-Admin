@@ -71,8 +71,7 @@ namespace IW4MAdmin.Application.Migration
         }
 
         /// <summary>
-        /// The games of each game interface command were saved when it was first used, which would keep it from the games it
-        /// has been added to since. Clears those lists once, when updating from a version that had only the commands below.
+        /// Clears the saved games of the game interface's older commands once, as those would keep out the games added since.
         /// A list that the owner has changed stays
         /// </summary>
         public static void ClearGameInterfaceGames20261229(CommandConfiguration config)

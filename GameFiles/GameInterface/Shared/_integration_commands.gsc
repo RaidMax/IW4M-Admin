@@ -1,10 +1,7 @@
 /*********************************************************************************
  * The commands that work the same way in every game. What differs is in         *
- * level.overrideMethods, or replaced by the game's own script, which also adds  *
- * the commands that only that game has.                                         *
- *                                                                               *
- * Every command gets the event, with event.origin as who used it, and its data. *
- * self is that player, or the target if it was added to run as the target.      *
+ * level.overrideMethods. self is who used the command (event.origin), or the    *
+ * target if it was added to run as the target.                                  *
  *********************************************************************************/
 
 Init()

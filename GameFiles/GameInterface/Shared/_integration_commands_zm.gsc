@@ -1,10 +1,6 @@
 /*********************************************************************************
- * The commands that only zombies has, for World at War, Black Ops and Black     *
- * Ops II. It does nothing in multiplayer.                                       *
- *                                                                               *
- * The maps do not all come with the same scripts, so a game's own script puts   *
- * the functions it found into level.integrationZombies. A command without its   *
- * function tells that it is not available.                                      *
+ * The commands for zombies in World at War, Black Ops and Black Ops II. A game's*
+ * own script puts the functions it found into level.integrationZombies.         *
  *********************************************************************************/
 
 Init()

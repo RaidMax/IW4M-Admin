@@ -23,6 +23,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -114,6 +115,9 @@ namespace IW4MAdmin.Application
 
             Console.CancelKeyPress += OnCancelKey;
             AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+            // from "docker stop" or a closed console. Since .NET 10 they end the process without ProcessExit
+            using var onTerminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnTerminate);
+            using var onHangup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, OnTerminate);
             AppDomain.CurrentDomain.UnhandledException += GlobalExceptionHandler.OnUnhandledException;
             TaskScheduler.UnobservedTaskException += GlobalExceptionHandler.OnUnobservedTaskException;
 
@@ -175,6 +179,13 @@ namespace IW4MAdmin.Application
             // Prevent the OS from terminating the process, allowing our cleanup to run.
             e.Cancel = true;
             await PerformShutdownAsync();
+        }
+
+        /// <summary>The process ends when this returns, so it waits for the shutdown</summary>
+        private static void OnTerminate(PosixSignalContext context)
+        {
+            Utilities.DefaultLogger.LogDebug("{Signal} received, performing synchronous shutdown", context.Signal);
+            PerformShutdownAsync().GetAwaiter().GetResult();
         }
 
         /// <summary>
@@ -713,6 +724,7 @@ namespace IW4MAdmin.Application
                 .AddSingleton<IServerDataViewer, ServerDataViewer>()
                 .AddSingleton<IServerDataCollector, ServerDataCollector>()
                 .AddTransient<IServerStateChecker, ServerStateChecker>()
+                .AddTransient<ProxiedPlayers>()
                 .AddSingleton<IGeoLocationService>(serviceProvider =>
                     new GeoLocationService(Path.Join(".", "Resources", "GeoLite2-Country.mmdb"),
                         serviceProvider.GetRequiredService<IMasterApi>(),
@@ -725,6 +737,8 @@ namespace IW4MAdmin.Application
                 .AddSingleton<IInteractionRegistration, InteractionRegistration>()
                 .AddSingleton<ICustomStatsRegistration, CustomStatsRegistration>()
                 .AddSingleton<IRemoteCommandService, RemoteCommandService>()
+                .AddSingleton(TimeProvider.System)
+                .AddSingleton<IServerNetworks, ServerNetworks>()
                 .AddSingleton(new ConfigurationWatcher())
                 .AddSingleton(typeof(IConfigurationHandlerV2<>), typeof(BaseConfigurationHandlerV2<>))
                 .AddSingleton(typeof(IPluginDataStore<>), typeof(PluginDataStore<>))

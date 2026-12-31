@@ -351,6 +351,7 @@ public class Program
         app.UseStatusCodePagesWithReExecute("/NotFound", createScopeForStatusCodePages: true);
         app.UseAntiforgery();
         app.UseRateLimiter();
+        app.UseMiddleware<RawInteractionDocument>();
         // serve user provided files
         app.UseStaticFiles();
 

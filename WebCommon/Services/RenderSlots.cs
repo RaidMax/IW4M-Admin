@@ -1,5 +1,3 @@
-using SharedLibraryCore.Dtos;
-
 namespace WebCommon.Services;
 
 /// <summary>
@@ -37,34 +35,19 @@ public static class RenderSlots
     /// mobile detail panel (distinguished by <see cref="ServerCardParams.Variant"/>).
     /// </summary>
     public static readonly RenderSlot<ServerCardParams> ServerCard = new("server-card");
-}
 
-/// <summary>Parameter contract for the <see cref="RenderSlots.ClientAdvancedStats"/> slot.</summary>
-public sealed record ClientAdvancedStatsParams
-{
-    /// <summary>The profile owner's client id.</summary>
-    public required int ClientId { get; init; }
+    /// <summary>
+    /// Server card, a full-width section between its header and its players.
+    /// </summary>
+    public static readonly RenderSlot<ServerCardParams> ServerCardDetails = new("server-card-details");
 
-    /// <summary>The stats server scope (server endpoint), or null for the aggregate/all-servers view.</summary>
-    public string? ServerId { get; init; }
-}
+    /// <summary>
+    /// Scoreboard, between its title and its players.
+    /// </summary>
+    public static readonly RenderSlot<ScoreboardParams> ScoreboardDetails = new("scoreboard-details");
 
-/// <summary>Placement of a <see cref="RenderSlots.ServerCard"/> widget within the server card.</summary>
-public enum ServerCardVariant
-{
-    /// <summary>Desktop header row (compact, typically interactive).</summary>
-    Desktop,
-
-    /// <summary>Mobile detail panel row (static).</summary>
-    Mobile
-}
-
-/// <summary>Parameter contract for the <see cref="RenderSlots.ServerCard"/> slot.</summary>
-public sealed record ServerCardParams
-{
-    /// <summary>The server the card represents.</summary>
-    public required ServerInfo Server { get; init; }
-
-    /// <summary>Where in the card this instance renders.</summary>
-    public ServerCardVariant Variant { get; init; } = ServerCardVariant.Desktop;
+    /// <summary>
+    /// Beside the name of a player who is on a server, on the server card and the scoreboard. Keep it small.
+    /// </summary>
+    public static readonly RenderSlot<ServerPlayerParams> ServerPlayer = new("server-player");
 }

@@ -46,7 +46,7 @@ namespace SharedLibraryCore
         /// </summary>
         public static string ToNormalizedBundlePath(this string path) => path.Replace('\\', '/').TrimStart('/');
 
-        public static Encoding EncodingType;
+        public static Encoding EncodingType = CodePagesEncodingProvider.Instance.GetEncoding("windows-1252");
         public static Layout CurrentLocalization = new Layout(new Dictionary<string, string>());
 
         public static TimeSpan DefaultCommandTimeout { get; set; } = new(0, 0, IsDevelopment ? 360 : 25);
@@ -896,6 +896,8 @@ namespace SharedLibraryCore
                 
                 server.Manager.QueueEvent(new ServerStatusReceiveEvent
                 {
+                    Server = server,
+                    Source = server,
                     Response = response
                 });
                 
@@ -1317,7 +1319,8 @@ namespace SharedLibraryCore
 
             var serverConfig = appConfig.Servers?
                 .FirstOrDefault(configServer =>
-                    configServer.IPAddress == server.ListenAddress && configServer.Port == server.ListenPort);
+                    configServer.IPAddress == server.ListenAddress && configServer.Port == server.ListenPort)
+                ?? server.ServerConfig; // of one that a plugin added
 
             var allRules = appConfig.GlobalRules?.ToList() ?? new List<string>();
             if (serverConfig?.Rules != null)

@@ -34,6 +34,17 @@ public class Plugin : IPluginV2
             _loginStates.AuthorizedClients.TryRemove(clientEvent.Client.ClientId, out _);
             return Task.CompletedTask;
         };
+        IManagementEventSubscriptions.ClientMoved += (moveEvent, _) =>
+        {
+            // the login goes along
+            if (moveEvent.Move.PreviousClient is { } previous)
+            {
+                moveEvent.Client.SetAdditionalProperty(LoginStates.LoginKey,
+                    previous.GetAdditionalProperty<bool>(LoginStates.LoginKey));
+            }
+
+            return Task.CompletedTask;
+        };
     }
 
     public static void RegisterDependencies(IServiceCollection serviceCollection)
@@ -44,8 +55,10 @@ public class Plugin : IPluginV2
 
     private Task OnClientStateInitialized(ClientStateInitializeEvent clientEvent, CancellationToken token)
     {
-        _loginStates.AuthorizedClients.TryAdd(clientEvent.Client.ClientId, false);
-        clientEvent.Client.SetAdditionalProperty(LoginStates.LoginKey, false);
+        var client = clientEvent.Client;
+
+        _loginStates.AuthorizedClients.TryAdd(client.ClientId, false);
+        client.SetAdditionalProperty(LoginStates.LoginKey, false);
 
         return Task.CompletedTask;
     }
@@ -80,7 +93,8 @@ public class Plugin : IPluginV2
                 return true;
             }
 
-            if (!_loginStates.AuthorizedClients[gameEvent.Origin.ClientId])
+            // whoever is not known to have logged in has not. An exception here would let them through
+            if (!_loginStates.AuthorizedClients.TryGetValue(gameEvent.Origin.ClientId, out var hasLoggedIn) || !hasLoggedIn)
             {
                 return false;
             }

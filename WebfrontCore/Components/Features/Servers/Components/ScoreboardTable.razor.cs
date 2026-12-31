@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Components;
 using SharedLibraryCore.Database.Models;
+using WebCommon.Services;
 using WebfrontCore.Core.Services;
 using WebfrontCore.Components.Features.Servers.Models;
 
@@ -41,7 +42,22 @@ public partial class ScoreboardTable
     {
         // Clear cache when Model changes (for live updates)
         _sortedClientsCache = null;
+
+        // the scoreboard page keeps this component when it goes to another server
+        if (_filteredServerId != Model.ServerId)
+        {
+            _filteredServerId = Model.ServerId;
+            PlayerFilter.Clear();
+        }
     }
+
+    private string? _filteredServerId;
+
+    private PlayerFilter PlayerFilter => field ??= new PlayerFilter(() =>
+    {
+        _sortedClientsCache = null;
+        StateHasChanged();
+    });
 
     private IEnumerable<ClientScoreboardInfo> GetSortedClients()
     {
@@ -59,9 +75,11 @@ public partial class ScoreboardTable
             _ => c => c.Score
         };
 
+        var visible = Model.ClientInfo.Where(client => PlayerFilter.Includes((int)client.ClientId));
+
         return Descending
-            ? Model.ClientInfo.OrderByDescending(keySelector)
-            : Model.ClientInfo.OrderBy(keySelector);
+            ? visible.OrderByDescending(keySelector)
+            : visible.OrderBy(keySelector);
     }
 
     private void Sort(string key)

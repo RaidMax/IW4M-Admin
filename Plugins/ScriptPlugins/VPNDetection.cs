@@ -67,6 +67,7 @@ public class VpnDetectionPlugin : IPluginV2
         _providers = providers;
 
         IManagementEventSubscriptions.ClientStateAuthorized += OnClientAuthorized;
+        IManagementEventSubscriptions.ClientMoved += OnClientMoved;
 
         RegisterInteractions();
 
@@ -193,6 +194,17 @@ public class VpnDetectionPlugin : IPluginV2
         return CheckForVpnAsync(clientEvent.Client, token);
     }
 
+    /// <summary>
+    /// They were checked where they came from, unless they were moved on before the answer was there
+    /// </summary>
+    private Task OnClientMoved(ClientMoveEvent moveEvent, CancellationToken token)
+    {
+        var isPending = moveEvent.Move.PreviousClient is { IsAuthorized: true } previous &&
+                        TimeProvider.System.GetUtcNow().UtcDateTime - previous.ConnectionTime < TimeSpan.FromMinutes(1);
+
+        return isPending && _config.Enabled ? CheckForVpnAsync(moveEvent.Client, token) : Task.CompletedTask;
+    }
+
     private async Task CheckForVpnAsync(EFClient origin, CancellationToken token)
     {
         if (_config.VpnExceptionIds.Contains(origin.ClientId))
@@ -201,7 +213,7 @@ public class VpnDetectionPlugin : IPluginV2
             return;
         }
 
-        if (origin.IPAddressString is null)
+        if (string.IsNullOrEmpty(origin.IPAddressString))
         {
             _logger.LogDebug("{Client} does not have an IP address yet, so we are not checking their VPN status",
                 origin.ToString());
@@ -350,6 +362,7 @@ public class VpnDetectionPlugin : IPluginV2
     public void Dispose()
     {
         IManagementEventSubscriptions.ClientStateAuthorized -= OnClientAuthorized;
+        IManagementEventSubscriptions.ClientMoved -= OnClientMoved;
         _interactionRegistration.UnregisterInteraction(VpnWhitelistKey);
         _interactionRegistration.UnregisterInteraction(VpnAllowListKey);
         _logger.LogInformation("{Name} unloaded", Name);

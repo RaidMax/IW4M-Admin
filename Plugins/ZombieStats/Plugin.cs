@@ -55,6 +55,7 @@ public class Plugin : IPluginV2
         IManagementEventSubscriptions.Unload += OnUnload;
         IManagementEventSubscriptions.ClientStateAuthorized += OnClientAuthorized;
         IManagementEventSubscriptions.ClientStateDisposed += OnClientDisposed;
+        IManagementEventSubscriptions.ClientMoved += OnClientMoved;
         // Periodic per-server client-data poll — used as the reconciliation heartbeat so a
         // player the edge-triggered ClientStateAuthorized path missed still gets tracked
         // (and appears in the live modal) within a poll cycle. See ReconcileConnectedClients.
@@ -169,6 +170,20 @@ public class Plugin : IPluginV2
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Someone who was not authorized before the move is so afterwards, and is only tracked then
+    /// </summary>
+    private async Task OnClientMoved(ClientMoveEvent moveEvent, CancellationToken token)
+    {
+        if (moveEvent.Move.PreviousClient is not { IsAuthorized: true } previous)
+        {
+            return;
+        }
+
+        await OnClientDisposed(new ClientStateDisposeEvent { Client = previous, Source = previous.CurrentServer }, token);
+        await OnClientAuthorized(new ClientStateAuthorizeEvent { Client = moveEvent.Client, Source = moveEvent.Source }, token);
     }
 
     private async Task OnClientDisposed(ClientStateDisposeEvent clientEvent, CancellationToken token)

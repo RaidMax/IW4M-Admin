@@ -1,5 +1,6 @@
 using System.Collections.Generic;
-using System.Threading.Tasks;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using SharedLibraryCore;
 using SharedLibraryCore.Events.Game;
 using SharedLibraryCore.Interfaces;
@@ -13,14 +14,9 @@ internal sealed class MatchHeaderReader(IGameLogReader reader, ISet<string> roun
     private (string Map, string Mode, long? StartTime)? _match;
     private long _lastTime;
 
-    public long Length => reader.Length;
-    public int UpdateInterval => reader.UpdateInterval;
-
-    public async Task<IEnumerable<GameEvent>> ReadEventsFromLog(long fileSizeDiff, long startPosition, Server server)
+    public async IAsyncEnumerable<GameEvent> ReadEventsAsync(Server server, [EnumeratorCancellation] CancellationToken token)
     {
-        var events = await reader.ReadEventsFromLog(fileSizeDiff, startPosition, server);
-        var result = new List<GameEvent>();
-        foreach (var gameEvent in events)
+        await foreach (var gameEvent in reader.ReadEventsAsync(server, token))
         {
             if (gameEvent is MatchEndEvent || gameEvent.GameTime < _lastTime)
             {
@@ -44,9 +40,7 @@ internal sealed class MatchHeaderReader(IGameLogReader reader, ISet<string> roun
                 _match = (map, mode, start.GameTime);
             }
 
-            result.Add(gameEvent);
+            yield return gameEvent;
         }
-
-        return result;
     }
 }

@@ -11,6 +11,7 @@
       <ProjectReference Include="..\Plugins\LiveRadar\LiveRadar.csproj" ReferenceOutputAssembly="false" Private="false" />
       <ProjectReference Include="..\Plugins\Login\Login.csproj" ReferenceOutputAssembly="false" Private="false" />
       <ProjectReference Include="..\Plugins\Mute\Mute.csproj" ReferenceOutputAssembly="false" Private="false" />
+      <ProjectReference Include="..\Plugins\Plulocity\Plulocity.csproj" ReferenceOutputAssembly="false" Private="false" />
       <ProjectReference Include="..\Plugins\ProfanityDeterment\ProfanityDeterment.csproj" ReferenceOutputAssembly="false" Private="false" />
       <ProjectReference Include="..\Plugins\Stats\Stats.csproj" ReferenceOutputAssembly="false" Private="false" />
       <ProjectReference Include="..\Plugins\Welcome\Welcome.csproj" ReferenceOutputAssembly="false" Private="false" />

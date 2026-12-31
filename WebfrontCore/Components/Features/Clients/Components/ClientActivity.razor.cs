@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Components;
 using SharedLibraryCore.Dtos;
+using WebCommon.Services;
 using WebfrontCore.Core.Services;
 
 
@@ -10,6 +11,15 @@ public partial class ClientActivity
     [Inject] public required AppState AppState { get; set; }
     [Inject] public required IActionService ActionService { get; set; }
     [Parameter] public ServerInfo? Model { get; set; }
+    [Parameter] public PlayerFilter? Filter { get; set; }
+
+    private List<PlayerInfo> VisiblePlayers { get; set; } = [];
+
+    protected override void OnParametersSet()
+    {
+        VisiblePlayers = Model?.Players?.Where(player => Filter?.Includes(player.ClientId) ?? true)
+            .OrderByDescending(player => player.Score).ToList() ?? [];
+    }
 
     private List<ClientGroup> GroupedClients => GetGroupedClients();
 

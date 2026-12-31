@@ -16,8 +16,9 @@ public class ParserBOIII : IParserDefinition
         const string version = "[local] ship win64 CODBUILD8-764 (3421987) Mon Dec 16 10:44:20 2019 10d27bef";
 
         var rcon = rconParser.Configuration;
+        // A bot's name that fills its column has no space before the address
         rcon.Status.Pattern =
-            @"^ *([0-9]+) +-?([0-9]+) +((?:[A-Z]+|[0-9]+)) +((?:[a-z]|[0-9]){8,32}|(?:[a-z]|[0-9]){8,32}|bot[0-9]+|(?:[0-9]+)) *(.{0,32}) +(\d{1,3}\.\d{1,3}\.\d{1,3}.\d{1,3}|loopback|unknown|0+.0+)(?:\:-?\d{1,5})? +(-*[0-9]+) *$";
+            @"^ *([0-9]+) +-?([0-9]+) +((?:[A-Z]+|[0-9]+)) +((?:[a-z]|[0-9]){8,32}|(?:[a-z]|[0-9]){8,32}|bot[0-9]+|(?:[0-9]+)) *(.{0,32})(?: +|(?=0\.0\.0\.0:))(\d{1,3}\.\d{1,3}\.\d{1,3}.\d{1,3}|loopback|unknown|0+.0+)(?:\:-?\d{1,5})? +(-*[0-9]+) *$";
         rcon.StatusHeader.Pattern = "num +score +ping +xuid +name +address +qport *";
         rcon.CommandPrefixes.Kick = "clientkick {0}"; // clientkick_for_reason fails over rcon
         rcon.CommandPrefixes.Ban = "clientkick {0}";
@@ -58,6 +59,7 @@ public class ParserBOIII : IParserDefinition
         eventParser.Version = version;
         eventParser.GameName = Server.Game.T7;
         eventParser.Configuration.GameDirectory = "usermaps";
+        eventParser.Configuration.HasSlotNumberedBots = true;
 
         // BOIII logs "InitGame: map mp_apartments; gametype koth;" instead of a dvar dump.
         eventParser.Configuration.RoundBasedGameTypes.UnionWith(["sd", "ctf", "ball", "dom", "escort", "dem"]);

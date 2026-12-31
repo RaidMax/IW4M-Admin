@@ -53,6 +53,7 @@ public class ParserT7 : IParserDefinition
         eventParser.Version = version;
         eventParser.GameName = Server.Game.T7;
         eventParser.Configuration.GameDirectory = "usermaps";
+        eventParser.Configuration.HasSlotNumberedBots = true;
         eventParser.Configuration.Say.Pattern = @"^(chat|chatteam);(?:[0-9]+);([0-9]+);([0-9]+);(.+);(.*)$";
 
     }

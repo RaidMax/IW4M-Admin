@@ -36,6 +36,7 @@ public class ActionService : IActionService
     private readonly IRemoteCommandService _remoteCommandService;
     private readonly IInteractionRegistration _interactionRegistration;
     private readonly ILogger<ActionService> _logger;
+    private readonly IServerNetworks _serverNetworks;
 
     public event Action<string, int?, string, string?> OnOpenAction = delegate { };
 
@@ -67,8 +68,10 @@ public class ActionService : IActionService
     public ActionService(IManager manager, ApplicationConfiguration appConfig, ITranslationLookup localization,
         IMetaServiceV2 metaService, IRemoteCommandService remoteCommandService,
         IEnumerable<IManagerCommand> registeredCommands,
-        IInteractionRegistration interactionRegistration, ILogger<ActionService> logger)
+        IInteractionRegistration interactionRegistration, ILogger<ActionService> logger,
+        IServerNetworks serverNetworks)
     {
+        _serverNetworks = serverNetworks;
         _manager = manager;
         _appConfig = appConfig;
         _localization = localization;
@@ -725,8 +728,11 @@ public class ActionService : IActionService
             return (false, "Server ID is required");
         }
 
-        var server = _manager.Servers.FirstOrDefault(s => $"{s.ListenAddress}:{s.ListenPort}" == serverId);
-        if (server == null)
+        // a message to a network goes to each of its servers, unless it is monitored as one
+        var serverIds = _serverNetworks.GetAll().Where(network => network.Id == serverId)
+            .SelectMany(ServerNetworkMerge.MonitoredIds).DefaultIfEmpty(serverId).ToList();
+        var servers = _manager.Servers.Where(s => serverIds.Contains($"{s.ListenAddress}:{s.ListenPort}")).ToList();
+        if (servers.Count == 0)
         {
             return (false, "Server not found");
         }
@@ -738,13 +744,12 @@ public class ActionService : IActionService
         }
 
         var command = $"{_appConfig.CommandPrefix}{_sayCommandName} {message}";
+        var results = await Task.WhenAll(servers.Select(server =>
+            _remoteCommandService.ExecuteWithResult(origin.ClientId, null, command, [], server)));
 
-        var (success, response) =
-            await _remoteCommandService.ExecuteWithResult(origin.ClientId, null, command, [], server);
-
-        return response == null
-            ? (true, "Message Sent")
-            : (success, string.Join("\n", response.Select(r => r.Response)));
+        return (results.All(result => result.Item1 || result.Item2 is null),
+            string.Join("\n", results.SelectMany(result => result.Item2?.Select(r => r.Response) ?? ["Message Sent"])
+                .Distinct()));
     }
 
     private ActionInfo GetDisableTwoFactorInfo()
@@ -783,6 +788,7 @@ public class ActionService : IActionService
             .Concat(_appConfig.GlobalRules ?? [])
             .Concat(_appConfig.Servers?.SelectMany(server => server.Rules ?? []) ??
                     [])
+            .Concat(_manager.GetServers().SelectMany(server => server.ServerConfig?.Rules ?? []))
             .Distinct()
             .Where(r => !string.IsNullOrEmpty(r))
             .ToDictionary(k => k, k => k);

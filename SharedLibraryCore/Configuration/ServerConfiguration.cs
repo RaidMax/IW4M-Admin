@@ -51,6 +51,13 @@ namespace SharedLibraryCore.Configuration
         public string PerformanceBucketCode { get; set; }
 
         /// <summary>
+        /// If it is in the settings file. Others were added while running, or by a plugin, and stay until whoever added them
+        /// removes them
+        /// </summary>
+        [JsonIgnore]
+        public bool IsInSettings { get; set; }
+
+        /// <summary>
         /// What tells one configured server from another
         /// </summary>
         [JsonIgnore]

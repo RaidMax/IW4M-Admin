@@ -47,6 +47,7 @@ namespace SharedLibraryCore
         protected readonly string CustomSayName;
         protected readonly DefaultSettings DefaultSettings;
         protected readonly ILogger ServerLogger;
+        private readonly IServerNetworks _networks;
         protected List<string> BroadcastMessages;
         protected int ConnectionErrors;
         protected string FSGame;
@@ -86,6 +87,7 @@ namespace SharedLibraryCore
             RConConnectionFactory = rconConnectionFactory;
             ServerLogger = logger;
             DefaultSettings = serviceProvider.GetRequiredService<DefaultSettings>();
+            _networks = serviceProvider.GetRequiredService<IServerNetworks>();
             PerformanceCode = string.IsNullOrWhiteSpace(ServerConfig.PerformanceBucketCode)
                 ? "default"
                 : ServerConfig.PerformanceBucketCode.ToLowerInvariant();
@@ -138,6 +140,28 @@ namespace SharedLibraryCore
         /// Current round, for games that report it. Null when there is none
         /// </summary>
         public int? RoundNumber { get; set; }
+
+        /// <summary>
+        /// Takes the place of the map and gametype where people see them, for a server where those say nothing: one that
+        /// stands for a whole network can say "3 servers". Set by plugins. Null shows the map and gametype.
+        /// </summary>
+        public string StatusText { get; set; }
+
+        /// <summary>
+        /// Where players connect, if that is not where the server is monitored: that of its network. Null means it is the same.
+        /// </summary>
+        public ServerJoinAddress JoinAddress => _networks.Find(this)?.JoinAddress;
+
+        /// <summary>
+        /// Address of the proxy that players come through, if there is one. Set by plugins. The game can list a player
+        /// with it, before it is told their own or for good, and it is never taken for theirs: a ban would hit everyone.
+        /// </summary>
+        public System.Net.IPAddress ProxyAddress { get; set; }
+
+        /// <summary>
+        /// Port players connect to, or null if it is not known
+        /// </summary>
+        public int? JoinPort => JoinAddress is { } address ? address.Port : ListenPort;
 
         public int ClientNum
         {

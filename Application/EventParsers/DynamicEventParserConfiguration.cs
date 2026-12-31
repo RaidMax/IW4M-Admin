@@ -26,6 +26,7 @@ namespace IW4MAdmin.Application.EventParsers
         public ISet<string> RoundBasedGameTypes { get; } = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
         public ParserRegex MapEnd { get; set; }
         public NumberStyles GuidNumberStyle { get; set; } = NumberStyles.HexNumber;
+        public bool HasSlotNumberedBots { get; set; }
 
         public Dictionary<string, EFClient.TeamType> TeamMapping { get; set; } = new();
 

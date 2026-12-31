@@ -74,7 +74,11 @@
 
             <!-- Scrollable List -->
             <div class="max-h-[200px] custom-scrollbar overflow-x-hidden p-1 space-y-0.5 overflow-y-auto">
-                @foreach (var client in Model!.Players!.OrderByDescending(p => p.Score))
+                @if (VisiblePlayers.Count == 0)
+                {
+                    <div class="py-3 text-center text-muted text-xs">@AppState.Loc("WEBFRONT_SCOREBOARD_NO_PLAYERS")</div>
+                }
+                @foreach (var client in VisiblePlayers)
                 {
                     var isSelf = AppState.User?.ClientId == client.ClientId;
                     var ping = GetPingIconAndColor(client.Ping);
@@ -105,6 +109,8 @@
                                     <i class="ph-fill ph-lightning text-accent ml-1.5 text-xs"></i>
                                 </Tooltip>
                             }
+                            <PluginRenderSlot Slot="RenderSlots.ServerPlayer"
+                                              Params="@(new ServerPlayerParams { ServerId = Model.Id, ClientId = client.ClientId })"/>
                         </div>
 
                         <!-- Stats -->

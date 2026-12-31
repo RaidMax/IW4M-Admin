@@ -465,6 +465,14 @@ namespace IW4MAdmin.Application.RConParsers
         private void LogUnreadablePlayer(string statusLine)
         {
             var columns = statusLine.Split(' ', 5, StringSplitOptions.RemoveEmptyEntries);
+
+            // Only keeps the warning below from being logged. A line without a name was not matched either way, and is
+            // normal for someone who has just left. ZMBI is in the ping column
+            if (columns.Take(4).Contains("ZMBI"))
+            {
+                return;
+            }
+
             if (_unreadablePlayers.Count < 100 && _unreadablePlayers.TryAdd(columns.ElementAtOrDefault(3) ?? statusLine, 0))
             {
                 _logger.LogWarning("Could not read a player from the status reply: {StatusLine}", statusLine);

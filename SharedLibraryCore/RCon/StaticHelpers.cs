@@ -44,7 +44,13 @@ namespace SharedLibraryCore.RCon
             ///     get the full server command information
             ///     RCon password is required
             /// </summary>
-            COMMAND_STATUS
+            COMMAND_STATUS,
+
+            /// <summary>
+            ///     execute a command once and wait for what it answers, 10 seconds at most
+            ///     RCon password is required
+            /// </summary>
+            COMMAND_RESPONSE
         }
 
         /// <summary>

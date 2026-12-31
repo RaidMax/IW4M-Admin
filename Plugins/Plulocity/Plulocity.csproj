@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <Version>0.1.0.0</Version>
+        <Authors>MrAmos123</Authors>
+        <Configurations>Debug;Release;Prerelease</Configurations>
+        <RootNamespace>IW4MAdmin.Plugins.Plulocity</RootNamespace>
+
+        <!-- ships as a web bundle like Live Radar, see there -->
+        <IW4MAdminBundle>true</IW4MAdminBundle>
+        <IW4MAdminTailwind>true</IW4MAdminTailwind>
+        <IW4MAdminBundleOutput>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', 'BUILD', 'Plugins'))</IW4MAdminBundleOutput>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\Data\Data.csproj" PrivateAssets="All" Private="false"/>
+        <ProjectReference Include="..\..\SharedLibraryCore\SharedLibraryCore.csproj" PrivateAssets="All" Private="false"/>
+        <ProjectReference Include="..\..\WebCommon\WebCommon.csproj" PrivateAssets="All" Private="false"/>
+    </ItemGroup>
+
+    <Import Project="..\..\SharedLibraryCore\Packaging\RaidMax.IW4MAdmin.SharedLibraryCore.targets"
+            Condition="Exists('..\..\SharedLibraryCore\Packaging\RaidMax.IW4MAdmin.SharedLibraryCore.targets')"/>
+
+</Project>

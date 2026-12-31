@@ -185,6 +185,28 @@ public sealed class PluginTests : IDisposable
         Assert.Equal(new[] { "GetSkillCalculation", "OnClientAuthorized", "UpdateState" }, Enhancer.Calls.Select(c => c.Name));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // everyone hears later that they were let in
+    public async Task A_move_ends_the_tracking_on_one_server_and_starts_it_on_the_next(bool wasAuthorized)
+    {
+        var before = Connect(12345);
+        typeof(EFClient).GetProperty("IsAuthorized")!.SetValue(before, wasAuthorized);
+        var next = Check.Server(new EFServer { ServerId = 2, Port = 28961 }, gametype: "zclassic");
+        var after = new EFClient { NetworkId = 12345, CurrentServer = next };
+        var network = new SharedLibraryCore.Helpers.ServerNetwork { Id = "x", Name = "x", Servers = [] };
+        var member = new SharedLibraryCore.Helpers.ServerNetworkMember { ServerNetworkId = "x", Name = "x" };
+        await Handle("OnClientMoved", new ClientMoveEvent
+        {
+            Client = after, Source = next,
+            Move = new SharedLibraryCore.Helpers.ClientMove { Network = network, From = member, To = member, PreviousClient = before }
+        });
+
+        Assert.Equal(wasAuthorized ? [("OnClientDisposed", before, _server), ("OnClientAuthorized", after, next)] : new List<(string, EFClient, object)>(),
+            Enhancer.Calls.Where(call => call.Name.StartsWith("OnClient")).Select(call => (call.Name, (EFClient)call.Args[0]!, call.Args[1]!)));
+        Assert.Equal(wasAuthorized, after.GetAdditionalProperty<Delegate>("SkillFunction") is not null);
+    }
+
     [Fact]
     public async Task Empty_match_start_clears_old_round_display_before_roster_guard()
     {
@@ -270,6 +292,7 @@ public sealed class PluginTests : IDisposable
                     "Unload" => "OnUnload",
                     "ClientStateAuthorized" => "OnClientAuthorized",
                     "ClientStateDisposed" => "OnClientDisposed",
+                    "ClientMoved" => "OnClientMoved",
                     "ClientDataUpdated" => "OnClientDataUpdated",
                     "ScriptEventTriggered" => "OnScriptEvent",
                     "MatchEnded" => "OnMatchEnded",

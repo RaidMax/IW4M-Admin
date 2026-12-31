@@ -80,8 +80,10 @@ public class WebfrontDataService : IWebfrontDataService
         IEnumerable<IPluginV2> v2Plugins,
         IAnnouncementService announcementService,
         ITwoFactorAuthService twoFactorService,
-        ICustomStatsRegistration customStats)
+        ICustomStatsRegistration customStats,
+        IServerNetworks? serverNetworks = null)
     {
+        _serverNetworks = serverNetworks;
         _manager = manager;
         _serverDataViewer = serverDataViewer;
         _banQueryHelper = banQueryHelper;
@@ -135,9 +137,10 @@ public class WebfrontDataService : IWebfrontDataService
                 MaxClients = server.MaxClients,
                 PrivateClientSlots = server.PrivateClientSlots,
                 GameType = server.GametypeName,
+                StatusText = server.StatusText,
                 ClientHistory = new ClientHistoryInfo
                 {
-                    ClientCounts = GetCombinedClientHistory(
+                    ClientCounts = WithoutReplacedMap(server, GetCombinedClientHistory(
                         history?.ClientCounts?.Select(historyItem => new ClientCountSnapshot
                         {
                             Time = historyItem.Time,
@@ -149,7 +152,7 @@ public class WebfrontDataService : IWebfrontDataService
                         }).ToList(),
                         server.ClientHistory.ClientCounts,
                         _manager.GetApplicationSettings().Configuration().MaxClientHistoryTime
-                    )
+                    ))
                 },
                 Players = server.GetClientsAsList()
                     .Select(client => new
@@ -184,13 +187,9 @@ public class WebfrontDataService : IWebfrontDataService
                 ChatHistory = HasPermission(WebfrontEntity.ChatMessage, WebfrontPermission.Read) ? server.ChatHistory.ToList() : [],
                 Online = !server.Throttled,
                 IPAddress = server.ListenAddress,
-                ExternalIPAddress = server.ResolvedIpEndPoint.Address.IsInternal()
-                    ? _manager.ExternalIPAddress
-                    : server.ListenAddress,
-                ConnectProtocolUrl = server.EventParser.URLProtocolFormat.FormatExt(
-                    server.ResolvedIpEndPoint.Address.IsInternal()
-                        ? _manager.ExternalIPAddress
-                        : server.ListenAddress, server.ListenPort),
+                ExternalIPAddress = JoinIPAddress(server),
+                JoinPort = server.JoinPort,
+                ConnectProtocolUrl = JoinUrl(server),
                 IsZombieServer = server.IsZombieServer(),
                 RoundNumber = server.RoundNumber,
                 RconRoundTripMs = server.LatencyMetrics?.RconRoundTripMs,
@@ -199,11 +198,39 @@ public class WebfrontDataService : IWebfrontDataService
             }).ToList();
     }
 
+    private readonly IServerNetworks? _serverNetworks;
+
+    private IReadOnlyList<ServerNetwork> ServerNetworks => _serverNetworks?.GetAll() ?? [];
+
+    public async Task<List<ServerInfo>> GetServerCardsAsync(Reference.Game? game = null) =>
+        ServerNetworkMerge.Cards(await GetServersAsync(game), ServerNetworks, _appConfig.ServerDataCollectionInterval);
+
+    private async Task<ServerInfo?> GetServerNetwork(string id)
+    {
+        if (ServerNetworks.FirstOrDefault(network => network.Id == id) is not { } network)
+        {
+            return null;
+        }
+
+        var members = new List<ServerInfo>();
+        foreach (var serverId in ServerNetworkMerge.MonitoredIds(network))
+        {
+            if (await GetServer(serverId) is { } member)
+            {
+                members.Add(member);
+            }
+        }
+
+        return members.Count == 0
+            ? null
+            : ServerNetworkMerge.Merge(network, members, _appConfig.ServerDataCollectionInterval);
+    }
+
     public async Task<ServerInfo?> GetServer(string id)
     {
         var server = _manager.GetServers().FirstOrDefault(s => s.Id == id);
         if (server == null)
-            return null;
+            return await GetServerNetwork(id);
 
         // Get complete history (saved + live data)
         var clientHistory = await GetClientHistoryAsync(id);
@@ -219,6 +246,7 @@ public class WebfrontDataService : IWebfrontDataService
             MaxClients = server.MaxClients,
             PrivateClientSlots = server.PrivateClientSlots,
             GameType = server.GametypeName,
+            StatusText = server.StatusText,
             ClientHistory = new ClientHistoryInfo
             {
                 ClientCounts = clientHistory.ToList()
@@ -256,12 +284,9 @@ public class WebfrontDataService : IWebfrontDataService
             ChatHistory = HasPermission(WebfrontEntity.ChatMessage, WebfrontPermission.Read) ? server.ChatHistory.ToList() : [],
             Online = !server.Throttled,
             IPAddress = server.ListenAddress,
-            ExternalIPAddress = server.ResolvedIpEndPoint.Address.IsInternal()
-                ? _manager.ExternalIPAddress
-                : server.ListenAddress,
-            ConnectProtocolUrl = server.EventParser.URLProtocolFormat.FormatExt(
-                server.ResolvedIpEndPoint.Address.IsInternal() ? _manager.ExternalIPAddress : server.ListenAddress,
-                server.ListenPort),
+            ExternalIPAddress = JoinIPAddress(server),
+            JoinPort = server.JoinPort,
+            ConnectProtocolUrl = JoinUrl(server),
             IsZombieServer = server.IsZombieServer(),
             RoundNumber = server.RoundNumber,
             RconRoundTripMs = server.LatencyMetrics?.RconRoundTripMs,
@@ -484,11 +509,7 @@ public class WebfrontDataService : IWebfrontDataService
             TimeOnline = (DateTime.UtcNow - client.LastConnection).HumanizeForCurrentCulture(),
             LinkedAccounts = client.LinkedAccounts,
             MetaFilterType = metaFilterType,
-            ConnectProtocolUrl = ingameClient?.CurrentServer.EventParser.URLProtocolFormat.FormatExt(
-                ingameClient.CurrentServer.ResolvedIpEndPoint.Address.IsInternal()
-                    ? _manager.ExternalIPAddress
-                    : ingameClient.CurrentServer.ListenAddress,
-                ingameClient.CurrentServer.ListenPort),
+            ConnectProtocolUrl = ingameClient is null ? null : JoinUrl(ingameClient.CurrentServer),
             CurrentServerName = ingameClient?.CurrentServer?.Hostname,
             GeoLocationInfo = geoLocationInfo,
             NoteMeta = string.IsNullOrWhiteSpace(note?.Note) ? null : note,
@@ -696,13 +717,18 @@ public class WebfrontDataService : IWebfrontDataService
         var server = _manager.GetServers()
             .FirstOrDefault(s => s.Id == serverId);
         if (server is null)
-            return Task.FromResult<ScoreboardInfo?>(null);
+        {
+            var network = ServerNetworks.FirstOrDefault(network => network.Id == serverId);
+            var members = network is null ? [] : ServerNetworkMerge.MonitoredIds(network)
+                .Select(id => GetServerScoreboardAsync(id).Result).OfType<ScoreboardInfo>().ToList();
+            return Task.FromResult(members.Count > 0 ? ServerNetworkMerge.Merge(network!, members) : null);
+        }
 
         var canViewLevel = HasPermission(WebfrontEntity.ClientLevel, WebfrontPermission.Read);
 
         return Task.FromResult<ScoreboardInfo?>(new ScoreboardInfo
         {
-            MapName = server.CurrentMap.ToString(),
+            MapName = server.StatusText ?? server.CurrentMap.ToString(),
             ServerName = server.Hostname,
             ServerId = server.Id,
             GameCode = server.GameCode,
@@ -1237,7 +1263,15 @@ public class WebfrontDataService : IWebfrontDataService
                 Port = server.Port,
                 Rules = config.Rules
             };
-        }).ToList();
+        }).Concat(_manager.GetServers().Where(server => server.ServerConfig is not null && !_appConfig.Servers.Any(config =>
+            server.ListenAddress == config.IPAddress && server.ListenPort == config.Port)).Select(server =>
+            new ServerRulesInfo
+            {
+                ServerName = server.ServerName,
+                IPAddress = server.ListenAddress,
+                Port = server.Port,
+                Rules = server.ServerConfig.Rules ?? []
+            })).ToList();
 
         var about = new AboutInfo
         {
@@ -1534,7 +1568,7 @@ public class WebfrontDataService : IWebfrontDataService
             foundServer.ClientHistory.ClientCounts,
             _appConfig.MaxClientHistoryTime);
 
-        return clientCountSnapshots;
+        return WithoutReplacedMap(foundServer, clientCountSnapshots);
     }
 
     public async Task<InteractionResponse?> GetInteractionAsync(string interactionName,
@@ -1675,6 +1709,34 @@ public class WebfrontDataService : IWebfrontDataService
     /// <summary>
     /// Combines saved client history with in-memory server history, avoiding duplicates.
     /// </summary>
+    private string JoinIPAddress(Server server) =>
+        server.JoinAddress?.Address ?? (server.ResolvedIpEndPoint.Address.IsInternal()
+            ? _manager.ExternalIPAddress
+            : server.ListenAddress);
+
+    /// <summary>Null if it is not known where players connect</summary>
+    private string? JoinUrl(Server server) => server.JoinPort is { } port
+        ? server.EventParser.URLProtocolFormat.FormatExt(JoinIPAddress(server), port)
+        : null;
+
+    /// <summary>
+    /// Leaves the map out of the history where <see cref="Server.StatusText"/> stands in for it. What it said
+    /// back then is not recorded, and the map itself says nothing.
+    /// </summary>
+    private static List<ClientCountSnapshot> WithoutReplacedMap(Server server, List<ClientCountSnapshot> history) =>
+        server.StatusText is null
+            ? history
+            : history.Select(item => item.Map != server.CurrentMap?.Name
+                ? item
+                : new ClientCountSnapshot
+                {
+                    Time = item.Time,
+                    ClientCount = item.ClientCount,
+                    ConnectionInterrupted = item.ConnectionInterrupted,
+                    Map = item.Map,
+                    MapAlias = string.Empty
+                }).ToList();
+
     private static List<ClientCountSnapshot> GetCombinedClientHistory(
         List<ClientCountSnapshot>? savedHistory,
         List<ClientCountSnapshot>? liveHistory,

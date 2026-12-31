@@ -140,23 +140,46 @@ public class BoiiiMatchStartTests(BoiiiMatchStartTests.Parsers parsers) : IClass
     {
         private readonly string _path = Path.GetTempFileName();
         private readonly ServiceProvider _services = new ServiceCollection().AddLogging().BuildServiceProvider();
-        private readonly IGameLogReader _reader;
+        private readonly CancellationTokenSource _stop = new(TimeSpan.FromSeconds(30));
+        private readonly IAsyncEnumerator<GameEvent> _events;
+        private Task<bool> _next;
 
         public TestLog(IEventParser parser)
         {
-            _reader = new GameLogReaderFactory(_services).CreateGameLogReader([new Uri(_path)], parser);
+            File.WriteAllText(_path, "0:00 before\n"); // only what comes after it is new
+            _events = new GameLogReaderFactory(_services).CreateGameLogReader([new Uri(_path)], parser)
+                .ReadEventsAsync(null, _stop.Token).GetAsyncEnumerator();
+            _next = _events.MoveNextAsync().AsTask();
         }
 
         public async Task<MatchStartEvent[]> Append(params string[] lines)
         {
-            var offset = _reader.Length;
-            await File.AppendAllLinesAsync(_path, lines);
+            const string end = "end of these";
             var originalEncoding = Utilities.EncodingType;
             try
             {
                 Utilities.EncodingType = System.Text.Encoding.UTF8;
-                var events = await _reader.ReadEventsFromLog(_reader.Length - offset, offset, null);
-                return events.OfType<MatchStartEvent>().ToArray();
+                // at the same time, as an earlier one would be another match
+                await File.AppendAllLinesAsync(_path, [.. lines, $"{lines[^1].Split(' ')[0]} {end}"]);
+                var starts = new List<MatchStartEvent>();
+
+                while (await _next)
+                {
+                    var gameEvent = _events.Current;
+                    _next = _events.MoveNextAsync().AsTask();
+
+                    if (gameEvent.Data?.Contains(end) ?? false)
+                    {
+                        break;
+                    }
+
+                    if (gameEvent is MatchStartEvent start)
+                    {
+                        starts.Add(start);
+                    }
+                }
+
+                return starts.ToArray();
             }
             finally
             {
@@ -166,6 +189,7 @@ public class BoiiiMatchStartTests(BoiiiMatchStartTests.Parsers parsers) : IClass
 
         public void Dispose()
         {
+            _stop.Cancel();
             _services.Dispose();
             File.Delete(_path);
         }

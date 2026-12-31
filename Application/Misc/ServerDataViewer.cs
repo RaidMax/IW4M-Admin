@@ -12,6 +12,7 @@ using IW4MAdmin.Plugins.Stats.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SharedLibraryCore;
+using SharedLibraryCore.Configuration;
 using SharedLibraryCore.Dtos;
 using SharedLibraryCore.Interfaces;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
@@ -27,6 +28,11 @@ namespace IW4MAdmin.Application.Misc
         private readonly IDataValueCache<EFServerSnapshot, List<ClientHistoryInfo>> _clientHistoryCache;
         private readonly IDataValueCache<EFClientRankingHistory, int> _rankedClientsCache;
         private readonly StatManager _statManager;
+        private readonly IDataValueCache<EFServerSnapshot, List<DailyClientCount>> _dailyClientCountCache;
+        private readonly ApplicationConfiguration _appConfig;
+        private readonly TimeProvider _timeProvider;
+
+        private const int DailyPlaytimeDays = 30;
 
         private readonly TimeSpan? _cacheTimeSpan =
             Utilities.IsDevelopment ? TimeSpan.FromSeconds(30) : (TimeSpan?)TimeSpan.FromMinutes(10);
@@ -34,7 +40,9 @@ namespace IW4MAdmin.Application.Misc
         public ServerDataViewer(ILogger<ServerDataViewer> logger, IDataValueCache<EFServerSnapshot, (int?, DateTime?)> snapshotCache,
             IDataValueCache<EFClient, (int, int)> serverStatsCache,
             IDataValueCache<EFServerSnapshot, List<ClientHistoryInfo>> clientHistoryCache,
-            IDataValueCache<EFClientRankingHistory, int> rankedClientsCache, StatManager statManager)
+            IDataValueCache<EFClientRankingHistory, int> rankedClientsCache, StatManager statManager,
+            IDataValueCache<EFServerSnapshot, List<DailyClientCount>> dailyClientCountCache, ApplicationConfiguration appConfig,
+            TimeProvider timeProvider)
         {
             _logger = logger;
             _snapshotCache = snapshotCache;
@@ -42,6 +50,9 @@ namespace IW4MAdmin.Application.Misc
             _clientHistoryCache = clientHistoryCache;
             _rankedClientsCache = rankedClientsCache;
             _statManager = statManager;
+            _dailyClientCountCache = dailyClientCountCache;
+            _appConfig = appConfig;
+            _timeProvider = timeProvider;
         }
 
         public async Task<(int?, DateTime?)>
@@ -229,5 +240,47 @@ namespace IW4MAdmin.Application.Misc
                 return 0;
             }
         }
+
+        public async Task<IReadOnlyList<TimeSpan>> DailyPlaytimeAsync(Reference.Game? gameCode = null, CancellationToken token = default)
+        {
+            // every game is read at once, so that a page for another one doesn't need another query
+            _dailyClientCountCache.SetCacheItem(async (snapshots, cancellationToken) =>
+            {
+                var oldestDay = _timeProvider.GetUtcNow().UtcDateTime.Date.AddDays(1 - DailyPlaytimeDays);
+
+                return await snapshots
+                    .Where(snapshot => snapshot.CapturedAt >= oldestDay)
+                    .GroupBy(snapshot => new { Day = snapshot.CapturedAt.Date, snapshot.Server.GameName })
+                    .Select(grp => new DailyClientCount(grp.Key.Day, grp.Key.GameName, grp.Sum(snapshot => (long)snapshot.ClientCount)))
+                    .ToListAsync(cancellationToken);
+            }, nameof(_dailyClientCountCache), _cacheTimeSpan, true);
+
+            List<DailyClientCount> counts = null;
+
+            try
+            {
+                counts = await _dailyClientCountCache.GetCacheItem(nameof(_dailyClientCountCache), token);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Could not retrieve data for {Name}", nameof(DailyPlaytimeAsync));
+            }
+
+            // everybody in a snapshot is taken to have played until the next one
+            var period = ServerDataCollector.GetDefaultPeriod(_appConfig);
+            var clientsByDay = (counts ?? [])
+                .Where(count => gameCode is null || count.Game == gameCode)
+                .ToLookup(count => count.Day, count => count.Clients);
+            var today = _timeProvider.GetUtcNow().UtcDateTime.Date;
+
+            return Enumerable.Range(1 - DailyPlaytimeDays, DailyPlaytimeDays)
+                .Select(day => period * clientsByDay[today.AddDays(day)].Sum())
+                .ToList();
+        }
+
+        /// <summary>
+        /// The clients in all snapshots of a game's servers on one day, added up
+        /// </summary>
+        public record DailyClientCount(DateTime Day, Reference.Game? Game, long Clients);
     }
 }

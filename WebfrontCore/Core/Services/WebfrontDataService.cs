@@ -1345,6 +1345,9 @@ public class WebfrontDataService : IWebfrontDataService
         return commands;
     }
 
+    public Task<IReadOnlyList<TimeSpan>> GetDailyPlaytimeAsync(Reference.Game? game = null) =>
+        _serverDataViewer.DailyPlaytimeAsync(game);
+
     public async Task<InteractionResponse?> GetInteractionAsync(string interactionName,
         string? query = null)
     {

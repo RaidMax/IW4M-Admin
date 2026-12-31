@@ -1,4 +1,3 @@
-using Humanizer;
 using Microsoft.AspNetCore.Components;
 using SharedLibraryCore.Dtos.Meta.Responses;
 using SharedLibraryCore.Interfaces;
@@ -10,14 +9,11 @@ public partial class ClientActivitySparkline
 {
     [Inject] public required IWebfrontDataService DataService { get; set; }
     [Inject] public required ILogger<ClientActivitySparkline> Logger { get; set; }
-    [Inject] public required AppState AppState { get; set; }
+    [Inject] public required TimeProvider TimeProvider { get; set; }
 
     [Parameter] public int ClientId { get; set; }
 
-    // Stores playtime in minutes per day
-    private double[] _activityData = new double[30];
-    private double _maxValue = 1;
-    private TimeSpan _totalPlaytime;
+    private IReadOnlyList<TimeSpan> _dailyPlaytime = new TimeSpan[30];
     private int _previousClientId;
 
     protected override async Task OnParametersSetAsync()
@@ -34,7 +30,8 @@ public partial class ClientActivitySparkline
         try
         {
             const int pageSize = 100; // the most a request can return
-            var thirtyDaysAgo = DateTime.UtcNow.AddDays(-30);
+            var now = TimeProvider.GetUtcNow().UtcDateTime;
+            var thirtyDaysAgo = now.AddDays(-30);
             var allConnectionEvents = new List<ConnectionHistoryResponse>();
             var offset = 0;
             var hasMoreData = true;
@@ -73,22 +70,15 @@ public partial class ClientActivitySparkline
             // Calculate playtime per day by pairing Connect/Disconnect events PER SERVER
             var dailyPlaytime = CalculateDailyPlaytime(allConnectionEvents);
 
-            // Fill the 30-day array (values in minutes)
-            _activityData = new double[30];
-            for (var i = 0; i < 30; i++)
-            {
-                var date = DateTime.UtcNow.Date.AddDays(-29 + i);
-                _activityData[i] = dailyPlaytime.TryGetValue(date, out var minutes) ? minutes : 0;
-            }
-
-            _maxValue = _activityData.Max() is var max and > 0 ? max : 1;
-            _totalPlaytime = TimeSpan.FromMinutes(_activityData.Sum());
+            var oldestDay = now.Date.AddDays(-29);
+            _dailyPlaytime = Enumerable.Range(0, 30)
+                .Select(day => TimeSpan.FromMinutes(dailyPlaytime.GetValueOrDefault(oldestDay.AddDays(day))))
+                .ToList();
         }
         catch (Exception ex)
         {
             Logger.LogError(ex, "Error loading activity data");
-            _activityData = new double[30];
-            _totalPlaytime = TimeSpan.Zero;
+            _dailyPlaytime = new TimeSpan[30];
         }
     }
 
@@ -181,13 +171,5 @@ public partial class ClientActivitySparkline
         {
             dict[date] = minutes;
         }
-    }
-
-    /// <summary>
-    /// Formats a TimeSpan for tooltip display using Humanizer.
-    /// </summary>
-    private static string FormatPlaytime(TimeSpan duration)
-    {
-        return duration.Humanize();
     }
 }

@@ -44,6 +44,12 @@ namespace IW4MAdmin.Application.Misc
             IManagementEventSubscriptions.ClientMoved += SaveMoveInfo;
         }
 
+        /// <summary>
+        /// The time between two snapshots of a server
+        /// </summary>
+        public static TimeSpan GetDefaultPeriod(ApplicationConfiguration appConfig) =>
+            Utilities.IsDevelopment ? TimeSpan.FromMinutes(1) : appConfig.ServerDataCollectionInterval;
+
         public async Task BeginCollectionAsync(TimeSpan? period = null, CancellationToken cancellationToken = default)
         {
             if (_inProgress)
@@ -53,9 +59,7 @@ namespace IW4MAdmin.Application.Misc
 
             _logger.LogDebug("Initializing data collection with {Name}", nameof(ServerDataCollector));
             _inProgress = true;
-            _period = period ?? (Utilities.IsDevelopment
-                ? TimeSpan.FromMinutes(1)
-                : _appConfig.ServerDataCollectionInterval);
+            _period = period ?? GetDefaultPeriod(_appConfig);
 
             while (!cancellationToken.IsCancellationRequested)
             {

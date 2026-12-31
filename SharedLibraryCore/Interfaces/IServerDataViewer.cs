@@ -52,5 +52,13 @@ namespace SharedLibraryCore.Interfaces
 
         /// <summary>The signature plugins compiled against earlier versions call.</summary>
         Task<int> RankedClientsCountAsync(long? serverId, CancellationToken token) => RankedClientsCountAsync(serverId, null, token);
+
+        /// <summary>
+        ///     Retrieves how long everybody played together on each of the last 30 days (UTC), the oldest first and today last
+        /// </summary>
+        /// <param name="gameCode"><see cref="Reference.Game"/>, or null for all games</param>
+        /// <param name="token">CancellationToken</param>
+        /// <returns></returns>
+        Task<IReadOnlyList<TimeSpan>> DailyPlaytimeAsync(Reference.Game? gameCode = null, CancellationToken token = default);
     }
 }

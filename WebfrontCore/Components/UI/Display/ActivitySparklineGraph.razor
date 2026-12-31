@@ -1,0 +1,21 @@
+@* Compact bars of the playtime per day, the last one being today (UTC) *@
+<div class="flex items-center gap-3 p-3 bg-surface-alt rounded-lg border border-line">
+    <div class="flex items-center gap-2 text-muted">
+        <i class="ph ph-activity text-lg text-secondary"></i>
+        <div class="flex flex-col leading-none">
+            <span class="text-xs font-bold uppercase tracking-wider">@AppState.Loc("WEBFRONT_PROFILE_PLAYTIME")</span>
+            <span class="text-[10px] font-medium opacity-70">@FormatPlaytime(TimeSpan.FromTicks(DailyPlaytime.Sum(day => day.Ticks)))</span>
+        </div>
+    </div>
+
+    <div class="flex-1 flex items-end gap-px h-8">
+        @foreach (var (date, playtime, height) in GetBars())
+        {
+            <Tooltip Text="@($"{FormatPlaytime(playtime)} • {date:MMM d}")" WrapperClass="flex-1 flex items-end">
+                <div class="w-full rounded-t transition-all hover:opacity-80 @(playtime > TimeSpan.Zero ? "bg-primary" : "bg-line")"
+                     style="height: @(height)px;">
+                </div>
+            </Tooltip>
+        }
+    </div>
+</div>

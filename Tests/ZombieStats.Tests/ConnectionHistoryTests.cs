@@ -56,7 +56,7 @@ public sealed class ConnectionHistoryTests : IAsyncLifetime
         meta.Helper = _helper;
         var sparkline = new ClientActivitySparkline
         {
-            DataService = service, Logger = NullLogger<ClientActivitySparkline>.Instance, AppState = null!, ClientId = _clientId
+            DataService = service, Logger = NullLogger<ClientActivitySparkline>.Instance, TimeProvider = TimeProvider.System, ClientId = _clientId
         };
 
         await (Task)typeof(ClientActivitySparkline).GetMethod("LoadActivityDataAsync",

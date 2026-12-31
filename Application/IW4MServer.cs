@@ -892,7 +892,7 @@ namespace IW4MAdmin
                     ServerLogger.LogInformation("New map loaded - {ClientCount} active players", ClientNum);
 
                     // iw4 doesn't log the game info
-                    if (E.Extra == null)
+                    if (E.Extra is not Dictionary<string, string> { Count: > 0 })
                     {
                         var dict = await this.GetInfoAsync(new TimeSpan(0, 0, 20));
 
